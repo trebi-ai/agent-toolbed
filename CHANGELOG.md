@@ -28,3 +28,9 @@
 - The command `skills`: prints the embedded skill for agents and its sub-files on stdout.
 - `Bed.View` and `Bed.PruneViews`: a folder in `cache/views/` with only the tools of a needs file. `doctor` reports old views. `Home.Views` and `Bed.Managers` are new.
 - Breaking: `cli.Options.Exec` takes the env of the new process: `func(path string, argv, env []string) (int, error)`.
+- The command `import`: reads the session logs of Claude Code and Codex (and shell history with `--used-by shell`), groups the commands by the repository of the work folder, and sorts the tools into yours, project, base, ad-hoc, noise, and declared. A picker on a terminal, `--select` with `--yes` without one, and `--json` for the plan. It never installs. The plan and the result have the contracts `contract/import-plan.v1.json` and `contract/import-result.v1.json`.
+- The public package `sessionlog`: a `Reader` over labelled log roots (`--log-root LABEL=KIND:PATH`) for Claude Code, Codex, bash, zsh, and fish, and `Script.Uses`, which finds the commands of a shell line with `mvdan.cc/sh`.
+- `ProjectResolver` maps a work folder to the root of its repository. A linked worktree maps to its main checkout.
+- `Importer`, `Bed.Owners`, `Bed.Lookup`, and `Bed.Locked`. `AddOptions.RepoRoot` writes the repository file of another repository, and `AddOptions.DryRun` makes one add a dry run.
+- Source lookups can run in parallel: each search uses its own mise root, and the download of the pinned mise runs once.
+- A question asks only on a real terminal. Before, `/dev/null` as stdin counted as a terminal.

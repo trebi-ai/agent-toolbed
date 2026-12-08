@@ -34,6 +34,7 @@ Prefer types that own behavior. Prefer fewer, denser files. Prefer explicit wiri
 *.go                 # package toolbed: Home, Config, RepoFile, Layer, Set, Lock, Source, Platform, Bed, Which, Row
 manager/             # manager files: format, Registry, Manager, owner lookup, probes
 manager/builtin/     # the built-in manager files (embedded)
+sessionlog/          # the session logs of Claude Code and Codex, shell history, the commands of a shell line
 cli/                 # the exported command tree; a product mounts it under its own binary
 statepack/           # pack and unpack of the state folders of the tools; the login table (embedded)
 contract/            # JSON fixtures of the state manifest and the state plan for products
@@ -53,10 +54,10 @@ Dependency direction is one way:
 cmd/agent-toolbed ──▶ cli ──▶ toolbed ──▶ manager
 ```
 
-- `manager`, `statepack`, and `internal/mise` import nothing from this repository. `cli` maps a config `state:` entry to a `statepack.Entry`. The root package uses `internal/mise`.
-- `cli` uses only the exported API of the root package, `manager`, and `statepack`, plus `internal/shell`, `internal/hook`, and `internal/skills`.
+- `manager`, `statepack`, `sessionlog`, and `internal/mise` import nothing from this repository. `cli` maps a config `state:` entry to a `statepack.Entry`. The root package uses `sessionlog` for `import`. The root package uses `internal/mise`.
+- `cli` uses only the exported API of the root package, `manager`, `statepack`, and `sessionlog`, plus `internal/shell`, `internal/hook`, and `internal/skills`.
 - `internal/shell` and `internal/skills` import nothing from this repository. `internal/hook` uses the root package and `internal/shell`. The root package never imports them.
-- Only the root package, `manager`, `statepack`, and `cli` are part of the public API. Put other code under `internal/`.
+- Only the root package, `manager`, `statepack`, `sessionlog`, and `cli` are part of the public API. Put other code under `internal/`.
 
 ## Rules for files and the machine
 

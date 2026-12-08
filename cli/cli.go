@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/urfave/cli/v3"
+	"golang.org/x/term"
 
 	toolbed "github.com/trebi-ai/agent-toolbed"
 	"github.com/trebi-ai/agent-toolbed/internal/skills"
@@ -121,7 +122,7 @@ func Command(opts Options) *cli.Command {
 		Commands: []*cli.Command{
 			a.addCommand(), a.removeCommand(), a.lsCommand(), a.whichCommand(), a.lockCommand(), a.syncCommand(),
 			a.pinCommand(), a.doctorCommand(), a.setupCommand(), a.uninstallCommand(), a.envCommand(), a.execCommand(),
-			a.hookCommand(), a.stateCommand(), a.skillsCommand(), a.versionCommand(), a.stubCommand(), a.hintCommand(),
+			a.hookCommand(), a.stateCommand(), a.importCommand(), a.skillsCommand(), a.versionCommand(), a.stubCommand(), a.hintCommand(),
 		},
 		ExitErrHandler: func(context.Context, *cli.Command, error) {},
 		Action: func(_ context.Context, cmd *cli.Command) error {
@@ -227,17 +228,27 @@ func (a *app) ask(cmd *cli.Command, question string) (bool, error) {
 	if cmd.Bool("yes") {
 		return true, nil
 	}
-	f, ok := a.opts.Stdin.(*os.File)
+	f, ok := a.terminal()
 	if !ok {
-		return false, ErrNeedsAnswer
-	}
-	if st, err := f.Stat(); err != nil || st.Mode()&os.ModeCharDevice == 0 {
 		return false, ErrNeedsAnswer
 	}
 	fmt.Fprintf(a.opts.Stderr, "%s [y/N] ", question)
 	var answer string
 	_, _ = fmt.Fscanln(f, &answer) // an empty line is no
 	return strings.EqualFold(answer, "y") || strings.EqualFold(answer, "yes"), nil
+}
+
+// terminal gives Stdin when it is a terminal.
+func (a *app) terminal() (*os.File, bool) {
+	f, ok := a.opts.Stdin.(*os.File)
+	if !ok {
+		return nil, false
+	}
+	// /dev/null is a character device too, so ask the terminal.
+	if !term.IsTerminal(int(f.Fd())) {
+		return nil, false
+	}
+	return f, true
 }
 
 func (a *app) versionCommand() *cli.Command {

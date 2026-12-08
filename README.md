@@ -255,10 +255,11 @@ Each command takes `--json`, `--yes`, and `--config PATH`. Each command that wri
 | `state ls [tool...]` | Lists the state folders, their sizes, the skipped paths, and the logins that a folder copy does not move. | `--needs FILE` |
 | `state pack [tool...]` | Packs the state folders into one file with mode 0600. The file holds logins and secrets. | `-o FILE` `--needs FILE` |
 | `state unpack <file>` | Unpacks a state file into the same folders. A changed file goes to a backup first. Adds the missing lock entries. | `--overwrite-newer` |
+| `import` | Reads the session logs of Claude Code and Codex, finds the tools that the agents ran, and adds the tools that you select. Never installs. | `--from` `--used-since` `--used-by` `--min-sessions` `--project-file` `--select` `--log-root` |
 | `skills [ref]` | Prints the skill for agents. | |
 | `version` | Prints the build. | |
 
-Planned: `import`, `audit`, and `export container`.
+Planned: `audit` and `export container`.
 
 ```text
 $ agent-toolbed which jq
@@ -269,6 +270,23 @@ jq → /opt/homebrew/bin/jq 1.7.1 (Homebrew jq, the one copy)
 Exit codes: 0 on success, 1 on an error, 2 on a usage error or on a question with no terminal and no `--yes`, and 127 when a tool is not on this machine and nothing installed it (it needs root, or it has no source).
 
 `AGENT_TOOLBED_READ_ONLY=1` makes each command that writes fail. Use it for an agent that must not change the ledger.
+
+## Import from session logs
+
+`import` reads the session logs of Claude Code and Codex from the last 30 days. It groups each command by the repository of its work folder, finds the manager and the source of each tool, and puts each tool in one group: yours (many repositories), project (one repository), base (a tool that each machine has), ad-hoc (few sessions), noise (a common word), or declared (already in a layer). Shell history is read only with `--used-by shell`.
+
+```text
+$ agent-toolbed import --from brew
+9 sessions (claude, codex) · 9 files · 2 packages · grouped by repository root
+
+yours: 3 or more projects → tools:
+gh  2.0.0  9 sessions  a 3, b 3, c 3  github:cli/cli
+jq  1.7.1  9 sessions  a 3, b 3, c 3  aqua:jqlang/jq
+
+next: agent-toolbed import --from brew --select gh,jq --yes
+```
+
+On a terminal, a picker shows the groups and asks once for the base tools. Without a terminal, `import` prints the plan and exits 2: run it again with `--select <names> --yes`. `--json` prints the plan and writes nothing. A project tool goes into `.agent-toolbed.yaml` at the repository root with `--project-file`. `import` never installs a tool. The package `sessionlog` reads the logs and is public.
 
 ## Use it as a library
 
