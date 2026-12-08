@@ -1,0 +1,4 @@
+ls -la
+#1764000000
+jq . a.json
+git status

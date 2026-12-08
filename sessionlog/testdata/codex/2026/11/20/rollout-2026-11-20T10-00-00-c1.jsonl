@@ -1,0 +1,9 @@
+{"timestamp":"2026-11-20T10:00:00Z","type":"session_meta","payload":{"id":"c1","cwd":"/w/alpha","originator":"codex-tui","cli_version":"0.1"}}
+{"timestamp":"2026-11-20T10:00:01Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"jq . a.json\"}","call_id":"a"}}
+{"timestamp":"2026-11-20T10:00:02Z","type":"response_item","payload":{"type":"function_call_output","call_id":"a","output":"{}"}}
+{"timestamp":"2026-11-20T10:00:03Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"rg foo\",\"workdir\":\"/w/other\"}","call_id":"b"}}
+{"timestamp":"2026-11-20T10:00:04Z","type":"response_item","payload":{"type":"function_call","name":"write_stdin","arguments":"{\"session_id\":1,\"chars\":\"y\\n\"}","call_id":"c"}}
+{"timestamp":"2026-11-20T10:00:05Z","type":"turn_context","payload":{"cwd":"/w/beta","model":"m"}}
+{"timestamp":"2026-11-20T10:00:06Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"just build\"}","call_id":"d"}}
+{"timestamp":"2026-11-20T10:00:07Z","type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"command\":[\"bash\",\"-lc\",\"jq . a.json\"]}","call_id":"e"}}
+{"timestamp":"2026-11-20T10:00:08Z","type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"command\":[\"ls\",\"-la\"]}","call_id":"f"}}

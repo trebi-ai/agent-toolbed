@@ -1,0 +1,1 @@
+{"type":"assistant","cwd":"/w/beta","sessionId":"s1","entrypoint":"cli","timestamp":"2026-11-20T11:00:00Z","isSidechain":true,"message":{"role":"assistant","content":[{"type":"tool_use","id":"u1","name":"Bash","input":{"command":"just test"}}]}}
