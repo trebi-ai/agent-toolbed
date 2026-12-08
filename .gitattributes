@@ -1,2 +1,4 @@
 # Keep LF line ends on each system. The tests compare golden files byte by byte.
 * text=auto eol=lf
+# The sidecar of a Windows shim has CRLF line ends. Keep its bytes.
+contract/shim-sidecar.txt -text

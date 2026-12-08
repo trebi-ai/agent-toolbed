@@ -1,0 +1,2 @@
+path = C:\Users\u\AppData\Local\mise\installs\jq\1.7.1\jq.exe
+tool = jq
