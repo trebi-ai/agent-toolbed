@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/trebi-ai/agent-toolbed/internal/fakebin"
@@ -85,5 +86,17 @@ func TestDetectSkipsAbsentAndOtherSystems(t *testing.T) {
 	}
 	if len(ms) != 1 || ms[0].Name() != "brew" || ms[0].vars["prefix"] != "/opt/fake" {
 		t.Fatalf("managers = %v", ms)
+	}
+}
+
+func TestLoadKeepsGoodUserFiles(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "bad.yaml"), []byte("name: [\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Load(nil, dir)
+	if err == nil || !strings.Contains(err.Error(), "bad.yaml") || r == nil || len(r.Files()) == 0 {
+		t.Fatalf("registry %v, err %v", r, err)
 	}
 }

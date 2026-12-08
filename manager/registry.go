@@ -33,28 +33,27 @@ func Builtin() fs.FS {
 }
 
 // Load reads the *.yaml files at the root of builtinFS (nil is Builtin),
-// then the *.yaml files of userDir. A missing userDir has no files.
+// then the *.yaml files of userDir. A missing userDir has no files. A user
+// file that does not parse stays out: then Load gives the registry of the
+// other files together with an error that names each bad file.
 func Load(builtinFS fs.FS, userDir string) (*Registry, error) {
 	if builtinFS == nil {
 		builtinFS = Builtin()
 	}
 	r := &Registry{}
-	if err := r.read(builtinFS, "built-in "); err != nil {
-		return nil, err
+	if errs := r.read(builtinFS, "built-in "); len(errs) > 0 {
+		return nil, errors.Join(errs...)
 	}
+	var bad error
 	if userDir != "" {
 		if _, err := os.Stat(userDir); err == nil {
-			if err := r.read(os.DirFS(userDir), userDir+string(filepath.Separator)); err != nil {
-				return nil, err
-			}
+			bad = errors.Join(r.read(os.DirFS(userDir), userDir+string(filepath.Separator))...)
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("read %s: %w", userDir, err)
 		}
 	}
-	slices.SortStableFunc(r.files, func(a, b File) int {
-		return cmp.Or(cmp.Compare(kindRank(a.Kind), kindRank(b.Kind)), cmp.Compare(a.Name, b.Name))
-	})
-	return r, nil
+	r.sort()
+	return r, bad
 }
 
 // Files gives the files in the order of the owner lookup: language
@@ -85,24 +84,35 @@ func (r *Registry) Detect(ctx context.Context, env Env) ([]*Manager, error) {
 	return out, nil
 }
 
-func (r *Registry) read(fsys fs.FS, label string) error {
+// read adds the files of fsys. It gives one error for each file that it
+// cannot read or parse, and adds the other files.
+func (r *Registry) read(fsys fs.FS, label string) []error {
 	names, err := fs.Glob(fsys, "*.yaml")
 	if err != nil {
-		return fmt.Errorf("read %smanager files: %w", label, err)
+		return []error{fmt.Errorf("read %smanager files: %w", label, err)}
 	}
+	var errs []error
 	for _, n := range names {
 		data, err := fs.ReadFile(fsys, n)
 		if err != nil {
-			return fmt.Errorf("read %s%s: %w", label, n, err)
+			errs = append(errs, fmt.Errorf("read %s%s: %w", label, n, err))
+			continue
 		}
 		f, err := ParseFile(data)
 		if err != nil {
-			return fmt.Errorf("%s%s: %w", label, n, err)
+			errs = append(errs, fmt.Errorf("%s%s: %w", label, n, err))
+			continue
 		}
 		r.files = slices.DeleteFunc(r.files, func(o File) bool { return o.Name == f.Name })
 		r.files = append(r.files, f)
 	}
-	return nil
+	return errs
+}
+
+func (r *Registry) sort() {
+	slices.SortStableFunc(r.files, func(a, b File) int {
+		return cmp.Or(cmp.Compare(kindRank(a.Kind), kindRank(b.Kind)), cmp.Compare(a.Name, b.Name))
+	})
 }
 
 // OwnerOf follows the link chain of path, from the real path back to path.
