@@ -1,0 +1,214 @@
+// Package cli is the command tree of agent-toolbed. A product mounts it
+// under its own binary with its own home.
+package cli
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+
+	"github.com/urfave/cli/v3"
+
+	toolbed "github.com/trebi-ai/agent-toolbed"
+)
+
+// Options configures the command tree.
+type Options struct {
+	// Name is the command name. Empty is "agent-toolbed".
+	Name string
+	// Usage is the one-line help. Empty uses a generic text.
+	Usage string
+	// Home is the default home. --home replaces it.
+	Home string
+	// Build is the build of this binary.
+	Build string
+	// Layers are the layer files of a product. The CLI never writes them.
+	Layers []toolbed.LayerFile
+	// Self is the argv that runs this tree, for example
+	// ["/opt/homebrew/bin/agent-toolbed"].
+	Self []string
+	// ReadOnly refuses each command that writes. The env var
+	// AGENT_TOOLBED_READ_ONLY also sets it.
+	ReadOnly bool
+	Stdin    io.Reader
+	Stdout   io.Writer
+	Stderr   io.Writer
+	// Getenv and Getwd default to the os functions. Tests replace them.
+	Getenv func(string) string
+	Getwd  func() (string, error)
+}
+
+// app holds the options for the actions of one command tree.
+type app struct {
+	opts Options
+}
+
+// usageError is a wrong flag or argument. It gives exit code 2.
+type usageError struct{ err error }
+
+// Exit codes of Run.
+const (
+	ExitOK    = 0
+	ExitError = 1
+	ExitUsage = 2
+)
+
+// ErrNeedsAnswer means that a command must ask a question, but there is no
+// terminal and no --yes. It gives exit code 2.
+var ErrNeedsAnswer = errors.New("cli: needs an answer; run with --yes")
+
+// Command gives the command tree.
+func Command(opts Options) *cli.Command {
+	a := &app{opts: opts}
+	a.opts.Name = cmp.Or(a.opts.Name, "agent-toolbed")
+	a.opts.Usage = cmp.Or(a.opts.Usage, "Keep one ledger of the tools that the agents of this machine use")
+	if a.opts.Stdin == nil {
+		a.opts.Stdin = os.Stdin
+	}
+	if a.opts.Stdout == nil {
+		a.opts.Stdout = os.Stdout
+	}
+	if a.opts.Stderr == nil {
+		a.opts.Stderr = os.Stderr
+	}
+	if a.opts.Getenv == nil {
+		a.opts.Getenv = os.Getenv
+	}
+	if a.opts.Getwd == nil {
+		a.opts.Getwd = os.Getwd
+	}
+	root := &cli.Command{
+		Name:      a.opts.Name,
+		Usage:     a.opts.Usage,
+		Writer:    a.opts.Stdout,
+		ErrWriter: a.opts.Stderr,
+		Flags: []cli.Flag{
+			&cli.StringFlag{Name: "home", Usage: "the home folder", Value: a.opts.Home},
+			&cli.StringFlag{Name: "config", Usage: "the config file (default <home>/toolbed.yaml); the lock is next to it"},
+			&cli.BoolFlag{Name: "json", Usage: "print JSON"},
+			&cli.BoolFlag{Name: "yes", Usage: "answer yes to each question"},
+		},
+		Commands: []*cli.Command{
+			a.addCommand(), a.removeCommand(), a.lsCommand(), a.whichCommand(), a.versionCommand(),
+		},
+		ExitErrHandler: func(context.Context, *cli.Command, error) {},
+		Action: func(_ context.Context, cmd *cli.Command) error {
+			if cmd.Args().Present() {
+				return usageError{fmt.Errorf("unknown command %q; run %s --help", cmd.Args().First(), cmd.Name)}
+			}
+			return cli.ShowRootCommandHelp(cmd)
+		},
+	}
+	setUsageErrors(root)
+	return root
+}
+
+// Run runs the tree with args (args[0] is the program) and gives the exit
+// code: 0 on success, 1 on an error, 2 on a usage error or on a question
+// with no terminal and no --yes. It prints the error on Stderr.
+func Run(ctx context.Context, opts Options, args []string) int {
+	cmd := Command(opts)
+	err := cmd.Run(ctx, args)
+	if err == nil {
+		return ExitOK
+	}
+	fmt.Fprintf(cmd.ErrWriter, "%s: %v\n", cmd.Name, err)
+	var ue usageError
+	if errors.As(err, &ue) || errors.Is(err, ErrNeedsAnswer) {
+		return ExitUsage
+	}
+	return ExitError
+}
+
+func (e usageError) Error() string { return e.err.Error() }
+func (e usageError) Unwrap() error { return e.err }
+
+// open opens the bed from the flags, the env and the work folder. needs are
+// needs files.
+func (a *app) open(ctx context.Context, cmd *cli.Command, dryRun bool, needs ...string) (*toolbed.Bed, error) {
+	wd, err := a.opts.Getwd()
+	if err != nil {
+		return nil, fmt.Errorf("work folder: %w", err)
+	}
+	return toolbed.Open(ctx, toolbed.Options{
+		Home:     cmd.String("home"),
+		Config:   cmd.String("config"),
+		Layers:   a.opts.Layers,
+		WorkDir:  wd,
+		UserHome: cmp.Or(a.opts.Getenv("HOME"), a.opts.Getenv("USERPROFILE")),
+		Path:     a.opts.Getenv("PATH"),
+		Getenv:   a.opts.Getenv,
+		Needs:    slices.DeleteFunc(needs, func(n string) bool { return n == "" }),
+		DryRun:   dryRun,
+		ReadOnly: a.readOnly(),
+	})
+}
+
+func (a *app) readOnly() bool { return a.opts.ReadOnly || a.opts.Getenv(toolbed.EnvReadOnly) != "" }
+
+// writer refuses a command that writes in the read-only mode.
+func (a *app) writer(cmd *cli.Command) error {
+	if a.readOnly() && !cmd.Bool("dry-run") {
+		return fmt.Errorf("%s: %w", cmd.Name, toolbed.ErrReadOnly)
+	}
+	return nil
+}
+
+func (a *app) out(cmd *cli.Command) printer {
+	return printer{w: a.opts.Stdout, json: cmd.Bool("json")}
+}
+
+// ask asks a yes or no question on the terminal. With --yes it gives true.
+// With no terminal it gives ErrNeedsAnswer.
+func (a *app) ask(cmd *cli.Command, question string) (bool, error) {
+	if cmd.Bool("yes") {
+		return true, nil
+	}
+	f, ok := a.opts.Stdin.(*os.File)
+	if !ok {
+		return false, ErrNeedsAnswer
+	}
+	if st, err := f.Stat(); err != nil || st.Mode()&os.ModeCharDevice == 0 {
+		return false, ErrNeedsAnswer
+	}
+	fmt.Fprintf(a.opts.Stderr, "%s [y/N] ", question)
+	var answer string
+	_, _ = fmt.Fscanln(f, &answer) // an empty line is no
+	return strings.EqualFold(answer, "y") || strings.EqualFold(answer, "yes"), nil
+}
+
+func (a *app) versionCommand() *cli.Command {
+	return &cli.Command{
+		Name:  "version",
+		Usage: "Print the build",
+		Action: func(_ context.Context, cmd *cli.Command) error {
+			build := cmp.Or(a.opts.Build, "devel")
+			p := a.out(cmd)
+			if p.json {
+				return p.JSON(map[string]string{"build": build})
+			}
+			return p.Line("%s %s", a.opts.Name, build)
+		},
+	}
+}
+
+// args checks the count of the arguments.
+func args(cmd *cli.Command, n int, names string) error {
+	if cmd.Args().Len() != n {
+		return usageError{fmt.Errorf("%s: want %s", cmd.Name, names)}
+	}
+	return nil
+}
+
+// setUsageErrors marks the flag errors of each command as usage errors.
+func setUsageErrors(cmd *cli.Command) {
+	cmd.OnUsageError = func(_ context.Context, _ *cli.Command, err error, _ bool) error { return usageError{err} }
+	for _, c := range cmd.Commands {
+		setUsageErrors(c)
+	}
+}
