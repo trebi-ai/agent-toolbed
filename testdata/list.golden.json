@@ -1,0 +1,66 @@
+[
+  {
+    "name": "imagemagick",
+    "version": "7.1.1-41",
+    "installed_by": "brew",
+    "path": "$TMP/brew/bin/magick",
+    "source": "system",
+    "layer": "yours",
+    "layers": [
+      "yours"
+    ],
+    "status": "present"
+  },
+  {
+    "name": "jq",
+    "version": "1.7.1",
+    "installed_by": "brew",
+    "path": "$TMP/brew/bin/jq",
+    "layer": "yours",
+    "layers": [
+      "yours"
+    ],
+    "status": "present",
+    "notes": [
+      "no source for other machines"
+    ]
+  },
+  {
+    "name": "nats",
+    "layer": "yours",
+    "layers": [
+      "yours"
+    ],
+    "status": "no_source"
+  },
+  {
+    "name": "rg",
+    "version": "14.1.0",
+    "installed_by": "brew",
+    "path": "$TMP/brew/bin/rg",
+    "layer": "product",
+    "layers": [
+      "product"
+    ],
+    "status": "present",
+    "notes": [
+      "no source for other machines"
+    ]
+  },
+  {
+    "name": "sling",
+    "source": "github:slingdata-io/sling-cli",
+    "state": {
+      "path": "~/.sling",
+      "skip": [
+        "bin",
+        "logs"
+      ]
+    },
+    "layer": "yours",
+    "layers": [
+      "yours"
+    ],
+    "status": "missing"
+  }
+]

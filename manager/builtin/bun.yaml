@@ -1,0 +1,19 @@
+# Global bun packages.
+name: bun
+label: bun
+platforms: [darwin, linux]
+kind: language
+detect: bun --version
+vars:
+  bun_install: {env: BUN_INSTALL, default: "~/.bun"}
+owner:
+  path: ["{bun_install}/install/global/node_modules/{name}/"]
+list:
+  dirs: "{bun_install}/install/global/node_modules/*"
+  parse: {format: dirs, pattern: '/node_modules/(?P<name>[^/]+)$'}
+source: npm:{name}@{version}
+install: bun add -g {name}@{version}
+upgrade: bun update -g {name}
+uninstall: bun remove -g {name}
+pins_version: true
+needs_root: false

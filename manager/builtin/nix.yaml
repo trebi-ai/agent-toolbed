@@ -1,0 +1,14 @@
+# Nix profiles. Read only: agent-toolbed does not install through nix.
+name: nix
+label: Nix
+platforms: [darwin, linux]
+kind: system
+detect: nix --version
+owner:
+  path: ["/nix/store/{hash}-{name}-{version}/"]
+list:
+  cmd: nix profile list --json
+  parse: {format: json, items: elements, name: "@key"}
+bins: {path: "/nix/store/*-{name}-{version}/bin/*"}
+pins_version: false
+needs_root: false

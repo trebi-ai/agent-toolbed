@@ -1,0 +1,710 @@
+package toolbed
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/trebi-ai/agent-toolbed/manager"
+)
+
+// Options configures a Bed. The library reads no env var: the caller gives
+// the PATH, the work folder and Getenv.
+type Options struct {
+	// Home is the home folder of the tool.
+	Home string
+	// Config is the config file. Empty is <home>/toolbed.yaml. The lock is
+	// next to it.
+	Config string
+	// Layers are the layer files of a product. The files in <home>/layers
+	// are product layers too.
+	Layers []LayerFile
+	// WorkDir finds the repository file.
+	WorkDir string
+	// UserHome is the home folder of the user. The repository search stops
+	// there, and "~" in a manager file is this folder.
+	UserHome string
+	// Needs are needs files. Together they are the needs layer.
+	Needs []string
+	// Path is the PATH of the caller.
+	Path string
+	// Getenv reads the env vars that the manager files name. Nil reads none.
+	Getenv func(string) string
+	// Managers replaces the built-in manager files. Nil uses them.
+	Managers fs.FS
+	// DryRun writes nothing.
+	DryRun bool
+	// ReadOnly refuses each change.
+	ReadOnly bool
+	Logger   *slog.Logger
+}
+
+// Bed is the tools of this machine: the layers, the lock and the managers.
+type Bed struct {
+	home     Home
+	cfg      *Config
+	repoPath string
+	repo     *RepoFile
+	products []Layer
+	needs    Layer
+	lock     *Lock
+	reg      *manager.Registry
+	env      manager.Env
+	dryRun   bool
+	readOnly bool
+	log      *slog.Logger
+
+	msOnce sync.Once
+	ms     []*manager.Manager
+	msErr  error
+}
+
+// editable is a file that Add and Remove edit: the config or the
+// repository file.
+type editable interface {
+	Path() string
+	Bytes() ([]byte, error)
+	Save() error
+}
+
+// AddOptions configures Add.
+type AddOptions struct {
+	From  Source
+	State *StateSpec
+	// ProjectFile adds the name to the repository file.
+	ProjectFile bool
+	// Copy is the copy to lock. Empty is the first copy on PATH.
+	Copy string
+}
+
+// RemoveOptions configures Remove.
+type RemoveOptions struct {
+	ProjectFile bool
+}
+
+// Change is what Add or Remove changed, or would change with DryRun.
+type Change struct {
+	File    string       `json:"file"`
+	Changed bool         `json:"changed"`
+	Before  []byte       `json:"-"`
+	After   []byte       `json:"-"`
+	Lock    []LockChange `json:"lock,omitempty"`
+	Notes   []string     `json:"notes,omitempty"`
+}
+
+// LockChange is one lock entry that changed. An empty From is a new entry;
+// an empty To is a removed entry.
+type LockChange struct {
+	Tool    string `json:"tool"`
+	From    string `json:"from,omitempty"`
+	To      string `json:"to,omitempty"`
+	Manager string `json:"manager,omitempty"`
+}
+
+// ListOptions limits List.
+type ListOptions struct {
+	// Needs is a needs file. Only its tools are listed.
+	Needs string
+	// Tools are tool names. Only these are listed.
+	Tools []string
+}
+
+// Row is one tool of List. Version, InstalledBy and Path come live from
+// this machine. Source comes from the lock or from the config.
+type Row struct {
+	Name        string      `json:"name"`
+	Version     string      `json:"version,omitempty"`
+	InstalledBy string      `json:"installed_by,omitempty"`
+	Path        string      `json:"path,omitempty"`
+	Source      Source      `json:"source,omitempty"`
+	State       *StateSpec  `json:"state,omitempty"`
+	Layer       LayerName   `json:"layer,omitempty"`
+	Layers      []LayerName `json:"layers,omitempty"`
+	Status      Status      `json:"status"`
+	Notes       []string    `json:"notes,omitempty"`
+}
+
+// Status is the state of a tool on this machine.
+type Status string
+
+// Which tells where a command comes from. Path is the first copy on PATH,
+// the one that runs. Copies are all copies on PATH; the Path of each is the
+// file.
+type Which struct {
+	Command  string            `json:"command"`
+	Path     string            `json:"path,omitempty"`
+	Version  string            `json:"version,omitempty"`
+	Manager  string            `json:"manager,omitempty"`
+	Package  string            `json:"package,omitempty"`
+	Declared bool              `json:"declared"`
+	Layer    LayerName         `json:"layer,omitempty"`
+	Tool     string            `json:"tool,omitempty"`
+	Source   Source            `json:"source,omitempty"`
+	Link     string            `json:"link,omitempty"`
+	Status   Status            `json:"status"`
+	Copies   []manager.Package `json:"copies,omitempty"`
+}
+
+const (
+	StatusPresent     Status = "present"
+	StatusMissing     Status = "missing"
+	StatusNoSource    Status = "no_source"
+	StatusNotDeclared Status = "not_declared"
+)
+
+var ErrReadOnly = errors.New("toolbed: read-only mode: this command changes nothing")
+
+// Open loads the config, the layers, the repository file of WorkDir, the
+// needs files, the lock and the manager files. It runs no manager yet.
+func Open(_ context.Context, o Options) (*Bed, error) {
+	home := NewHome(o.Home)
+	b := &Bed{home: home, dryRun: o.DryRun, readOnly: o.ReadOnly, log: cmp.Or(o.Logger, slog.Default())}
+	b.log = b.log.With("source", "toolbed")
+	b.env = manager.Env{Home: o.UserHome, Path: filepath.SplitList(o.Path), GOOS: runtime.GOOS, Getenv: o.Getenv}
+	cfgPath := cmp.Or(o.Config, home.Config())
+	if err := b.load(cfgPath, o.WorkDir, o.UserHome); err != nil {
+		return nil, err
+	}
+	if err := b.loadProducts(o.Layers); err != nil {
+		return nil, err
+	}
+	b.needs = Layer{Name: LayerNeeds, Tools: map[string]ToolSpec{}}
+	for _, p := range o.Needs {
+		rf, err := LoadRepoFile(p)
+		if err != nil {
+			return nil, err
+		}
+		for _, n := range rf.Needs {
+			b.needs.Tools[n] = ToolSpec{}
+		}
+		b.needs.Path = cmp.Or(b.needs.Path, p)
+	}
+	reg, err := manager.Load(o.Managers, home.Managers())
+	if err != nil {
+		return nil, err
+	}
+	b.reg = reg
+	return b, nil
+}
+
+// Home gives the home of the bed.
+func (b *Bed) Home() Home { return b.home }
+
+// Set gives the merged layers, limited by layers: in the config.
+func (b *Bed) Set() Set {
+	var out []Layer
+	for _, l := range b.allLayers() {
+		if len(b.cfg.Layers) == 0 || slices.Contains(b.cfg.Layers, l.Name) {
+			out = append(out, l)
+		}
+	}
+	return Merge(out...)
+}
+
+// ManagerLabel gives the label of a manager, for example Homebrew for brew.
+func (b *Bed) ManagerLabel(name string) string {
+	for _, f := range b.reg.Files() {
+		if f.Name == name {
+			return f.DisplayName()
+		}
+	}
+	return name
+}
+
+// Add adds the tool to the user file, or to the repository file with
+// ProjectFile. With a copy on this machine, it locks the version, the
+// commands and the source of the copy.
+func (b *Bed) Add(ctx context.Context, name string, o AddOptions) (Change, error) {
+	if err := b.writable(); err != nil {
+		return Change{}, err
+	}
+	if err := checkName(name); err != nil {
+		return Change{}, err
+	}
+	if o.ProjectFile && (o.From != "" || o.State != nil) {
+		return Change{}, fmt.Errorf("%w: --from and --state go to toolbed.yaml; the repository file holds only names", ErrInvalid)
+	}
+	var ch Change
+	err := b.change(ctx, o.ProjectFile, func(f editable) error {
+		var err error
+		ch.File = f.Path()
+		ch.Before, _ = f.Bytes() // Bytes never fails
+		if o.ProjectFile {
+			ch.Changed, err = b.repo.Add(name)
+		} else {
+			ch.Changed, err = b.cfg.Add(name, ToolSpec{From: o.From, State: o.State})
+		}
+		if err != nil {
+			return err
+		}
+		ch.After, _ = f.Bytes() // Bytes never fails
+		return b.lockCopy(ctx, name, o, &ch)
+	})
+	return ch, err
+}
+
+// Remove removes the tool from the user file, or from the repository file
+// with ProjectFile. It removes the lock entry when no other layer names the
+// tool. It never uninstalls a copy.
+func (b *Bed) Remove(ctx context.Context, name string, o RemoveOptions) (Change, error) {
+	if err := b.writable(); err != nil {
+		return Change{}, err
+	}
+	var ch Change
+	err := b.change(ctx, o.ProjectFile, func(f editable) error {
+		var err error
+		hint := b.notHere(name, o.ProjectFile)
+		ch.File = f.Path()
+		ch.Before, _ = f.Bytes() // Bytes never fails
+		if o.ProjectFile {
+			ch.Changed, err = b.repo.Remove(name)
+		} else {
+			ch.Changed, err = b.cfg.Remove(name)
+		}
+		if err != nil {
+			return err
+		}
+		if !ch.Changed {
+			return hint
+		}
+		ch.After, _ = f.Bytes() // Bytes never fails
+		if _, still := Merge(b.allLayers()...).Lookup(name); !still {
+			if e, ok := b.lock.Entry(name); ok {
+				b.lock.Delete(name)
+				ch.Lock = append(ch.Lock, LockChange{Tool: name, From: e.Version})
+			}
+		}
+		return nil
+	})
+	return ch, err
+}
+
+// List gives one row for each declared tool, sorted by name. A name of
+// o.Tools that no layer declares gets a row with the status not_declared.
+func (b *Bed) List(ctx context.Context, o ListOptions) ([]Row, error) {
+	set := b.Set()
+	if o.Needs != "" {
+		rf, err := LoadRepoFile(o.Needs)
+		if err != nil {
+			return nil, err
+		}
+		set = set.Only(rf.Needs)
+	}
+	if len(o.Tools) > 0 {
+		set = set.Only(o.Tools)
+	}
+	ms, err := b.managers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows := []Row{}
+	for _, d := range set.Tools() {
+		row := Row{Name: d.Name, Layer: d.Layer, Layers: d.Layers, State: d.Spec.State, Source: b.source(d)}
+		b.fillCopy(ctx, ms, &row, b.commands(d))
+		rows = append(rows, row)
+	}
+	for _, n := range o.Tools {
+		if _, ok := set.Lookup(n); !ok {
+			row := Row{Name: n}
+			b.fillCopy(ctx, ms, &row, []string{n})
+			row.Status = StatusNotDeclared
+			rows = append(rows, row)
+		}
+	}
+	return rows, nil
+}
+
+// Which finds each copy of command on PATH, except in <home>/bin. The first
+// copy is the one that runs. A command that is not found is no error: then
+// Status is missing or not_declared.
+func (b *Bed) Which(ctx context.Context, command string) (Which, error) {
+	w := Which{Command: command, Status: StatusNotDeclared}
+	if d, ok := b.declaring(command); ok {
+		w.Declared, w.Tool, w.Layer, w.Source, w.Status = true, d.Name, d.Layer, b.source(d), StatusMissing
+	}
+	if link := filepath.Join(b.home.Bin(), command); exists(link) {
+		w.Link = link
+	}
+	ms, err := b.managers(ctx)
+	if err != nil {
+		return w, err
+	}
+	for _, p := range b.env.FindAll(command, b.home.Bin()) {
+		pk, err := b.owner(ctx, ms, p)
+		if err != nil {
+			return w, err
+		}
+		pk.Path = p
+		w.Copies = append(w.Copies, pk)
+	}
+	if len(w.Copies) == 0 {
+		return w, nil
+	}
+	first := w.Copies[0]
+	w.Path, w.Version, w.Manager, w.Package = first.Path, first.Version, first.Manager, first.Name
+	if w.Declared {
+		w.Status = StatusPresent
+	}
+	return w, nil
+}
+
+func (b *Bed) load(cfgPath, workDir, userHome string) error {
+	cfg, err := LoadConfig(cfgPath)
+	if err != nil {
+		return err
+	}
+	lock, err := LoadLock(filepath.Join(filepath.Dir(cfgPath), "toolbed.lock"))
+	if err != nil {
+		return err
+	}
+	b.cfg, b.lock = cfg, lock
+	if workDir == "" {
+		return nil
+	}
+	p, ok, err := FindRepoFile(workDir, userHome)
+	if err != nil {
+		return err
+	}
+	b.repoPath = p
+	if ok {
+		if b.repo, err = LoadRepoFile(p); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// loadProducts reads the layer files of the product, then the files in
+// <home>/layers that the product did not name.
+func (b *Bed) loadProducts(files []LayerFile) error {
+	found, err := filepath.Glob(filepath.Join(b.home.Layers(), "*.yaml"))
+	if err != nil {
+		return fmt.Errorf("read %s: %w", b.home.Layers(), err)
+	}
+	slices.Sort(found)
+	for _, p := range found {
+		if !slices.ContainsFunc(files, func(f LayerFile) bool { return filepath.Clean(f.Path) == p }) {
+			files = append(files, LayerFile{Name: LayerProduct, Label: strings.TrimSuffix(filepath.Base(p), ".yaml"), Path: p})
+		}
+	}
+	for _, f := range files {
+		c, err := LoadConfig(f.Path)
+		if err != nil {
+			return err
+		}
+		b.products = append(b.products, Layer{Name: cmp.Or(f.Name, LayerProduct), Label: f.Label, Path: f.Path, Tools: c.Tools})
+	}
+	return nil
+}
+
+// allLayers gives every layer in the order of priority.
+func (b *Bed) allLayers() []Layer {
+	out := []Layer{{Name: LayerYours, Label: filepath.Base(b.cfg.Path()), Path: b.cfg.Path(), Tools: b.cfg.Tools}}
+	out = append(out, b.products...)
+	if b.repo != nil {
+		tools := map[string]ToolSpec{}
+		for _, n := range b.repo.Needs {
+			tools[n] = ToolSpec{}
+		}
+		out = append(out, Layer{Name: LayerRepo, Label: RepoFileName, Path: b.repo.Path(), Tools: tools})
+	}
+	if len(b.needs.Tools) > 0 {
+		out = append(out, b.needs)
+	}
+	return out
+}
+
+func (b *Bed) managers(ctx context.Context) ([]*manager.Manager, error) {
+	b.msOnce.Do(func() { b.ms, b.msErr = b.reg.Detect(ctx, b.env) })
+	return b.ms, b.msErr
+}
+
+// owner gives the package of a copy. A copy with no owner gives a package
+// with no manager.
+func (b *Bed) owner(ctx context.Context, ms []*manager.Manager, path string) (manager.Package, error) {
+	pk, ok, err := manager.OwnerOf(ctx, ms, path)
+	if err != nil {
+		return manager.Package{}, fmt.Errorf("owner of %s: %w", path, err)
+	}
+	if !ok {
+		return manager.Package{Name: commandName(path)}, nil
+	}
+	return pk, nil
+}
+
+func (b *Bed) managerOf(ms []*manager.Manager, name string) *manager.Manager {
+	for _, m := range ms {
+		if m.Name() == name {
+			return m
+		}
+	}
+	return nil
+}
+
+// fillCopy finds the first copy of the commands, else of the package of
+// that name, and fills the live fields.
+func (b *Bed) fillCopy(ctx context.Context, ms []*manager.Manager, row *Row, commands []string) {
+	path := ""
+	for _, c := range commands {
+		if paths := b.env.FindAll(c, b.home.Bin()); len(paths) > 0 {
+			path = paths[0]
+			break
+		}
+	}
+	if path == "" {
+		path = b.copyByPackage(ctx, ms, row.Name)
+	}
+	if path == "" {
+		row.Status = StatusMissing
+		if row.Source == "" {
+			row.Status = StatusNoSource
+		}
+		return
+	}
+	pk, err := b.owner(ctx, ms, path)
+	if err != nil {
+		row.Notes = append(row.Notes, err.Error())
+	}
+	row.Path, row.Version, row.InstalledBy, row.Status = path, pk.Version, pk.Manager, StatusPresent
+	if row.Source == "" {
+		row.Notes = append(row.Notes, "no source for other machines")
+	}
+}
+
+// lockCopy writes the lock entry of a copy on this machine.
+func (b *Bed) lockCopy(ctx context.Context, name string, o AddOptions, ch *Change) error {
+	ms, err := b.managers(ctx)
+	if err != nil {
+		return err
+	}
+	path := cmp.Or(o.Copy, b.findCopy(ctx, ms, name))
+	if path == "" {
+		ch.Notes = append(ch.Notes, "not on this machine: run `agent-toolbed sync`")
+		return nil
+	}
+	pk, err := b.owner(ctx, ms, path)
+	if err != nil {
+		return err
+	}
+	if pk.Version == "" {
+		ch.Notes = append(ch.Notes, fmt.Sprintf("no version found for %s: the lock has no entry", path))
+		return nil
+	}
+	e := b.entryOf(ctx, ms, pk, path, o.From)
+	old, had := b.lock.Entry(name)
+	if had {
+		e.Source = cmp.Or(e.Source, old.Source)
+		e.System = old.System
+		if old.Version == e.Version {
+			e.Assets = old.Assets
+		}
+	}
+	if had && old.Version == e.Version && old.Source == e.Source && slices.Equal(old.Bins, e.Bins) {
+		return nil
+	}
+	b.lock.Set(name, e)
+	ch.Lock = append(ch.Lock, LockChange{Tool: name, From: old.Version, To: e.Version, Manager: pk.Manager})
+	return nil
+}
+
+// findCopy gives the first copy of the tool on PATH: by its name, by the
+// commands of its lock entry, else through a package of that name.
+func (b *Bed) findCopy(ctx context.Context, ms []*manager.Manager, name string) string {
+	old, _ := b.lock.Entry(name)
+	for _, c := range append([]string{name}, old.Bins...) {
+		if paths := b.env.FindAll(c, b.home.Bin()); len(paths) > 0 {
+			return paths[0]
+		}
+	}
+	return b.copyByPackage(ctx, ms, name)
+}
+
+// entryOf makes the lock entry of a copy: the version, the commands and the
+// source that its manager gives, else from.
+func (b *Bed) entryOf(ctx context.Context, ms []*manager.Manager, pk manager.Package, path string, from Source) LockEntry {
+	e := LockEntry{Version: pk.Version, Source: from, Bins: []string{commandName(path)}}
+	m := b.managerOf(ms, pk.Manager)
+	if m == nil {
+		return e
+	}
+	if bins, err := m.Bins(ctx, pk); err == nil && len(bins) > 0 {
+		e.Bins = bins
+	}
+	if s, ok := m.Source(pk); ok {
+		if src, err := ParseSource(s); err == nil {
+			e.Source = src
+		}
+	}
+	return e
+}
+
+// copyByPackage finds a copy through a package of that name, for a tool
+// whose commands have other names (imagemagick gives magick).
+func (b *Bed) copyByPackage(ctx context.Context, ms []*manager.Manager, name string) string {
+	for _, m := range ms {
+		pkgs, err := m.List(ctx)
+		if err != nil {
+			b.log.Debug("list", "manager", m.Name(), "err", err)
+			continue
+		}
+		for _, pk := range pkgs {
+			if pk.Name != name {
+				continue
+			}
+			bins, _ := m.Bins(ctx, pk) // no commands is no copy
+			for _, c := range bins {
+				if paths := b.env.FindAll(c, b.home.Bin()); len(paths) > 0 {
+					return paths[0]
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// change runs one read-change-write of the target file and the lock under
+// the write lock. The files are read again under the lock, so a second
+// writer loses nothing.
+func (b *Bed) change(ctx context.Context, projectFile bool, fn func(f editable) error) error {
+	if !b.dryRun {
+		unlock, err := lockWrites(ctx, filepath.Join(b.home.Cache(), "write.lock"))
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		if err := b.reload(); err != nil {
+			return err
+		}
+	}
+	f, err := b.target(projectFile)
+	if err != nil {
+		return err
+	}
+	if err := fn(f); err != nil {
+		return err
+	}
+	if b.dryRun {
+		return nil
+	}
+	if err := f.Save(); err != nil {
+		return err
+	}
+	return b.lock.Save()
+}
+
+func (b *Bed) reload() error {
+	cfg, err := LoadConfig(b.cfg.Path())
+	if err != nil {
+		return err
+	}
+	lock, err := LoadLock(b.lock.Path())
+	if err != nil {
+		return err
+	}
+	b.cfg, b.lock, b.repo = cfg, lock, nil
+	if b.repoPath != "" && exists(b.repoPath) {
+		if b.repo, err = LoadRepoFile(b.repoPath); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// target is the file that a change edits.
+func (b *Bed) target(projectFile bool) (editable, error) {
+	if !projectFile {
+		return b.cfg, nil
+	}
+	if b.repoPath == "" {
+		return nil, ErrNoRepository
+	}
+	if b.repo == nil {
+		rf, err := LoadRepoFile(b.repoPath)
+		if err != nil {
+			return nil, err
+		}
+		b.repo = rf
+	}
+	return b.repo, nil
+}
+
+// notHere is the error of a remove from a layer that does not name the tool.
+func (b *Bed) notHere(name string, projectFile bool) error {
+	d, ok := Merge(b.allLayers()...).Lookup(name)
+	switch {
+	case !ok:
+		return fmt.Errorf("%w: %s is not declared", ErrNotFound, name)
+	case projectFile && slices.Contains(d.Layers, LayerYours):
+		return fmt.Errorf("%w: %s is in toolbed.yaml; run without --project-file", ErrNotFound, name)
+	case !projectFile && slices.Contains(d.Layers, LayerRepo):
+		return fmt.Errorf("%w: %s is in the repository file; use --project-file", ErrNotFound, name)
+	}
+	return fmt.Errorf("%w: %s is in the %s layer, which this command does not change", ErrNotFound, name,
+		Merge(b.allLayers()...).Label(d.Layer))
+}
+
+func (b *Bed) writable() error {
+	if b.readOnly {
+		return ErrReadOnly
+	}
+	return nil
+}
+
+// declaring gives the tool of a command: by the tool name, else by the
+// commands of the config entry or of the lock entry.
+func (b *Bed) declaring(command string) (Declared, bool) {
+	set := b.Set()
+	if d, ok := set.Lookup(command); ok {
+		return d, true
+	}
+	for _, d := range set.Tools() {
+		if slices.Contains(b.commands(d), command) {
+			return d, true
+		}
+	}
+	return Declared{}, false
+}
+
+// commands gives the commands of a tool: the bins of the config, else the
+// name and the bins of the lock.
+func (b *Bed) commands(d Declared) []string {
+	if len(d.Spec.Bins) > 0 {
+		return d.Spec.Bins
+	}
+	out := []string{d.Name}
+	if e, ok := b.lock.Entry(d.Name); ok {
+		for _, c := range e.Bins {
+			if !slices.Contains(out, c) {
+				out = append(out, c)
+			}
+		}
+	}
+	return out
+}
+
+// source gives the source of the lock, else from: of the config.
+func (b *Bed) source(d Declared) Source {
+	if e, ok := b.lock.Entry(d.Name); ok && e.Source != "" {
+		return e.Source
+	}
+	return d.Spec.From
+}
+
+// commandName is the file name of a command with no .exe.
+func commandName(path string) string {
+	return strings.TrimSuffix(filepath.Base(path), ".exe")
+}
+
+func exists(p string) bool {
+	_, err := os.Lstat(p)
+	return err == nil
+}

@@ -1,0 +1,18 @@
+# Go commands that go install installed. The version and the source come
+# from the build info in each binary. Read only: mise installs go sources.
+name: go
+label: go
+platforms: [darwin, linux]
+kind: language
+detect: go env GOBIN GOPATH
+vars:
+  gopath: {cmd: go env GOPATH}
+  gobin: {cmd: go env GOBIN, default: "{gopath}/bin"}
+owner:
+  path: ["{gobin}/"]
+list:
+  dirs: "{gobin}/*"
+  parse: {format: dirs, pattern: '/(?P<name>[^/]+)$'}
+probe: go-buildinfo
+pins_version: true
+needs_root: false

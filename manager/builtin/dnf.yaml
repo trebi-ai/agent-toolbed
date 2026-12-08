@@ -1,0 +1,19 @@
+# Fedora and RHEL packages, read through rpm.
+name: dnf
+label: dnf
+platforms: [linux]
+kind: system
+detect: rpm --version
+owner:
+  cmd: rpm -qf --qf '%{NAME} %{VERSION}\n' {path}
+  parse: {format: regex, pattern: '^(?P<name>\S+) (?P<version>\S+)$'}
+list:
+  cmd: rpm -qa --qf '%{NAME} %{VERSION}\n'
+  parse: {format: regex, pattern: '^(?P<name>\S+) (?P<version>\S+)$'}
+bins: {cmd: "rpm -ql {name}", filter: /bin/}
+search: dnf info {name}
+install: dnf install -y {name}
+upgrade: dnf upgrade -y {name}
+uninstall: dnf remove -y {name}
+pins_version: false
+needs_root: true

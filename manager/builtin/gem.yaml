@@ -1,0 +1,19 @@
+# Ruby gems.
+name: gem
+label: gem
+platforms: [darwin, linux]
+kind: language
+detect: gem --version
+vars:
+  gem_dir: {cmd: gem env gemdir}
+owner:
+  path: ["{gem_dir}/gems/{name}-{version}/"]
+list:
+  cmd: gem list --local
+  parse: {format: regex, pattern: '^(?P<name>\S+) \((?:default: )?(?P<version>[^,) ]+)'}
+search: gem search --exact {name}
+install: gem install {name} --version {version}
+upgrade: gem update {name}
+uninstall: gem uninstall {name}
+pins_version: true
+needs_root: false

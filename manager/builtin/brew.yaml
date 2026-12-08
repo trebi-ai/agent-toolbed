@@ -1,0 +1,20 @@
+# Homebrew. The owner of a file is the formula folder in the Cellar.
+name: brew
+label: Homebrew
+platforms: [darwin, linux]
+kind: system
+detect: brew --prefix
+vars:
+  prefix: {cmd: brew --prefix}
+owner:
+  path: ["{prefix}/Cellar/{name}/{version}/"]
+list:
+  cmd: brew info --json=v2 --installed
+  parse: {format: json, items: formulae, name: name, version: installed.0.version}
+bins: {path: "{prefix}/Cellar/{name}/{version}/bin/*"}
+search: brew info --json=v2 {name}
+install: brew install {name}
+upgrade: brew upgrade {name}
+uninstall: brew uninstall {name}
+pins_version: false
+needs_root: false

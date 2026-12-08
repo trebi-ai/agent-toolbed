@@ -1,0 +1,21 @@
+# Global npm packages.
+name: npm
+label: npm
+platforms: [darwin, linux]
+kind: language
+detect: npm prefix -g
+vars:
+  npm_prefix: {cmd: npm prefix -g}
+owner:
+  path: ["{npm_prefix}/lib/node_modules/{name}/"]
+list:
+  cmd: npm ls -g --depth=0 --json
+  parse: {format: json, items: dependencies, name: "@key", version: version}
+bins: {path: "{npm_prefix}/bin/*", filter: "/node_modules/{name}/"}
+source: npm:{name}@{version}
+search: npm view {name} version
+install: npm install -g {name}@{version}
+upgrade: npm install -g {name}@latest
+uninstall: npm uninstall -g {name}
+pins_version: true
+needs_root: false

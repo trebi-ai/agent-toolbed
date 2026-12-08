@@ -1,0 +1,19 @@
+# Debian and Ubuntu packages, read through dpkg.
+name: apt
+label: apt
+platforms: [linux]
+kind: system
+detect: dpkg --version
+owner:
+  cmd: dpkg -S {path}
+  parse: {format: regex, pattern: '^(?P<name>[^:\s,]+)(?::[a-z0-9]+)?: '}
+list:
+  cmd: dpkg-query -W -f '${Package} ${Version}\n'
+  parse: {format: regex, pattern: '^(?P<name>\S+) (?P<version>\S+)$'}
+bins: {cmd: "dpkg -L {name}", filter: /bin/}
+search: apt-cache policy {name}
+install: apt-get install -y {name}
+upgrade: apt-get install --only-upgrade -y {name}
+uninstall: apt-get remove -y {name}
+pins_version: false
+needs_root: true

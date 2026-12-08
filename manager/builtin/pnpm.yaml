@@ -1,0 +1,20 @@
+# Global pnpm packages.
+name: pnpm
+label: pnpm
+platforms: [darwin, linux]
+kind: language
+detect: pnpm root -g
+vars:
+  pnpm_root: {cmd: pnpm root -g}
+owner:
+  path: ["{pnpm_root}/{name}/"]
+list:
+  cmd: pnpm ls -g --json
+  parse: {format: json, items: 0.dependencies, name: "@key", version: version}
+source: npm:{name}@{version}
+search: pnpm view {name} version
+install: pnpm add -g {name}@{version}
+upgrade: pnpm update -g {name}
+uninstall: pnpm remove -g {name}
+pins_version: true
+needs_root: false

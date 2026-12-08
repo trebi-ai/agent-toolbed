@@ -1,0 +1,132 @@
+package toolbed
+
+import (
+	"errors"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestLockRoundTrip(t *testing.T) {
+	t.Parallel()
+	p := filepath.Join(t.TempDir(), "toolbed.lock")
+	l, err := LoadLock(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha := strings.Repeat("3f", 32)
+	l.Set("sling", LockEntry{Version: "1.6.8", Source: "github:slingdata-io/sling-cli", Bins: []string{"sling"},
+		Assets: map[Platform]Asset{
+			LinuxAMD64:  {URL: "https://example.com/sling_linux_amd64.tar.gz", SHA256: sha},
+			DarwinARM64: {URL: "https://example.com/sling_darwin_arm64.tar.gz", SHA256: sha},
+		}})
+	l.Set("imagemagick", LockEntry{Version: "7.1.1-41", Source: "system", Bins: []string{"magick", "convert"},
+		System: map[string]string{"brew": "imagemagick", "apt": "imagemagick"}})
+	if err := l.Save(); err != nil {
+		t.Fatal(err)
+	}
+	first := readFile(t, p)
+	want := `version: 1
+tools:
+  imagemagick:
+    version: 7.1.1-41
+    source: system
+    bins: [magick, convert]
+    system: {apt: imagemagick, brew: imagemagick}
+  sling:
+    version: 1.6.8
+    source: github:slingdata-io/sling-cli
+    bins: [sling]
+    assets:
+      darwin-arm64: {url: 'https://example.com/sling_darwin_arm64.tar.gz', sha256: ` + sha + `}
+      linux-amd64: {url: 'https://example.com/sling_linux_amd64.tar.gz', sha256: ` + sha + `}
+`
+	if first != want {
+		t.Fatalf("lock =\n%s\nwant\n%s", first, want)
+	}
+	again, err := LoadLock(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := again.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if readFile(t, p) != first {
+		t.Fatal("a second save changed the bytes")
+	}
+	if !again.Delete("sling") || again.Delete("sling") {
+		t.Fatal("Delete")
+	}
+}
+
+func TestLockRejects(t *testing.T) {
+	t.Parallel()
+	tests := map[string]string{
+		"bad platform":    "version: 1\ntools:\n  x:\n    version: 1.0.0\n    assets:\n      plan9-amd64: {url: u, sha256: " + strings.Repeat("a", 64) + "}\n",
+		"short sha256":    "version: 1\ntools:\n  x:\n    version: 1.0.0\n    assets:\n      linux-amd64: {url: u, sha256: " + strings.Repeat("a", 63) + "}\n",
+		"unknown backend": "version: 1\ntools:\n  x:\n    version: 1.0.0\n    source: brew:x\n",
+		"version 2":       "version: 2\ntools: {}\n",
+		"unknown key":     "version: 1\ntools:\n  x:\n    installed_by: brew\n",
+	}
+	for name, text := range tests {
+		if _, err := LoadLock(writeTemp(t, "toolbed.lock", text)); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: err = %v, want ErrInvalid", name, err)
+		}
+	}
+}
+
+func TestParseSource(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		in               string
+		ok               bool
+		backend, name, v string
+	}{
+		{"github:slingdata-io/sling-cli", true, "github", "slingdata-io/sling-cli", ""},
+		{"aqua:cli/cli", true, "aqua", "cli/cli", ""},
+		{"go:github.com/rhysd/actionlint/cmd/actionlint@v1.7.12", true, "go", "github.com/rhysd/actionlint/cmd/actionlint", "v1.7.12"},
+		{"cargo:tauri-cli@2.12.1", true, "cargo", "tauri-cli", "2.12.1"},
+		{"npm:@anthropic-ai/claude-code@2.0.1", true, "npm", "@anthropic-ai/claude-code", "2.0.1"},
+		{"npm:@scope/pkg", true, "npm", "@scope/pkg", ""},
+		{"pypi:ruff@0.6.9", true, "pypi", "ruff", "0.6.9"},
+		{"conda:ffmpeg", true, "conda", "ffmpeg", ""},
+		{"system", true, "system", "", ""},
+		{"brew:x", false, "", "", ""},
+		{"cargo:", false, "", "", ""},
+		{"github:noslash", false, "", "", ""},
+		{"jq", false, "", "", ""},
+		{"cargo:x@", false, "", "", ""},
+	}
+	for _, tt := range tests {
+		s, err := ParseSource(tt.in)
+		if tt.ok != (err == nil) {
+			t.Errorf("%q: err = %v", tt.in, err)
+			continue
+		}
+		if !tt.ok {
+			if !errors.Is(err, ErrInvalid) {
+				t.Errorf("%q: err = %v, want ErrInvalid", tt.in, err)
+			}
+			continue
+		}
+		if s.Backend() != tt.backend || s.Name() != tt.name || s.Version() != tt.v {
+			t.Errorf("%q: %s %s %s", tt.in, s.Backend(), s.Name(), s.Version())
+		}
+	}
+	if !Source("system").System() || Source("system").UserSpace() || !Source("go:x").UserSpace() {
+		t.Error("System or UserSpace")
+	}
+}
+
+func TestPlatforms(t *testing.T) {
+	t.Parallel()
+	if len(Platforms()) != 6 {
+		t.Fatal("six platforms")
+	}
+	if _, err := ParsePlatform(string(CurrentPlatform())); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParsePlatform("linux"); !errors.Is(err, ErrInvalid) {
+		t.Fatal(err)
+	}
+}

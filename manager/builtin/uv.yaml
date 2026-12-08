@@ -1,0 +1,20 @@
+# Python tools that uv installed.
+name: uv
+label: uv
+platforms: [darwin, linux]
+kind: language
+detect: uv --version
+vars:
+  uv_tool_dir: {cmd: uv tool dir}
+owner:
+  path: ["{uv_tool_dir}/{name}/"]
+list:
+  cmd: uv tool list
+  parse: {format: regex, pattern: '^(?P<name>\S+) v(?P<version>\S+)$', bin: '^- (?P<bin>\S+)$'}
+source: pypi:{name}@{version}
+search: uv pip index versions {name}
+install: uv tool install {name}=={version}
+upgrade: uv tool upgrade {name}
+uninstall: uv tool uninstall {name}
+pins_version: true
+needs_root: false

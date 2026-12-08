@@ -1,0 +1,20 @@
+# Rust crates that cargo install installed. The list gives the commands.
+name: cargo
+label: cargo
+platforms: [darwin, linux]
+kind: language
+detect: cargo --version
+vars:
+  cargo_home: {env: CARGO_HOME, default: "~/.cargo"}
+owner:
+  path: ["{cargo_home}/bin/"]
+list:
+  cmd: cargo install --list
+  parse: {format: regex, pattern: '^(?P<name>\S+) v(?P<version>[^\s:]+)(?: \(.*\))?:$', bin: '^\s+(?P<bin>\S+)$'}
+source: cargo:{name}@{version}
+search: cargo search --limit 1 {name}
+install: cargo install --locked {name}@{version}
+upgrade: cargo install --locked {name}
+uninstall: cargo uninstall {name}
+pins_version: true
+needs_root: false

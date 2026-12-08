@@ -1,0 +1,19 @@
+# Alpine packages.
+name: apk
+label: apk
+platforms: [linux]
+kind: system
+detect: apk --version
+owner:
+  cmd: apk info --who-owns {path}
+  parse: {format: regex, pattern: 'is owned by (?P<name>.+)-(?P<version>[0-9][^-\s]*-r[0-9]+)$'}
+list:
+  cmd: apk list --installed
+  parse: {format: regex, pattern: '^(?P<name>.+)-(?P<version>[0-9][^-\s]*-r[0-9]+) '}
+bins: {cmd: "apk info -L {name}", filter: bin/}
+search: apk search -x {name}
+install: apk add {name}
+upgrade: apk upgrade {name}
+uninstall: apk del {name}
+pins_version: false
+needs_root: true

@@ -1,0 +1,331 @@
+package toolbed
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"flag"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/trebi-ai/agent-toolbed/internal/fakebin"
+)
+
+var update = flag.Bool("update", false, "write the golden files")
+
+// fakeMachine has a fake Homebrew with jq, imagemagick and rg, a user home,
+// and a home of the tool. No real manager runs.
+type fakeMachine struct {
+	t      *testing.T
+	root   string
+	bin    *fakebin.Dir
+	prefix string
+	home   string
+	user   string
+	path   []string
+}
+
+const fakeBrewJSON = `{"formulae":[
+ {"name":"imagemagick","installed":[{"version":"7.1.1-41"}]},
+ {"name":"jq","installed":[{"version":"1.7.1"}]},
+ {"name":"rg","installed":[{"version":"14.1.0"}]}]}`
+
+func TestAdd(t *testing.T) {
+	t.Parallel()
+	t.Run("a copy is present", func(t *testing.T) {
+		t.Parallel()
+		m := newFakeMachine(t)
+		ch, err := m.open(Options{}).Add(t.Context(), "imagemagick", AddOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg := readFile(t, filepath.Join(m.home, "toolbed.yaml"))
+		lock, err := LoadLock(filepath.Join(m.home, "toolbed.lock"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		e, _ := lock.Entry("imagemagick")
+		slices.Sort(e.Bins)
+		if !strings.Contains(cfg, "  imagemagick:\n") || e.Version != "7.1.1-41" || !slices.Equal(e.Bins, []string{"convert", "magick"}) {
+			t.Fatalf("config %q, lock %+v", cfg, e)
+		}
+		if len(ch.Lock) != 1 || ch.Lock[0].Manager != "brew" || !ch.Changed {
+			t.Fatalf("change = %+v", ch)
+		}
+	})
+	t.Run("no copy", func(t *testing.T) {
+		t.Parallel()
+		m := newFakeMachine(t)
+		ch, err := m.open(Options{}).Add(t.Context(), "sling", AddOptions{From: "github:slingdata-io/sling-cli"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ch.Notes) != 1 || !strings.Contains(ch.Notes[0], "sync") || len(ch.Lock) != 0 {
+			t.Fatalf("change = %+v", ch)
+		}
+		if _, err := os.Stat(filepath.Join(m.home, "toolbed.lock")); err == nil {
+			if l, _ := LoadLock(filepath.Join(m.home, "toolbed.lock")); len(l.Tools) != 0 {
+				t.Fatalf("lock = %+v", l.Tools)
+			}
+		}
+	})
+	t.Run("project file", func(t *testing.T) {
+		t.Parallel()
+		m := newFakeMachine(t)
+		r := m.repo()
+		ch, err := m.open(Options{WorkDir: filepath.Join(r)}).Add(t.Context(), "jq", AddOptions{ProjectFile: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := readFile(t, filepath.Join(r, RepoFileName)); got != "needs: [jq]\n" || ch.File != filepath.Join(r, RepoFileName) {
+			t.Fatalf("repository file %q, change %+v", got, ch)
+		}
+		if _, err := os.Stat(filepath.Join(m.home, "toolbed.yaml")); err == nil {
+			t.Fatal("--project-file wrote the user file")
+		}
+	})
+	t.Run("project file outside a repository", func(t *testing.T) {
+		t.Parallel()
+		m := newFakeMachine(t)
+		_, err := m.open(Options{WorkDir: m.root}).Add(t.Context(), "jq", AddOptions{ProjectFile: true})
+		if !errors.Is(err, ErrNoRepository) {
+			t.Fatalf("err = %v, want ErrNoRepository", err)
+		}
+	})
+	t.Run("dry run", func(t *testing.T) {
+		t.Parallel()
+		m := newFakeMachine(t)
+		ch, err := m.open(Options{DryRun: true}).Add(t.Context(), "jq", AddOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(m.home); err == nil {
+			t.Fatal("a dry run wrote the home")
+		}
+		if string(ch.Before) != emptyConfig || string(ch.After) != emptyConfig+"  jq:\n" || len(ch.Lock) != 1 {
+			t.Fatalf("change = %q %q %+v", ch.Before, ch.After, ch.Lock)
+		}
+	})
+	t.Run("read-only", func(t *testing.T) {
+		t.Parallel()
+		m := newFakeMachine(t)
+		if _, err := m.open(Options{ReadOnly: true}).Add(t.Context(), "jq", AddOptions{}); !errors.Is(err, ErrReadOnly) {
+			t.Fatalf("err = %v, want ErrReadOnly", err)
+		}
+	})
+}
+
+func TestRemoveNeverUninstalls(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	if _, err := m.open(Options{}).Add(t.Context(), "jq", AddOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	ch, err := m.open(Options{}).Remove(t.Context(), "jq", RemoveOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(m.bin.Path(), ".out", "uninstalled")); err == nil {
+		t.Fatal("remove ran brew uninstall")
+	}
+	if len(ch.Lock) != 1 || ch.Lock[0].To != "" {
+		t.Fatalf("change = %+v, want the lock entry removed", ch)
+	}
+	if _, err := os.Stat(filepath.Join(m.prefix, "bin", "jq")); err != nil {
+		t.Fatal("the copy is gone")
+	}
+}
+
+func TestRemoveKeepsLockOfOtherLayer(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	r := m.repo()
+	m.write(filepath.Join(r, RepoFileName), "needs: [jq]\n")
+	if _, err := m.open(Options{WorkDir: r}).Add(t.Context(), "jq", AddOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	ch, err := m.open(Options{WorkDir: r}).Remove(t.Context(), "jq", RemoveOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ch.Lock) != 0 {
+		t.Fatalf("the repository file names jq, but the lock entry went: %+v", ch)
+	}
+}
+
+func TestRemoveOtherLayer(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	r := m.repo()
+	m.write(filepath.Join(r, RepoFileName), "needs: [jq]\n")
+	_, err := m.open(Options{WorkDir: r}).Remove(t.Context(), "jq", RemoveOptions{})
+	if !errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), "--project-file") {
+		t.Fatalf("err = %v, want ErrNotFound with the --project-file hint", err)
+	}
+	if _, err := m.open(Options{WorkDir: r}).Remove(t.Context(), "jq", RemoveOptions{ProjectFile: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, filepath.Join(r, RepoFileName)); got != "needs: []\n" {
+		t.Fatalf("repository file = %q", got)
+	}
+}
+
+func TestListJSON(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	m.write(filepath.Join(m.home, "toolbed.yaml"), `version: 1
+tools:
+  jq:
+  sling:
+    from: github:slingdata-io/sling-cli
+    state: {path: ~/.sling, skip: [bin, logs]}
+  imagemagick:
+  nats:
+`)
+	m.write(filepath.Join(m.home, "toolbed.lock"), `version: 1
+tools:
+  imagemagick:
+    version: 7.1.1-41
+    source: system
+    bins: [magick, convert]
+`)
+	m.write(filepath.Join(m.home, "layers", "product.yaml"), "version: 1\ntools:\n  rg:\n")
+	rows, err := m.open(Options{}).List(t.Context(), ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.MarshalIndent(rows, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = bytes.ReplaceAll(got, []byte(m.root), []byte("$TMP"))
+	golden := filepath.Join("testdata", "list.golden.json")
+	if *update {
+		if err := os.WriteFile(golden, append(got, '\n'), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := readFile(t, golden); string(got)+"\n" != want {
+		t.Fatalf("List =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestListNeeds(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	needs := m.write(filepath.Join(m.root, "ws", "needs.yaml"), "needs: [rg]\n")
+	m.write(filepath.Join(m.home, "toolbed.yaml"), "version: 1\ntools:\n  jq:\n")
+	rows, err := m.open(Options{Needs: []string{needs}}).List(t.Context(), ListOptions{Needs: needs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Name != "rg" || rows[0].Layer != LayerNeeds || rows[0].Status != StatusPresent {
+		t.Fatalf("rows = %+v", rows)
+	}
+}
+
+func TestWhich(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	m.write(filepath.Join(m.home, "toolbed.yaml"), "version: 1\ntools:\n  jq:\n  sling:\n  imagemagick:\n")
+	m.write(filepath.Join(m.home, "toolbed.lock"), "version: 1\ntools:\n  imagemagick:\n    version: 7.1.1-41\n    source: system\n    bins: [magick, convert]\n")
+	b := m.open(Options{})
+	tests := []struct {
+		command string
+		want    Which
+	}{
+		{"jq", Which{Command: "jq", Version: "1.7.1", Manager: "brew", Package: "jq", Declared: true, Layer: LayerYours, Tool: "jq", Status: StatusPresent}},
+		{"rg", Which{Command: "rg", Version: "14.1.0", Manager: "brew", Package: "rg", Status: StatusNotDeclared}},
+		{"nope", Which{Command: "nope", Status: StatusNotDeclared}},
+		{"sling", Which{Command: "sling", Declared: true, Layer: LayerYours, Tool: "sling", Status: StatusMissing}},
+		{"convert", Which{Command: "convert", Version: "7.1.1-41", Manager: "brew", Package: "imagemagick", Declared: true,
+			Layer: LayerYours, Tool: "imagemagick", Source: "system", Status: StatusPresent}},
+	}
+	for _, tt := range tests {
+		got, err := b.Which(t.Context(), tt.command)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tt.want.Version != "" && (len(got.Copies) != 1 || got.Path != filepath.Join(m.prefix, "bin", tt.command)) {
+			t.Errorf("%s: copies %+v, path %q", tt.command, got.Copies, got.Path)
+		}
+		got.Copies, got.Path = nil, ""
+		if !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("Which(%s) =\n%+v\nwant\n%+v", tt.command, got, tt.want)
+		}
+	}
+}
+
+func newFakeMachine(t *testing.T) *fakeMachine {
+	t.Helper()
+	root := t.TempDir()
+	m := &fakeMachine{t: t, root: root, bin: fakebin.New(t), prefix: filepath.Join(root, "brew"),
+		home: filepath.Join(root, "toolbed"), user: filepath.Join(root, "user")}
+	m.bin.File("brew.json", fakeBrewJSON)
+	m.bin.Program("brew", `case "$1" in
+--prefix) echo '`+m.prefix+`';;
+info) /bin/cat "$FAKE_DIR/.out/brew.json";;
+uninstall) echo "$*" >"$FAKE_DIR/.out/uninstalled"; exit 1;;
+*) exit 1;;
+esac`)
+	for _, c := range []string{"jq/1.7.1/bin/jq", "imagemagick/7.1.1-41/bin/magick", "imagemagick/7.1.1-41/bin/convert", "rg/14.1.0/bin/rg"} {
+		m.exe(filepath.Join(m.prefix, "Cellar", c))
+		rel := filepath.Join("..", "Cellar", c)
+		m.symlink(rel, filepath.Join(m.prefix, "bin", filepath.Base(c)))
+	}
+	m.path = []string{m.bin.Path(), filepath.Join(m.prefix, "bin")}
+	return m
+}
+
+func (m *fakeMachine) exe(p string) {
+	m.t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		m.t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		m.t.Fatal(err)
+	}
+}
+
+func (m *fakeMachine) symlink(target, p string) {
+	m.t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		m.t.Fatal(err)
+	}
+	if err := os.Symlink(target, p); err != nil {
+		m.t.Fatal(err)
+	}
+}
+
+func (m *fakeMachine) write(p, text string) string {
+	m.t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		m.t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+		m.t.Fatal(err)
+	}
+	return p
+}
+
+func (m *fakeMachine) open(o Options) *Bed {
+	m.t.Helper()
+	o.Home, o.UserHome = m.home, m.user
+	o.Path = strings.Join(m.path, string(os.PathListSeparator))
+	b, err := Open(m.t.Context(), o)
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	return b
+}
+
+// repo makes a repository under the user home and gives its root.
+func (m *fakeMachine) repo() string {
+	r := filepath.Join(m.user, "src", "app")
+	m.write(filepath.Join(r, ".git", "HEAD"), "ref: refs/heads/main\n")
+	return r
+}

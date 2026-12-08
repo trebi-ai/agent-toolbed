@@ -1,0 +1,16 @@
+# Node versions that nvm installed.
+name: nvm
+label: nvm
+platforms: [darwin, linux]
+kind: version
+detect: test -d {nvm_dir}
+vars:
+  nvm_dir: {env: NVM_DIR, default: "~/.nvm"}
+owner:
+  path: ["{nvm_dir}/versions/{name}/v{version}/"]
+list:
+  dirs: "{nvm_dir}/versions/node/*"
+  parse: {format: dirs, pattern: '/versions/(?P<name>[^/]+)/v(?P<version>[^/]+)$'}
+bins: {path: "{nvm_dir}/versions/{name}/v{version}/bin/*"}
+pins_version: true
+needs_root: false

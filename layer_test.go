@@ -1,0 +1,68 @@
+package toolbed
+
+import (
+	"reflect"
+	"testing"
+)
+
+func TestMerge(t *testing.T) {
+	t.Parallel()
+	yours := Layer{Name: LayerYours, Tools: map[string]ToolSpec{
+		"rbw": {From: "cargo:rbw"},
+		"gh":  {},
+	}}
+	product := Layer{Name: LayerProduct, Label: "Product", Tools: map[string]ToolSpec{
+		"rbw":  {From: "github:doy/rbw", State: &StateSpec{Path: "~/.config/rbw"}},
+		"sqlx": {VersionMatch: MatchExact},
+	}}
+	repo := Layer{Name: LayerRepo, Tools: map[string]ToolSpec{"shellcheck": {}, "gh": {}}}
+	set := Merge(yours, product, repo)
+
+	tests := []struct {
+		name string
+		want Declared
+	}{
+		{"the user layer wins on from", Declared{Name: "rbw", Layer: LayerYours, Layers: []LayerName{LayerYours, LayerProduct},
+			Spec: ToolSpec{From: "cargo:rbw", State: &StateSpec{Path: "~/.config/rbw"}}}},
+		{"the repository layer adds a name", Declared{Name: "shellcheck", Layer: LayerRepo, Layers: []LayerName{LayerRepo}}},
+		{"a field of a low layer stays", Declared{Name: "sqlx", Layer: LayerProduct, Layers: []LayerName{LayerProduct},
+			Spec: ToolSpec{VersionMatch: MatchExact}}},
+		{"each layer is listed", Declared{Name: "gh", Layer: LayerYours, Layers: []LayerName{LayerYours, LayerRepo}}},
+	}
+	for _, tt := range tests {
+		got, ok := set.Lookup(tt.want.Name)
+		if !ok || !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("%s: Lookup = %+v, want %+v", tt.name, got, tt.want)
+		}
+	}
+	var names []string
+	for _, d := range set.Tools() {
+		names = append(names, d.Name)
+	}
+	if !reflect.DeepEqual(names, []string{"gh", "rbw", "shellcheck", "sqlx"}) {
+		t.Fatalf("Tools = %v", names)
+	}
+	if only := set.Only([]string{"gh"}).Tools(); len(only) != 1 || only[0].Name != "gh" {
+		t.Fatalf("Only = %+v", only)
+	}
+	if set.Label(LayerProduct) != "Product" || set.Label(LayerRepo) != "repo" {
+		t.Fatal("labels")
+	}
+}
+
+func TestSetHonorsConfigLayers(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	cfg := writeTemp(t, "toolbed.yaml", "version: 1\nlayers: [yours]\ntools:\n  gh:\n")
+	needs := writeTemp(t, "needs.yaml", "needs: [jq]\n")
+	b, err := Open(t.Context(), Options{Home: home, Config: cfg, Needs: []string{needs}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := b.Set().Lookup("jq"); ok {
+		t.Fatal("layers: [yours] kept the needs layer")
+	}
+	if _, ok := b.Set().Lookup("gh"); !ok {
+		t.Fatal("layers: [yours] dropped the user layer")
+	}
+}

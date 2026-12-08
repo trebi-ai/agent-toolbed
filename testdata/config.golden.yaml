@@ -1,0 +1,16 @@
+# Yours. agent-toolbed keeps your comments.
+version: 1
+version_match: minor # exact | minor | major
+
+tools:
+  gh:
+  # JSON on the command line
+  jq:
+  himalaya:
+    state: ~/Library/Application Support/himalaya
+
+  just:
+  sling:
+    state: {path: ~/.sling, skip: [bin, logs]}
+  # no paths: a folder can be elsewhere on
+  # another machine

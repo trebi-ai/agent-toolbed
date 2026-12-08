@@ -1,0 +1,19 @@
+# Arch Linux packages.
+name: pacman
+label: pacman
+platforms: [linux]
+kind: system
+detect: pacman --version
+owner:
+  cmd: pacman -Qo {path}
+  parse: {format: regex, pattern: 'is owned by (?P<name>\S+) (?P<version>\S+)$'}
+list:
+  cmd: pacman -Q
+  parse: {format: regex, pattern: '^(?P<name>\S+) (?P<version>\S+)$'}
+bins: {cmd: "pacman -Qlq {name}", filter: /bin/}
+search: pacman -Si {name}
+install: pacman -S --noconfirm {name}
+upgrade: pacman -S --noconfirm {name}
+uninstall: pacman -R --noconfirm {name}
+pins_version: false
+needs_root: true

@@ -1,0 +1,19 @@
+# Tools that mise installed. The list key is the backend of the install.
+name: mise
+label: mise
+platforms: [darwin, linux]
+kind: version
+detect: mise --version
+vars:
+  mise_data: {env: MISE_DATA_DIR, default: "~/.local/share/mise"}
+owner:
+  path: ["{mise_data}/installs/{name}/{version}/"]
+list:
+  cmd: mise ls --json
+  parse: {format: json, name: "@key", version: version, path: install_path}
+source: "{name}@{version}"
+install: mise install {name}@{version}
+upgrade: mise upgrade {name}
+uninstall: mise uninstall {name}@{version}
+pins_version: true
+needs_root: false

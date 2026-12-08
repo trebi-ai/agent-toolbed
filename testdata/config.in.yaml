@@ -1,0 +1,17 @@
+# Yours. agent-toolbed keeps your comments.
+version: 1
+version_match: minor # exact | minor | major
+
+tools:
+  gh:
+  # JSON on the command line
+  jq:
+  himalaya:
+    state: ~/Library/Application Support/himalaya
+
+  # a password manager
+  rbw:
+    from: cargo:rbw # only when it is not found
+  just:
+  # no paths: a folder can be elsewhere on
+  # another machine

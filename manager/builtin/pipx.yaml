@@ -1,0 +1,19 @@
+# Python tools that pipx installed.
+name: pipx
+label: pipx
+platforms: [darwin, linux]
+kind: language
+detect: pipx --version
+vars:
+  pipx_home: {env: PIPX_HOME, default: "~/.local/pipx"}
+owner:
+  path: ["{pipx_home}/venvs/{name}/"]
+list:
+  cmd: pipx list --json
+  parse: {format: json, items: venvs, name: "@key", version: metadata.main_package.package_version}
+source: pypi:{name}@{version}
+install: pipx install {name}=={version}
+upgrade: pipx upgrade {name}
+uninstall: pipx uninstall {name}
+pins_version: true
+needs_root: false
