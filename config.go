@@ -54,7 +54,7 @@ var (
 	ErrInvalid  = errors.New("toolbed: invalid")
 	ErrNotFound = errors.New("toolbed: not found")
 
-	toolName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@+-]*$`)
+	toolName = regexp.MustCompile(`^(?:@[A-Za-z0-9][A-Za-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._@+-]*$`)
 )
 
 // LoadConfig reads a config file. A missing file gives an empty config.
@@ -252,7 +252,7 @@ func (c *Config) decodeTools(v *yaml.Node) error {
 	for i := 0; i < len(v.Content); i += 2 {
 		k := v.Content[i]
 		if err := checkName(k.Value); err != nil {
-			return f.errorf(k, "tool name %q: use letters, digits and . _ @ + -", k.Value)
+			return f.errorf(k, "tool name %q: use letters, digits and . _ @ + -, or @scope/name", k.Value)
 		}
 		spec, err := c.decodeTool(v.Content[i+1])
 		if err != nil {
@@ -336,7 +336,7 @@ func mergeSpec(v *yaml.Node, spec ToolSpec) bool {
 
 func checkName(name string) error {
 	if !toolName.MatchString(name) {
-		return fmt.Errorf("%w: tool name %q: use letters, digits and . _ @ + -", ErrInvalid, name)
+		return fmt.Errorf("%w: tool name %q: use letters, digits and . _ @ + -, or @scope/name", ErrInvalid, name)
 	}
 	return nil
 }

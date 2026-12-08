@@ -145,7 +145,7 @@ func (r *RepoFile) decode() error {
 		}
 		for _, n := range v.Content {
 			if err := checkName(n.Value); err != nil {
-				return f.errorf(n, "tool name %q: use letters, digits and . _ @ + -", n.Value)
+				return f.errorf(n, "tool name %q: use letters, digits and . _ @ + -, or @scope/name", n.Value)
 			}
 			r.Needs = append(r.Needs, n.Value)
 		}

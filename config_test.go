@@ -63,8 +63,32 @@ func TestConfigAddMergesAndCreates(t *testing.T) {
 	if got := readFile(t, p); got != want {
 		t.Fatalf("file =\n%s\nwant\n%s", got, want)
 	}
-	if _, err := c.Add("a/b", ToolSpec{}); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("a name with a slash: err = %v", err)
+	for _, n := range []string{"a/b", "@a/b/c", "@/b", "@a/", "a@b/c"} {
+		if _, err := c.Add(n, ToolSpec{}); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("Add(%q): err = %v, want ErrInvalid", n, err)
+		}
+	}
+}
+
+func TestConfigScopedName(t *testing.T) {
+	t.Parallel()
+	p := filepath.Join(t.TempDir(), "toolbed.yaml")
+	c, err := LoadConfig(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Add("@anthropic-ai/claude-code", ToolSpec{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Save(); err != nil {
+		t.Fatal(err)
+	}
+	again, err := LoadConfig(p)
+	if err != nil {
+		t.Fatalf("load again: %v\n%s", err, readFile(t, p))
+	}
+	if _, ok := again.Tools["@anthropic-ai/claude-code"]; !ok {
+		t.Fatalf("Tools = %+v", again.Tools)
 	}
 }
 
