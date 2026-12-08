@@ -99,6 +99,15 @@ func (p Platform) OS() string {
 	return goos
 }
 
+// Fallback gives the platform whose build runs on p under emulation:
+// windows-arm64 runs windows-amd64 builds. Other platforms have none.
+func (p Platform) Fallback() (Platform, bool) {
+	if p == WindowsARM64 {
+		return WindowsAMD64, true
+	}
+	return "", false
+}
+
 func ParsePlatform(s string) (Platform, error) {
 	for _, p := range Platforms() {
 		if string(p) == s {

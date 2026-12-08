@@ -185,8 +185,9 @@ func (b *Bed) linkOf(tool string) string {
 	if !ok {
 		return ""
 	}
+	bin := NewBin(b.home.Bin(), b.self)
 	for _, c := range b.binCommands(d) {
-		if t, err := os.Readlink(filepath.Join(b.home.Bin(), c)); err == nil {
+		if t, ok := bin.target(c); ok {
 			return t
 		}
 	}
@@ -249,6 +250,9 @@ func (b *Bed) step(ctx context.Context, ms []*manager.Manager, d Declared, e Loc
 		}
 	case e.Source.UserSpace() && (!e.Source.binary() || e.hasAsset(b.platform)):
 		s.Action, s.Manager = ActionInstall, "mise"
+	case e.Source.UserSpace() && e.emulated(b.platform):
+		fb, _ := b.platform.Fallback()
+		s.Action, s.Manager, s.Note = ActionInstall, "mise", fmt.Sprintf("%s runs under %s emulation", d.Name, fb)
 	case e.Source.System():
 		b.systemStep(ctx, ms, &s, e)
 	default:
@@ -261,6 +265,49 @@ func (b *Bed) step(ctx context.Context, ms []*manager.Manager, d Declared, e Loc
 // systemStep picks a system manager of this machine that the lock names.
 // A manager that needs no root wins.
 func (b *Bed) systemStep(ctx context.Context, ms []*manager.Manager, s *Step, e LockEntry) {
+	pick := systemManager(ms, e)
+	if pick == nil {
+		s.Action = ActionNoSource
+		s.Note = fmt.Sprintf("no system manager of this machine has %s: run `%s add %s --from <source>`", s.Tool, b.name, s.Tool)
+		return
+	}
+	name := e.System[pick.Name()]
+	pins := pick.File().PinsVersion
+	version := ""
+	if pins == manager.PinsTrue || pins == manager.PinsPartial {
+		version = e.Version
+	}
+	argv, err := pick.Argv("install", name, version)
+	if err != nil {
+		s.Action, s.Note = ActionNoSource, err.Error()
+		return
+	}
+	s.Manager, s.Argv = pick.Name(), argv
+	if pick.File().NeedsRoot {
+		// Windows has no sudo: the user runs the command in an admin
+		// terminal.
+		s.Action = ActionNeedsRoot
+		if b.platform.OS() != "windows" {
+			s.Argv = append([]string{"sudo"}, argv...)
+		}
+		return
+	}
+	s.Action = ActionSystem
+	s.Close = pins != manager.PinsTrue
+	if !s.Close {
+		return
+	}
+	if found, err := pick.Search(ctx, name); err == nil && len(found) > 0 && found[0].Version != "" {
+		s.Close = !b.accepts(s.Tool, e.Version, found[0].Version)
+		if s.Close {
+			s.Note = fmt.Sprintf("%s gives %s; the lock has %s", b.ManagerLabel(pick.Name()), found[0].Version, e.Version)
+		}
+	}
+}
+
+// systemManager gives the system manager of ms that the lock names. A
+// manager that needs no root wins.
+func systemManager(ms []*manager.Manager, e LockEntry) *manager.Manager {
 	var pick *manager.Manager
 	for _, m := range ms {
 		if m.File().Kind != manager.KindSystem || e.System[m.Name()] == "" {
@@ -270,30 +317,7 @@ func (b *Bed) systemStep(ctx context.Context, ms []*manager.Manager, s *Step, e 
 			pick = m
 		}
 	}
-	if pick == nil {
-		s.Action = ActionNoSource
-		s.Note = fmt.Sprintf("no system manager of this machine has %s: run `%s add %s --from <source>`", s.Tool, b.name, s.Tool)
-		return
-	}
-	name := e.System[pick.Name()]
-	argv, err := pick.Argv("install", name, "")
-	if err != nil {
-		s.Action, s.Note = ActionNoSource, err.Error()
-		return
-	}
-	s.Manager, s.Argv = pick.Name(), argv
-	if pick.File().NeedsRoot {
-		s.Action, s.Argv = ActionNeedsRoot, append([]string{"sudo"}, argv...)
-		return
-	}
-	s.Action = ActionSystem
-	s.Close = true
-	if found, err := pick.Search(ctx, name); err == nil && len(found) > 0 && found[0].Version != "" {
-		s.Close = !b.accepts(s.Tool, e.Version, found[0].Version)
-		if s.Close {
-			s.Note = fmt.Sprintf("%s gives %s; the lock has %s", b.ManagerLabel(pick.Name()), found[0].Version, e.Version)
-		}
-	}
+	return pick
 }
 
 // unlocked gives the tools of o that have no lock entry, or no asset for
@@ -306,7 +330,7 @@ func (b *Bed) unlocked(o SyncOptions) ([]string, error) {
 	var out []string
 	for _, d := range set.Tools() {
 		e, ok := b.lock.Entry(d.Name)
-		if !ok || e.Version == "" || (e.Source.binary() && !e.hasAsset(b.platform)) {
+		if !ok || e.Version == "" || (e.Source.binary() && !e.hasAsset(b.platform) && !e.emulated(b.platform)) {
 			out = append(out, d.Name)
 		}
 	}
@@ -373,6 +397,13 @@ func (b *Bed) miseTool(name string, e LockEntry) mise.Tool {
 			t.Assets[n] = mise.Asset{URL: a.URL, Checksum: "sha256:" + a.SHA256}
 		}
 	}
+	// mise reads the asset of this platform: the emulated build goes there.
+	if fb, ok := b.platform.Fallback(); ok && e.emulated(b.platform) {
+		from, _ := mise.PlatformName(string(fb)) // each Platform has a mise name
+		if to, err := mise.PlatformName(string(b.platform)); err == nil {
+			t.Assets[to] = t.Assets[from]
+		}
+	}
 	return t
 }
 
@@ -399,4 +430,11 @@ func (b *Bed) installDir(ctx context.Context, name string, e LockEntry) string {
 func (e LockEntry) hasAsset(p Platform) bool {
 	_, ok := e.Assets[p]
 	return ok
+}
+
+// emulated is true when p has no asset, and the fallback platform of p
+// has one.
+func (e LockEntry) emulated(p Platform) bool {
+	fb, ok := p.Fallback()
+	return ok && !e.hasAsset(p) && e.hasAsset(fb)
 }

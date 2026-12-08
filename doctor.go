@@ -8,7 +8,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"runtime"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -107,7 +106,7 @@ func (b *Bed) Doctor(ctx context.Context, o DoctorOptions) (Report, error) {
 		{"state", b.checkState},
 		{"binary", b.checkBinary},
 		{"views", b.checkViews},
-	}, o.Extra...)
+	}, append(b.platformChecks(), o.Extra...)...)
 	first := runChecks(ctx, checks)
 	if !o.Fix || dry {
 		return Report{Findings: first}, ctx.Err()
@@ -187,18 +186,14 @@ func (b *Bed) checkLinks(ctx context.Context) ([]Finding, error) {
 			out = append(out, problem(c, "the link points to "+b.tilde(cmp.Or(e.Target, "a stub"))+"; the copy is "+b.tilde(want[c].Target)))
 		}
 	}
-	stubbed := 0
-	if runtime.GOOS != "windows" {
-		for _, c := range rep.Stubbed {
-			stubbed++
-			out = append(out, problem(c, "no link and no stub"))
-		}
+	for _, c := range rep.Stubbed {
+		out = append(out, problem(c, "no link and no stub"))
 	}
 	for _, c := range rep.Removed {
 		out = append(out, problem(c, "no declared tool gives it"))
 	}
 	out = append(out, b.foreignFindings(entries, want)...)
-	good := len(want) - len(rep.Linked) - stubbed
+	good := len(want) - len(rep.Linked) - len(rep.Stubbed)
 	return append(out, Finding{Level: LevelOK, Text: fmt.Sprintf("%d of %d commands have a link or a stub", good, len(want))}), nil
 }
 
@@ -214,7 +209,7 @@ func (b *Bed) foreignFindings(entries []BinEntry, want map[string]BinEntry) []Fi
 		if e.Target != "" && !fileExists(e.Target) {
 			text = "the link points to a missing file: " + b.tilde(e.Target) + "; " + text
 		}
-		out = append(out, Finding{Subject: e.Command, Level: LevelNote, Text: text, Fix: "remove " + b.tilde(filepath.Join(b.home.Bin(), e.Command))})
+		out = append(out, Finding{Subject: e.Command, Level: LevelNote, Text: text, Fix: "remove " + b.tilde(NewBin(b.home.Bin(), b.self).file(e.Command))})
 	}
 	return out
 }

@@ -75,7 +75,7 @@ func (b *Bed) clearBin() ([]string, error) {
 		own := b.ours(e) && (e.Command != SelfCommand || len(b.self) == 0 || e.Target == b.self[0])
 		switch {
 		case !own:
-			kept = append(kept, filepath.Join(b.home.Bin(), e.Command))
+			kept = append(kept, NewBin(b.home.Bin(), b.self).file(e.Command))
 		case !b.dryRun:
 			if err := bin.Remove(e.Command); err != nil {
 				return kept, err

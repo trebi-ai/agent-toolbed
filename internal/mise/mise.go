@@ -84,9 +84,9 @@ func New(program, cacheDir string) *Mise {
 	return &Mise{path: program, root: rootDir(cacheDir), env: os.Environ(), log: slog.Default()}
 }
 
-// Ensure gives the pinned mise in <cacheDir>/mise/<Version>/mise. It
-// downloads the release when the file is not there or its sha256 does not
-// match the pin.
+// Ensure gives the pinned mise in <cacheDir>/mise/<Version>/mise, or
+// mise.exe for a zip release. It downloads the release when the file is
+// not there or its sha256 does not match the pin.
 func Ensure(ctx context.Context, cacheDir, platform string, client *http.Client) (*Mise, error) {
 	p, ok := pins[platform]
 	if !ok {
@@ -101,11 +101,10 @@ func Cached(cacheDir, platform string) (*Mise, bool) {
 	if !ok {
 		return nil, false
 	}
-	path := programPath(cacheDir)
-	if sum, err := fileSHA256(path); err != nil || sum != p.SHA256 {
+	if !p.cached(cacheDir) {
 		return nil, false
 	}
-	return New(path, cacheDir), true
+	return New(p.program(cacheDir), cacheDir), true
 }
 
 // PlatformName maps a platform such as darwin-arm64 to the mise name
@@ -135,14 +134,23 @@ func FromPlatformName(name string) (string, error) {
 }
 
 func ensure(ctx context.Context, cacheDir string, p pin, client *http.Client) (*Mise, error) {
-	path := programPath(cacheDir)
-	if sum, err := fileSHA256(path); err == nil && sum == p.SHA256 {
+	path := p.program(cacheDir)
+	if p.cached(cacheDir) {
 		return New(path, cacheDir), nil
 	}
-	if strings.HasSuffix(p.Asset, ".zip") {
-		return nil, fmt.Errorf("%w: %s is a zip archive, which this build does not unpack", ErrPlatform, p.Asset)
+	client = cmp.Or(client, http.DefaultClient)
+	if !p.zip() {
+		if err := download(ctx, client, releaseURL+p.Asset, path, p.SHA256); err != nil {
+			return nil, err
+		}
+		return New(path, cacheDir), nil
 	}
-	if err := download(ctx, cmp.Or(client, http.DefaultClient), releaseURL+p.Asset, path, p.SHA256); err != nil {
+	archive := filepath.Join(filepath.Dir(path), p.Asset)
+	if err := download(ctx, client, releaseURL+p.Asset, archive, p.SHA256); err != nil {
+		return nil, err
+	}
+	defer os.Remove(archive) //nolint:errcheck // the stamp keeps the facts
+	if err := p.unpack(archive, path); err != nil {
 		return nil, err
 	}
 	return New(path, cacheDir), nil
@@ -341,8 +349,6 @@ func (m *Mise) ensureRoot() error {
 }
 
 func rootDir(cacheDir string) string { return filepath.Join(cacheDir, "mise", "root") }
-
-func programPath(cacheDir string) string { return filepath.Join(cacheDir, "mise", Version, "mise") }
 
 // download writes url to path through a temporary file. The file must
 // match sum.

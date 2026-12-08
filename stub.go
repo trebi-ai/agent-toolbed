@@ -30,8 +30,8 @@ func (b *Bed) RunStub(ctx context.Context, command string) (StubOutcome, error) 
 		return StubOutcome{}, err
 	}
 	defer unlock()
-	link := filepath.Join(b.home.Bin(), command)
-	if t, err := os.Readlink(link); err == nil {
+	bin := NewBin(b.home.Bin(), b.self)
+	if t, ok := bin.target(command); ok {
 		return StubOutcome{Path: t}, nil
 	}
 	d, ok := b.declaring(command)
@@ -55,6 +55,10 @@ func (b *Bed) RunStub(ctx context.Context, command string) (StubOutcome, error) 
 	s := r.Step
 	switch s.Action {
 	case ActionNeedsRoot:
+		if b.platform.OS() == "windows" {
+			return StubOutcome{Exit: ExitNotFound, Line: fmt.Sprintf("%s: %s needs %s, and %s never starts an admin process. Run in an admin terminal:\n  %s",
+				b.name, d.Name, b.ManagerLabel(s.Manager), b.name, strings.Join(s.Argv, " "))}, nil
+		}
 		return StubOutcome{Exit: ExitNotFound, Line: fmt.Sprintf("%s: %s needs %s, and %s does not run sudo. Run:\n  %s",
 			b.name, d.Name, b.ManagerLabel(s.Manager), b.name, strings.Join(s.Argv, " "))}, nil
 	case ActionNoSource, ActionNone:
@@ -63,8 +67,8 @@ func (b *Bed) RunStub(ctx context.Context, command string) (StubOutcome, error) 
 	if r.Err != nil {
 		return StubOutcome{}, fmt.Errorf("install %s: %w", d.Name, r.Err)
 	}
-	target, err := os.Readlink(link)
-	if err != nil {
+	target, ok := bin.target(command)
+	if !ok {
 		return StubOutcome{}, fmt.Errorf("%s: no %s after the install of %s", b.name, command, d.Name)
 	}
 	return StubOutcome{Path: target, Line: b.installLine(s, e, target)}, nil

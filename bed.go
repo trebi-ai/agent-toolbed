@@ -209,6 +209,10 @@ const (
 	StatusTwoCopies Status = "two_copies"
 )
 
+// NoteEmulated is the note of List for a tool that runs the build of the
+// fallback platform, for example an x64 build on windows-arm64.
+const NoteEmulated = "emulated: the lock has an x64 build only"
+
 // noCopyNote starts the note of Add for a tool with no copy.
 const noCopyNote = "not on this machine"
 
@@ -396,6 +400,9 @@ func (b *Bed) List(ctx context.Context, o ListOptions) ([]Row, error) {
 		row := Row{Name: d.Name, Layer: d.Layer, Layers: d.Layers, State: d.Spec.State, Source: b.source(d)}
 		b.fillCopy(ctx, ms, &row, b.commands(d))
 		b.markMismatch(&row, st, pins)
+		if e, ok := b.lock.Entry(d.Name); ok && e.emulated(b.platform) {
+			row.Notes = append(row.Notes, NoteEmulated)
+		}
 		rows = append(rows, row)
 	}
 	for _, n := range o.Tools {
@@ -417,7 +424,7 @@ func (b *Bed) Which(ctx context.Context, command string) (Which, error) {
 	if d, ok := b.declaring(command); ok {
 		w.Declared, w.Tool, w.Layer, w.Source, w.Status = true, d.Name, d.Layer, b.source(d), StatusMissing
 	}
-	if link := filepath.Join(b.home.Bin(), command); exists(link) {
+	if link := NewBin(b.home.Bin(), b.self).file(command); exists(link) {
 		w.Link = link
 	}
 	ms, err := b.managers(ctx)
@@ -576,9 +583,10 @@ func (b *Bed) fillCopy(ctx context.Context, ms []*manager.Manager, row *Row, com
 // folder: a tool that Sync installed.
 func (b *Bed) miseLink(commands []string) string {
 	data := b.miseData()
+	bin := NewBin(b.home.Bin(), b.self)
 	for _, c := range commands {
-		t, err := os.Readlink(filepath.Join(b.home.Bin(), c))
-		if err == nil && data != "" && strings.HasPrefix(t, data+string(filepath.Separator)) && fileExists(t) {
+		t, ok := bin.target(c)
+		if ok && data != "" && b.under(t, data) && fileExists(t) {
 			return t
 		}
 	}
@@ -820,9 +828,14 @@ func (b *Bed) tilde(p string) string {
 	return p
 }
 
-// commandName is the file name of a command with no .exe.
+// commandName is the file name of a command with no .exe, .cmd or .bat.
 func commandName(path string) string {
-	return strings.TrimSuffix(filepath.Base(path), ".exe")
+	base := filepath.Base(path)
+	switch strings.ToLower(filepath.Ext(base)) {
+	case ".exe", ".cmd", ".bat":
+		return base[:len(base)-4]
+	}
+	return base
 }
 
 func exists(p string) bool {

@@ -1,19 +1,14 @@
 package toolbed
 
 import (
-	"bytes"
 	"cmp"
 	"context"
-	"errors"
-	"fmt"
-	"io"
 	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/trebi-ai/agent-toolbed/manager"
 )
@@ -44,88 +39,23 @@ type BinReport struct {
 // it and never removes it, also when a product writes it.
 const SelfCommand = "agent-toolbed"
 
-// stubMarker starts each stub. The number is the format of the stub.
-const stubMarker = "#!/bin/sh\n# agent-toolbed stub 1 tool="
-
 func NewBin(dir string, self []string) Bin { return Bin{dir: dir, self: slices.Clone(self)} }
 
-// Entries gives the files of the folder, sorted by command.
-func (b Bin) Entries() ([]BinEntry, error) {
-	des, err := os.ReadDir(b.dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", b.dir, err)
-	}
-	var out []BinEntry
-	for _, de := range des {
-		if strings.HasPrefix(de.Name(), ".") || de.IsDir() {
-			continue
-		}
-		p := filepath.Join(b.dir, de.Name())
-		e := BinEntry{Command: de.Name()}
-		if de.Type()&os.ModeSymlink != 0 {
-			if e.Target, err = os.Readlink(p); err != nil {
-				return nil, fmt.Errorf("read %s: %w", p, err)
-			}
-		} else if tool, ok := stubTool(p); ok {
-			e.Stub, e.Tool = true, tool
-		}
-		out = append(out, e)
-	}
-	return out, nil
-}
+// Entries gives the files of the folder, sorted by command. On Windows a
+// command is a shim executable with its sidecar, or a .cmd forwarder.
+func (b Bin) Entries() ([]BinEntry, error) { return b.entries() }
 
-// Link points command to target. It writes the link under a temporary name
-// and renames it, so a running shell never sees a gap.
-func (b Bin) Link(command, target string) error {
-	if err := os.MkdirAll(b.dir, 0o700); err != nil {
-		return fmt.Errorf("make %s: %w", b.dir, err)
-	}
-	tmp := filepath.Join(b.dir, fmt.Sprintf(".%s.%d.%d", command, os.Getpid(), time.Now().UnixNano()))
-	if err := os.Symlink(target, tmp); err != nil {
-		return fmt.Errorf("link %s: %w", command, err)
-	}
-	if err := os.Rename(tmp, filepath.Join(b.dir, command)); err != nil {
-		_ = os.Remove(tmp) // the rename error wins
-		return fmt.Errorf("link %s: %w", command, err)
-	}
-	return nil
-}
+// Link points command to target. A running shell never sees a gap: on
+// unix the new link replaces the old one by a rename; on Windows the
+// sidecar of the shim changes by a rename.
+func (b Bin) Link(command, target string) error { return b.link(command, target) }
 
-// Stub writes a sh script that installs the tool at its first call, then
-// runs it. On Windows it gives errors.ErrUnsupported.
-func (b Bin) Stub(command, tool string) error {
-	if runtime.GOOS == "windows" {
-		return fmt.Errorf("stub %s: %w", command, errors.ErrUnsupported)
-	}
-	return writeFileMode(filepath.Join(b.dir, command), b.stubText(command, tool), 0o755)
-}
+// Stub writes the entry that installs the tool at its first call, then
+// runs it: a sh script on unix, a shim with no target on Windows.
+func (b Bin) Stub(command, tool string) error { return b.stub(command, tool) }
 
 // Remove removes the entry of command. A missing entry is no error.
-func (b Bin) Remove(command string) error {
-	if err := os.Remove(filepath.Join(b.dir, command)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("remove %s: %w", command, err)
-	}
-	return nil
-}
-
-// stubText runs self, else agent-toolbed from PATH when self is gone.
-func (b Bin) stubText(command, tool string) []byte {
-	var s bytes.Buffer
-	s.WriteString(stubMarker + tool + "\n")
-	call := "stub " + shellQuote(command) + ` -- "$@"`
-	if len(b.self) > 0 {
-		words := make([]string, len(b.self))
-		for i, w := range b.self {
-			words[i] = shellQuote(w)
-		}
-		fmt.Fprintf(&s, "if [ -x %s ]; then exec %s %s; fi\n", words[0], strings.Join(words, " "), call)
-	}
-	fmt.Fprintf(&s, "exec %s %s\n", SelfCommand, call)
-	return s.Bytes()
-}
+func (b Bin) Remove(command string) error { return b.remove(command) }
 
 // Reconcile makes <home>/bin match the declared tools. Each command of a
 // tool with a copy (on PATH or a mise install) gets a link to it; a command
@@ -142,6 +72,9 @@ func (b *Bed) Reconcile(ctx context.Context) (BinReport, error) {
 func (b *Bed) reconcile(ctx context.Context, dry bool) (BinReport, map[string]BinEntry, error) {
 	var rep BinReport
 	bin := NewBin(b.home.Bin(), b.self)
+	if !dry {
+		bin.prepare()
+	}
 	entries, err := bin.Entries()
 	if err != nil {
 		return rep, nil, err
@@ -197,14 +130,11 @@ func (b *Bed) setEntry(bin Bin, w, cur BinEntry, exists, dry bool, rep *BinRepor
 		rep.Stubbed = append(rep.Stubbed, w.Command)
 		return nil
 	}
-	err := bin.Stub(w.Command, w.Tool)
-	if errors.Is(err, errors.ErrUnsupported) {
-		return nil
+	if err := bin.Stub(w.Command, w.Tool); err != nil {
+		return err
 	}
-	if err == nil {
-		rep.Stubbed = append(rep.Stubbed, w.Command)
-	}
-	return err
+	rep.Stubbed = append(rep.Stubbed, w.Command)
+	return nil
 }
 
 // wantBin gives the entry that each declared command needs. An empty
@@ -322,16 +252,35 @@ func (b *Bed) ours(e BinEntry) bool {
 	}
 	dir := filepath.Dir(e.Target)
 	for _, p := range b.env.Path {
-		if p != "" && filepath.Clean(p) == dir && filepath.Clean(p) != filepath.Clean(b.home.Bin()) {
+		if p != "" && b.samePath(p, dir) && !b.samePath(p, b.home.Bin()) {
 			return true
 		}
 	}
 	data := b.miseData()
-	return data != "" && strings.HasPrefix(e.Target, data+string(filepath.Separator))
+	return data != "" && b.under(e.Target, data)
+}
+
+// samePath compares two paths. Windows paths have no case.
+func (b *Bed) samePath(x, y string) bool {
+	x, y = filepath.Clean(x), filepath.Clean(y)
+	if b.platform.OS() == "windows" {
+		return strings.EqualFold(x, y)
+	}
+	return x == y
+}
+
+// under is true when p is in the folder dir.
+func (b *Bed) under(p, dir string) bool {
+	prefix := dir + string(filepath.Separator)
+	if b.platform.OS() == "windows" {
+		return len(p) > len(prefix) && strings.EqualFold(p[:len(prefix)], prefix)
+	}
+	return strings.HasPrefix(p, prefix)
 }
 
 // miseData is the mise data folder: MISE_DATA_DIR, else
-// $XDG_DATA_HOME/mise, else ~/.local/share/mise.
+// %LOCALAPPDATA%\mise on Windows, else $XDG_DATA_HOME/mise, else
+// ~/.local/share/mise.
 func (b *Bed) miseData() string {
 	get := b.env.Getenv
 	if get == nil {
@@ -339,6 +288,9 @@ func (b *Bed) miseData() string {
 	}
 	if d := get("MISE_DATA_DIR"); d != "" {
 		return filepath.Clean(d)
+	}
+	if d := get("LOCALAPPDATA"); d != "" && b.platform.OS() == "windows" {
+		return filepath.Join(d, "mise")
 	}
 	if d := get("XDG_DATA_HOME"); d != "" {
 		return filepath.Join(d, "mise")
@@ -350,11 +302,14 @@ func (b *Bed) miseData() string {
 }
 
 // findCommand finds an executable file named command in an install
-// folder: at the root, in bin/, else at most three levels down.
+// folder: at the root, in bin/, else at most three levels down. On
+// Windows the file ends with .exe, .cmd or .bat.
 func findCommand(dir, command string) string {
-	for _, p := range []string{filepath.Join(dir, command), filepath.Join(dir, "bin", command)} {
-		if isExecutable(p) {
-			return p
+	for _, d := range []string{dir, filepath.Join(dir, "bin")} {
+		for _, ext := range programExts() {
+			if p := filepath.Join(d, command+ext); isExecutable(p) {
+				return p
+			}
 		}
 	}
 	found := ""
@@ -374,29 +329,25 @@ func findCommand(dir, command string) string {
 	return found
 }
 
-// stubTool reads the tool of a stub file.
-func stubTool(p string) (string, bool) {
-	f, err := os.Open(p)
-	if err != nil {
-		return "", false
-	}
-	defer f.Close()
-	head := make([]byte, 256)
-	n, _ := io.ReadFull(f, head) // a short file is fine
-	s := string(head[:n])
-	if !strings.HasPrefix(s, stubMarker) {
-		return "", false
-	}
-	tool, _, _ := strings.Cut(s[len(stubMarker):], "\n")
-	return tool, true
-}
-
-// shellQuote quotes a word for sh.
-func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
-
+// isExecutable is true for a file that can run: a file with an exec bit,
+// or on Windows a file with a program end.
 func isExecutable(p string) bool {
 	st, err := os.Stat(p)
-	return err == nil && !st.IsDir() && (runtime.GOOS == "windows" || st.Mode()&0o111 != 0)
+	if err != nil || st.IsDir() {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		return slices.Contains(programExts()[:3], strings.ToLower(filepath.Ext(p)))
+	}
+	return st.Mode()&0o111 != 0
+}
+
+// programExts gives the file name ends of a program on this system.
+func programExts() []string {
+	if runtime.GOOS == "windows" {
+		return []string{".exe", ".cmd", ".bat", ""}
+	}
+	return []string{""}
 }
 
 func fileExists(p string) bool {

@@ -1,6 +1,8 @@
 package mise
 
 import (
+	"archive/zip"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -91,6 +93,48 @@ func TestEnsureHTTPError(t *testing.T) {
 	}
 }
 
+func TestEnsureZip(t *testing.T) {
+	t.Parallel()
+	exe := []byte("MZ fake mise")
+	body := zipOf(t, map[string][]byte{"mise/bin/mise.exe": exe, "mise/README.md": []byte("read me")})
+	srv, calls := server(t, body)
+	client := &http.Client{Transport: redirect{to: mustURL(t, srv.URL)}}
+	cache := t.TempDir()
+	p := pin{Asset: "mise-test.zip", SHA256: sum(body)}
+	for range 2 {
+		m, err := ensure(t.Context(), cache, p, client)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(m.Path()); err != nil || string(got) != string(exe) || filepath.Base(m.Path()) != "mise.exe" {
+			t.Fatalf("program %s = %q, %v", m.Path(), got, err)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("calls = %d, want 1", calls.Load())
+	}
+	if !p.cached(cache) {
+		t.Fatal("not cached after ensure")
+	}
+	if _, err := os.Stat(filepath.Join(cache, "mise", Version, p.Asset)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the zip stays: %v", err)
+	}
+	// A changed program is not the pinned one.
+	if err := os.WriteFile(p.program(cache), []byte("other"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if p.cached(cache) {
+		t.Fatal("a changed mise.exe is cached")
+	}
+
+	empty := zipOf(t, map[string][]byte{"README.md": []byte("no program")})
+	srv2, _ := server(t, empty)
+	client2 := &http.Client{Transport: redirect{to: mustURL(t, srv2.URL)}}
+	if _, err := ensure(t.Context(), t.TempDir(), pin{Asset: "mise-test.zip", SHA256: sum(empty)}, client2); !errors.Is(err, ErrNoProgram) {
+		t.Fatalf("err = %v, want ErrNoProgram", err)
+	}
+}
+
 func TestPinsComplete(t *testing.T) {
 	t.Parallel()
 	hex64 := regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -156,6 +200,22 @@ func TestLockFileRoundTrip(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "url_api") {
 		t.Fatal("an unknown key is gone")
+	}
+}
+
+func TestLockFileSpecifier(t *testing.T) {
+	t.Parallel()
+	lf, err := parseLockFile([]byte("[[tools.'aqua:jqlang/jq']]\nversion = '1.8.2'\nspecifiers = ['latest']\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lf.set([]Tool{{Backend: "aqua:jqlang/jq", Version: "1.8.2"}, {Backend: "aqua:mikefarah/yq", Version: "4.44.3"}})
+	tools := lf.doc["tools"].(map[string]any)
+	for backend, want := range map[string][]any{"aqua:jqlang/jq": {"latest", "1.8.2"}, "aqua:mikefarah/yq": {"4.44.3"}} {
+		e := entries(tools[backend])
+		if len(e) != 1 || !reflect.DeepEqual(e[0]["specifiers"], want) {
+			t.Errorf("%s: entries = %+v", backend, e)
+		}
 	}
 }
 
@@ -285,4 +345,23 @@ func readFile(t *testing.T, p string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+func zipOf(t *testing.T, files map[string][]byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	for name, data := range files {
+		f, err := w.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
 }

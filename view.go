@@ -10,7 +10,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -112,7 +111,7 @@ func (b *Bed) setViewEntry(view Bin, w BinEntry, have []BinEntry) error {
 		}
 		return view.Link(w.Command, w.Target)
 	}
-	if runtime.GOOS == "windows" || (i >= 0 && have[i].Stub && have[i].Tool == w.Tool) {
+	if i >= 0 && have[i].Stub && have[i].Tool == w.Tool {
 		return nil
 	}
 	return view.Stub(w.Command, w.Tool)

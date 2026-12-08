@@ -47,10 +47,11 @@ func TestDoctorFix(t *testing.T) {
 			t.Fatalf("version finding = %+v", f)
 		}
 	}
-	if tool, ok := stubTool(filepath.Join(m.home, "bin", "sling")); !ok || tool != "sling" {
+	entries, _ := NewBin(filepath.Join(m.home, "bin"), nil).Entries()
+	if !slices.ContainsFunc(entries, func(e BinEntry) bool { return e.Command == "sling" && e.Stub && e.Tool == "sling" }) {
 		t.Fatal("no stub for sling")
 	}
-	if target, _ := os.Readlink(filepath.Join(m.home, "bin", "jq")); target != filepath.Join(m.prefix, "bin", "jq") {
+	if target, _ := NewBin(filepath.Join(m.home, "bin"), nil).target("jq"); target != filepath.Join(m.prefix, "bin", "jq") {
 		t.Fatalf("jq link = %q", target)
 	}
 }

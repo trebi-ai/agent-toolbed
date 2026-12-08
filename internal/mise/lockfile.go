@@ -68,7 +68,12 @@ func (l *lockFile) set(tools []Tool) {
 			}
 		}
 		if e == nil {
-			e = map[string]any{"version": t.Version, "backend": t.Backend, "specifiers": []any{t.Version}}
+			e = map[string]any{"version": t.Version, "backend": t.Backend}
+		}
+		// mise finds the entry of a request by its specifier. An entry
+		// from `mise lock` of "latest" has no specifier for the version.
+		if specs, _ := e["specifiers"].([]any); !slices.Contains(specs, any(t.Version)) {
+			e["specifiers"] = append(specs, t.Version)
 		}
 		for p, a := range t.Assets {
 			pv, _ := e[platformsKey+p].(map[string]any)
