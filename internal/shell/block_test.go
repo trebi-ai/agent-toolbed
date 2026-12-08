@@ -3,6 +3,7 @@ package shell
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -85,10 +86,11 @@ func TestEditorBackup(t *testing.T) {
 	if b, _ := os.ReadFile(want); string(b) != "a=1\n" {
 		t.Fatalf("backup = %q", b)
 	}
-	if st, _ := os.Stat(want); st.Mode().Perm() != 0o600 {
+	// Windows has no unix modes.
+	if st, _ := os.Stat(want); runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
 		t.Fatalf("backup mode %v", st.Mode())
 	}
-	if st, _ := os.Stat(rc); st.Mode().Perm() != 0o640 {
+	if st, _ := os.Stat(rc); runtime.GOOS != "windows" && st.Mode().Perm() != 0o640 {
 		t.Fatalf("the file lost its mode: %v", st.Mode())
 	}
 	res, err = ed.Edit(rc, apply)
@@ -125,5 +127,18 @@ func TestEditorBackup(t *testing.T) {
 	res, err = ed.DryRun().Edit(rc, func([]byte) ([]byte, bool, error) { return []byte("x"), true, nil })
 	if b, _ := os.ReadFile(rc); err != nil || !res.Changed || string(b) == "x" {
 		t.Fatalf("dry run: %+v %v %q", res, err, b)
+	}
+}
+
+func TestPwshBlockKeepsCRLF(t *testing.T) {
+	t.Parallel()
+	in := "\ufeffSet-Alias ll Get-ChildItem\r\n$x = 1\r\n"
+	out, changed := Apply([]byte(in), Pwsh.Line(nil))
+	if !changed || !strings.HasPrefix(string(out), in) || strings.Count(string(out), "\n") != strings.Count(string(out), "\r\n") {
+		t.Fatalf("Apply = %q", out)
+	}
+	back, _ := Remove(out)
+	if string(back) != in {
+		t.Fatalf("Remove = %q, want %q", back, in)
 	}
 }

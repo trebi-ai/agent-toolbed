@@ -126,12 +126,85 @@ func TestLine(t *testing.T) {
 	if got := Bash.Line(nil); got != `if command -v agent-toolbed >/dev/null 2>&1; then eval "$(agent-toolbed env --shell bash)"; fi` {
 		t.Errorf("no self: %s", got)
 	}
+	win := []string{`C:\Users\it's\agent-toolbed.exe`}
+	if got := Bash.Line(win); got != `if [ -x '/c/Users/it'\''s/agent-toolbed.exe' ]; then eval "$('/c/Users/it'\''s/agent-toolbed.exe' env --shell bash)"; fi` {
+		t.Errorf("bash with a Windows path: %s", got)
+	}
+	if got := Pwsh.Line(win); got != `if (Test-Path -LiteralPath 'C:\Users\it''s\agent-toolbed.exe') { & 'C:\Users\it''s\agent-toolbed.exe' env --shell pwsh | Out-String | Invoke-Expression }` {
+		t.Errorf("pwsh: %s", got)
+	}
+	if got := Pwsh.Line(nil); got != `if (Get-Command agent-toolbed -ErrorAction SilentlyContinue) { agent-toolbed env --shell pwsh | Out-String | Invoke-Expression }` {
+		t.Errorf("pwsh with no self: %s", got)
+	}
 	// The block does nothing when the program is gone.
-	if prog := shellProgram(t, Bash); prog != "" {
-		out, stderr := runShell(t, prog, "/usr/bin:/bin", Bash.Line([]string{"/nope/agent-toolbed"})+"; echo ok")
-		if out != "ok\n" || stderr != "" {
-			t.Errorf("gone: stdout %q, stderr %q", out, stderr)
-		}
+	prog := shellProgram(t, Bash)
+	if prog == "" {
+		t.Skip("no bash on this machine")
+	}
+	out, stderr := runShell(t, prog, "/usr/bin:/bin", Bash.Line([]string{"/nope/agent-toolbed"})+"; echo ok")
+	if out != "ok\n" || stderr != "" {
+		t.Errorf("gone: stdout %q, stderr %q", out, stderr)
+	}
+}
+
+func TestEnvPwsh(t *testing.T) {
+	t.Parallel()
+	bin := `C:\Users\o'neil\.agent-toolbed\bin`
+	got := Pwsh.Env(EnvOptions{Bin: bin, Hint: true, Notices: []string{"it's new"}})
+	want := `if (-not (($env:Path -split [IO.Path]::PathSeparator) -contains 'C:\Users\o''neil\.agent-toolbed\bin')) { $env:Path += [IO.Path]::PathSeparator + 'C:\Users\o''neil\.agent-toolbed\bin' }` + "\n" +
+		"[Console]::Error.WriteLine('it''s new')\n"
+	if got != want {
+		t.Errorf("env =\n%s\nwant\n%s", got, want)
+	}
+	strict := Pwsh.Env(EnvOptions{Bin: `C:\v`, Strict: true, System: WindowsSystemPath(`C:\Windows`)})
+	if !strings.HasPrefix(strict, `$env:Path = @('C:\v', 'C:\Windows\System32', 'C:\Windows', `) {
+		t.Errorf("strict = %s", strict)
+	}
+}
+
+func TestEnvBashWindowsForm(t *testing.T) {
+	t.Parallel()
+	if got := MSYSPath(`C:\Users\u\.agent-toolbed\bin`); got != "/c/Users/u/.agent-toolbed/bin" {
+		t.Errorf("MSYSPath = %s", got)
+	}
+	if got := MSYSPath("/home/u"); got != "/home/u" {
+		t.Errorf("a unix path changed: %s", got)
+	}
+	env := Bash.Env(EnvOptions{Bin: `C:\Users\u\.agent-toolbed\bin`})
+	if !strings.Contains(env, `*:'/c/Users/u/.agent-toolbed/bin':*`) {
+		t.Errorf("env = %s", env)
+	}
+}
+
+func TestStrictBaseWindows(t *testing.T) {
+	t.Parallel()
+	want := []string{`C:\Windows\System32`, `C:\Windows`, `C:\Windows\System32\Wbem`, `C:\Windows\System32\WindowsPowerShell\v1.0`}
+	if got := WindowsSystemPath(`C:\Windows`); strings.Join(got, ";") != strings.Join(want, ";") {
+		t.Errorf("WindowsSystemPath = %v", got)
+	}
+	env := Bash.Env(EnvOptions{Bin: `C:\b`, Strict: true, System: want})
+	if env != "export PATH='/c/b:/c/Windows/System32:/c/Windows:/c/Windows/System32/Wbem:/c/Windows/System32/WindowsPowerShell/v1.0'\n" {
+		t.Errorf("strict = %q", env)
+	}
+}
+
+func TestPwshProfiles(t *testing.T) {
+	t.Parallel()
+	yes := func(string) bool { return true }
+	no := func(string) bool { return false }
+	docs := filepath.Join("D", "Docs")
+	got := PwshProfiles("windows", docs, "H", yes)
+	if len(got) != 2 || got[0] != filepath.Join(docs, "PowerShell", "profile.ps1") || got[1] != filepath.Join(docs, "WindowsPowerShell", "profile.ps1") {
+		t.Errorf("windows with pwsh: %v", got)
+	}
+	if got := PwshProfiles("windows", docs, "H", no); len(got) != 1 {
+		t.Errorf("windows with no pwsh: %v", got)
+	}
+	if got := PwshProfiles("linux", "", "H", yes); len(got) != 1 || got[0] != filepath.Join("H", ".config", "powershell", "profile.ps1") {
+		t.Errorf("linux with pwsh: %v", got)
+	}
+	if got := PwshProfiles("darwin", "", "H", no); got != nil {
+		t.Errorf("darwin with no pwsh: %v", got)
 	}
 }
 
@@ -151,8 +224,8 @@ func TestParseRCFile(t *testing.T) {
 	if _, ok := FromEnv("/bin/tcsh"); ok {
 		t.Error("tcsh is not a shell of the list")
 	}
-	if _, err := Parse("pwsh"); err == nil {
-		t.Error("pwsh parses")
+	if _, err := Parse("cmd"); err == nil {
+		t.Error("cmd parses")
 	}
 }
 

@@ -90,7 +90,8 @@ func (f *ShellFile) Add(_ context.Context) (Status, error) {
 	return st, nil
 }
 
-// Remove removes the marked lines and nothing else.
+// Remove removes the marked lines and nothing else. A file that is empty
+// after that goes.
 func (f *ShellFile) Remove(_ context.Context) (Status, error) {
 	if _, err := os.Stat(f.path); errors.Is(err, fs.ErrNotExist) {
 		return f.status(StateMissing), nil
@@ -101,6 +102,13 @@ func (f *ShellFile) Remove(_ context.Context) (Status, error) {
 	})
 	if err != nil {
 		return f.status(StateInstalled), err
+	}
+	// A file that held only the block is almost always a file that Add
+	// made. It goes, so the machine is as before.
+	if st, serr := os.Stat(ed.Path); ed.Backup != "" && serr == nil && st.Size() == 0 {
+		if err := os.Remove(ed.Path); err != nil {
+			return f.status(StateMissing), fmt.Errorf("remove %s: %w", ed.Path, err)
+		}
 	}
 	st := f.status(StateMissing)
 	if _, broken := shell.Count(f.read()); broken {

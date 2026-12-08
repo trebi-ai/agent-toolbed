@@ -62,7 +62,7 @@ func (c *Claude) Command() string { return harnessCommand(c.self, "claude") }
 // Add puts one handler in hooks.SessionStart. It keeps every other entry
 // and the key order of the file.
 func (c *Claude) Add(_ context.Context) (Status, error) {
-	if len(c.self) == 0 || !filepath.IsAbs(c.self[0]) {
+	if len(c.self) == 0 || !shell.IsAbs(c.self[0]) {
 		return c.status(StateMissing), ErrNoProgram
 	}
 	ed, err := c.ed.Edit(c.settings, func(cfg []byte) ([]byte, bool, error) {
@@ -136,6 +136,9 @@ func (c *Claude) status(s State) Status {
 func harnessCommand(self []string, harness string) string {
 	q := make([]string, len(self))
 	for i, a := range self {
+		if i == 0 {
+			a = shell.MSYSPath(a) // Claude Code runs a hook with Git Bash on Windows
+		}
 		q[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
 	}
 	prog := "''"

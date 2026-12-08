@@ -29,8 +29,8 @@ type Edit struct {
 	Backup  string `json:"backup,omitempty"`
 }
 
-// backupStamp is the format of the folder of one backup time.
-const backupStamp = "2006-01-02T15-04-05"
+// BackupStamp is the format of the folder of one backup time.
+const BackupStamp = "2006-01-02T15-04-05"
 
 // NewEditor makes an editor that writes backups under backupsDir. A backup
 // keeps the path of the file relative to userHome. now nil is time.Now.
@@ -103,7 +103,7 @@ func (e *Editor) backup(path string, old []byte) (string, error) {
 	if rel == "" {
 		rel = filepath.Join("root", strings.TrimLeft(filepath.ToSlash(filepath.Clean(path)), "/:"))
 	}
-	base := filepath.Join(e.backups, e.now().Format(backupStamp), rel)
+	base := filepath.Join(e.backups, e.now().Format(BackupStamp), rel)
 	dst := base
 	for i := 1; ; i++ {
 		if _, err := os.Lstat(dst); errors.Is(err, fs.ErrNotExist) {

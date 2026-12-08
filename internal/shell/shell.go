@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -30,6 +31,8 @@ const (
 	Bash Shell = "bash"
 	Zsh  Shell = "zsh"
 	Fish Shell = "fish"
+	// Pwsh is PowerShell: PowerShell 7 and Windows PowerShell 5.1.
+	Pwsh Shell = "pwsh"
 )
 
 // prevHandler is the new name of a not-found handler that existed before.
@@ -39,13 +42,35 @@ const prevHandler = "__agent_toolbed_prev_cnf"
 // same shell keeps the old handler.
 const hintGuard = "__agent_toolbed_hint"
 
-var ErrUnknown = errors.New("shell: unknown shell; want bash, zsh or fish")
+var ErrUnknown = errors.New("shell: unknown shell; want bash, zsh, fish or pwsh")
 
 // All gives each shell, in a fixed order.
-func All() []Shell { return []Shell{Bash, Zsh, Fish} }
+func All() []Shell { return []Shell{Bash, Zsh, Fish, Pwsh} }
 
 // SystemPath gives the system folders of a strict PATH.
 func SystemPath() []string { return []string{"/usr/bin", "/bin", "/usr/sbin", "/sbin"} }
+
+// WindowsSystemPath gives the system folders of a strict PATH on Windows.
+// root is the value of %SystemRoot%, for example C:\Windows.
+func WindowsSystemPath(root string) []string {
+	return []string{root + `\System32`, root, root + `\System32\Wbem`, root + `\System32\WindowsPowerShell\v1.0`}
+}
+
+// IsAbs is true for an absolute path of unix (/x) or of Windows (C:\x,
+// C:/x, \\server\share), on each system. A block for Git Bash on Windows
+// and a test on unix both need it.
+func IsAbs(p string) bool {
+	return strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\\`) || isDrivePath(p)
+}
+
+// MSYSPath gives the Git Bash form of a Windows path, for example
+// C:\Users\u to /c/Users/u. Another path stays as it is.
+func MSYSPath(p string) string {
+	if !isDrivePath(p) {
+		return p
+	}
+	return "/" + strings.ToLower(p[:1]) + strings.ReplaceAll(p[2:], `\`, "/")
+}
 
 // Parse reads a shell name.
 func Parse(s string) (Shell, error) {
@@ -68,7 +93,8 @@ func FromEnv(shellVar string) (Shell, bool) {
 }
 
 // RCFile gives the start file of the shell in the user home: ~/.bashrc,
-// $ZDOTDIR/.zshrc (else ~/.zshrc), or the fish config.
+// $ZDOTDIR/.zshrc (else ~/.zshrc), or the fish config. PowerShell has a
+// profile for each installed edition: see PwshProfiles.
 func (s Shell) RCFile(home string, getenv func(string) string) string {
 	if getenv == nil {
 		getenv = func(string) string { return "" }
@@ -93,10 +119,18 @@ func (s Shell) RCFile(home string, getenv func(string) string) string {
 // goes at the end of PATH, once, so the copies of the user stay first. With
 // Strict, PATH is only the bin folder and the system folders.
 func (s Shell) Env(o EnvOptions) string {
-	var b strings.Builder
 	system := o.System
 	if len(system) == 0 {
 		system = SystemPath()
+	}
+	if s == Pwsh {
+		return s.pwshEnv(o, system)
+	}
+	var b strings.Builder
+	o.Bin = MSYSPath(o.Bin)
+	system = slices.Clone(system)
+	for i, d := range system {
+		system[i] = MSYSPath(d)
 	}
 	switch {
 	case o.Strict && s == Fish:
@@ -123,7 +157,10 @@ func (s Shell) Env(o EnvOptions) string {
 // program is gone.
 func (s Shell) Line(self []string) string {
 	call := s.call(self) + " env --shell " + string(s)
-	if s == Fish {
+	switch s {
+	case Pwsh:
+		return fmt.Sprintf("if (%s) { %s | Out-String | Invoke-Expression }", s.present(self), call)
+	case Fish:
 		return fmt.Sprintf("if %s; %s | source; end", s.present(self), call)
 	}
 	return fmt.Sprintf("if %s; then eval \"$(%s)\"; fi", s.present(self), call)
@@ -162,39 +199,63 @@ func (s Shell) handler(self []string) string {
 
 // present is the test that the program of self exists.
 func (s Shell) present(self []string) string {
-	if len(self) > 0 && filepath.IsAbs(self[0]) {
-		if s == Fish {
-			return "test -x " + s.quote(self[0])
+	if len(self) > 0 && IsAbs(self[0]) {
+		switch s {
+		case Pwsh:
+			return "Test-Path -LiteralPath " + s.quote(self[0])
+		case Fish:
+			return "test -x " + s.quote(s.program(self[0]))
 		}
-		return "[ -x " + s.quote(self[0]) + " ]"
+		return "[ -x " + s.quote(s.program(self[0])) + " ]"
 	}
-	if s == Fish {
+	switch s {
+	case Pwsh:
+		return "Get-Command agent-toolbed -ErrorAction SilentlyContinue"
+	case Fish:
 		return "command -q agent-toolbed"
 	}
 	return "command -v agent-toolbed >/dev/null 2>&1"
 }
 
-// call is self as quoted words, else agent-toolbed from PATH.
+// call is self as quoted words, else agent-toolbed from PATH. PowerShell
+// runs a quoted program with &.
 func (s Shell) call(self []string) string {
 	if len(self) == 0 {
 		return "agent-toolbed"
 	}
-	return s.words(self)
+	words := slices.Clone(self)
+	words[0] = s.program(words[0])
+	if s == Pwsh {
+		return "& " + s.words(words)
+	}
+	return s.words(words)
 }
 
-func (s Shell) words(ws []string) string {
-	q := make([]string, len(ws))
-	for i, w := range ws {
-		q[i] = s.quote(w)
+// program gives the path of a program in the form of the shell: Git Bash
+// reads /c/x for C:\x.
+func (s Shell) program(p string) string {
+	if s == Pwsh {
+		return p
 	}
-	return strings.Join(q, " ")
+	return MSYSPath(p)
 }
+
+func (s Shell) words(ws []string) string { return strings.Join(s.list(ws), " ") }
 
 // quote quotes a word in single quotes. fish reads \' and \\ in single
-// quotes; sh reads no escape there.
+// quotes; sh reads no escape there; PowerShell reads two quotes as one.
 func (s Shell) quote(w string) string {
+	if s == Pwsh {
+		return "'" + strings.ReplaceAll(w, "'", "''") + "'"
+	}
 	if s == Fish {
 		return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(w) + "'"
 	}
 	return "'" + strings.ReplaceAll(w, "'", `'\''`) + "'"
+}
+
+// isDrivePath is true for C:\x and C:/x.
+func isDrivePath(p string) bool {
+	return len(p) >= 3 && p[1] == ':' && (p[2] == '\\' || p[2] == '/') &&
+		((p[0] >= 'a' && p[0] <= 'z') || (p[0] >= 'A' && p[0] <= 'Z'))
 }
