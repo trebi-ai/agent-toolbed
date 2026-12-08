@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -38,7 +39,9 @@ func TestEnsureDownloadsAndChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	st, err := os.Stat(m.Path())
-	if err != nil || st.Mode().Perm() != 0o755 || m.Path() != filepath.Join(cache, "mise", Version, "mise") {
+	// Windows has no exec bit.
+	badMode := runtime.GOOS != "windows" && st != nil && st.Mode().Perm() != 0o755
+	if err != nil || badMode || m.Path() != filepath.Join(cache, "mise", Version, "mise") {
 		t.Fatalf("path %s, stat %v, %v", m.Path(), st, err)
 	}
 	if calls.Load() != 1 {
