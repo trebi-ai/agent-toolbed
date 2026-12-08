@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -236,6 +237,7 @@ func TestPlanFrom(t *testing.T) {
 
 func TestPlanUsedBy(t *testing.T) {
 	t.Parallel()
+	skipWindowsPaths(t)
 	w := newLogWorld(t)
 	a := w.repo("a")
 	w.sessions(1, a, "jq .")
@@ -289,6 +291,7 @@ func TestPlanShellIsOutsideProjects(t *testing.T) {
 
 func TestPlanPathMatchesOnlyOwnerBin(t *testing.T) {
 	t.Parallel()
+	skipWindowsPaths(t)
 	w := newLogWorld(t)
 	w.sessions(1, w.repo("a"), "/opt/brew/bin/jq .", "/tmp/jq .", "./jq .")
 	im := newTestImporter(w, brewOwners(map[string]string{"jq": "jq"}), &fakeAdder{})
@@ -350,6 +353,7 @@ func TestPlanNoCommandLines(t *testing.T) {
 
 func TestPlanJSONContract(t *testing.T) {
 	t.Parallel()
+	skipWindowsPaths(t)
 	w := newLogWorld(t)
 	for _, r := range []string{"a", "b", "c"} {
 		w.sessions(3, w.repo(r), "gh pr list | jq .")
@@ -426,6 +430,7 @@ func TestApplyNeverInstalls(t *testing.T) {
 
 func TestApplyProjectFile(t *testing.T) {
 	t.Parallel()
+	skipWindowsPaths(t)
 	w := newLogWorld(t)
 	a, b := w.repo("a"), w.repo("b")
 	folder := filepath.Join(w.home, "ws")
@@ -615,4 +620,13 @@ func groupsOf(p *ImportPlan) map[string]Group {
 		out[c.Name] = c.Group
 	}
 	return out
+}
+
+// skipWindowsPaths skips a test whose fixtures hold unix paths in JSON
+// text or in golden files.
+func skipWindowsPaths(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixtures hold unix paths")
+	}
 }

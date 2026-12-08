@@ -1,6 +1,7 @@
 package sessionlog
 
 import (
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -22,10 +23,10 @@ func TestScriptUses(t *testing.T) {
 		{"bash -lc 'rg x | sort'", "", []Use{{Name: "bash"}, {Name: "rg"}, {Name: "sort"}}},
 		{"/opt/homebrew/bin/jq .", "", []Use{{Name: "jq", Path: "/opt/homebrew/bin/jq"}}},
 		{"./scripts/test.sh", "", []Use{{Name: "test.sh", Path: "./scripts/test.sh"}}},
-		{"cd app && go test ./x", "/w", []Use{{"go", "", "/w/app"}}},
+		{"cd app && go test ./x", "/w", []Use{{"go", "", filepath.Join("/w", "app")}}},
 		{"cd $X && go test", "/w", []Use{{"go", "", "/w"}}},
 		{"cd ~/p && go test", "/w", []Use{{"go", "", "~/p"}}},
-		{"(cd sub && make) && make", "/w", []Use{{"make", "", "/w/sub"}, {"make", "", "/w"}}},
+		{"(cd sub && make) && make", "/w", []Use{{"make", "", filepath.Join("/w", "sub")}, {"make", "", "/w"}}},
 		{"JQ .", "", []Use{{Name: "JQ"}}},
 		{"if true; then gh api x; fi", "", []Use{{Name: "gh"}}},
 		{"for f in $(ls); do wc -l $f; done", "", []Use{{Name: "ls"}, {Name: "wc"}}},
