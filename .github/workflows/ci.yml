@@ -1,0 +1,82 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOFLAGS: -mod=readonly
+
+jobs:
+  test:
+    name: test (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux, os: [self-hosted, Linux, X64] }
+          - { name: macos, os: [self-hosted, macOS, ARM64] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          # The self-hosted runners keep the module cache on disk; uploading
+          # it as an Actions cache takes longer than the build.
+          cache: false
+      - name: go vet
+        run: go vet ./...
+      - name: go vet (windows)
+        if: matrix.name == 'linux'
+        env:
+          GOOS: windows
+        run: go vet ./...
+      - name: go test
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race ./...
+
+  # The fake manager programs are sh scripts, so those tests skip here.
+  test-windows:
+    name: test (windows)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: go vet
+        run: go vet ./...
+      - name: go test
+        run: go test ./...
+
+  lint:
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      # The runners of a host share HOME. A job HOME gives each job its own binary.
+      - uses: golangci/golangci-lint-action@v9
+        env:
+          HOME: ${{ runner.temp }}
+        with:
+          version: v2.14
+          install-only: true
+          skip-cache: true
+      - name: golangci-lint
+        run: golangci-lint run --allow-parallel-runners ./...

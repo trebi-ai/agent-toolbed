@@ -1,0 +1,159 @@
+# CLAUDE.md
+
+Instructions for humans and coding agents working in this repository.
+
+agent-toolbed is a public Go library and a binary. It is the ledger of the tools that the agents of one machine use: it records which tools they need, which manager installed each tool on this machine, and where another machine gets the same version. It is a ledger and a resolver, not a package manager: it does no dependency solving, it does not upgrade a manager of the user, and it never runs sudo.
+
+This file is the design contract. When this file and the code disagree, check the code, then fix this file.
+
+Prefer types that own behavior. Prefer fewer, denser files. Prefer explicit wiring over package-level state. Do not make `util` packages, one-function files, or interfaces that have a single implementation.
+
+## Concepts
+
+- **Tool**: a name in a layer, for example `imagemagick`. A tool gives one or more commands.
+- **Command**: a program name on PATH, for example `magick` and `convert`. The lock keeps the commands of each tool in `bins`.
+- **Copy**: one file on PATH that a manager installed, or that a person put there. The first copy on PATH is the one that runs.
+- **Manager**: a package manager of the machine (Homebrew, apt, npm, cargo, go, mise, and others).
+- **Manager file**: a YAML file that tells how to detect a manager, list its packages, find the owner of a path, and give its install command. The built-in files are in `manager/builtin/`. A file in `<home>/managers/` with the same name replaces a built-in file.
+- **Layer**: one source of tool names. In the order of priority: yours (`toolbed.yaml`), product (a file that only a product writes, also `<home>/layers/*.yaml`), repo (`.agent-toolbed.yaml` at the root of a repository), needs (a needs file). For each field, the first layer that sets it wins.
+- **Lock entry**: the version, the source, the commands, and the assets of one tool in `toolbed.lock`. It holds no local path and not the manager that installed the tool here. "Installed by" is always checked live.
+- **Source**: where any machine gets the exact version: `github:`, `aqua:`, `go:`, `cargo:`, `npm:`, `pypi:`, `conda:`, or `system`.
+- **Platform**: an os and an arch, for example `darwin-arm64`.
+- **Link** and **stub**: the files in `<home>/bin`. A link points to the one copy. A stub installs a declared tool at its first call. Links and stubs belong to this machine only.
+
+## Boundaries
+
+- agent-toolbed is product neutral. Do not put a product name, a product env var, or product policy in the code, the docs, or a commit. A product gives its layer files and its command path through `cli.Options`. The organization path `trebi-ai/` is the only exception. `TestNoProductWords` checks this.
+- No vendor knowledge of a harness, except the hook entries that the hook commands write.
+- The library reads no env var. The caller gives the PATH, the work folder, the user home, and `Getenv`. `cmd/agent-toolbed` reads `AGENT_TOOLBED_HOME` once.
+- Any harness can use it. It does not import agent-wire or agent-visor.
+
+## Repository structure
+
+```text
+*.go                 # package toolbed: Home, Config, RepoFile, Layer, Set, Lock, Source, Platform, Bed, Which, Row
+manager/             # manager files: format, Registry, Manager, owner lookup, probes
+manager/builtin/     # the built-in manager files (embedded)
+cli/                 # the exported command tree; a product mounts it under its own binary
+cmd/agent-toolbed/   # thin main
+internal/fakebin/    # test isolation and fake manager programs
+```
+
+The root package is named `toolbed`, not `agenttoolbed`, so a call site reads `toolbed.Open`. The import path still names the module.
+
+Dependency direction is one way:
+
+```text
+cmd/agent-toolbed ──▶ cli ──▶ toolbed ──▶ manager
+```
+
+- `manager` imports nothing from this repository.
+- `cli` uses only the exported API of the root package and of `manager`.
+- Only the root package, `manager`, and `cli` are part of the public API. Put other code under `internal/`.
+
+## Rules for files and the machine
+
+- Write no file outside the home, except the repository file (`--project-file`), the shell files, and the harness configs of the hook commands. Make a backup in `<home>/backups/<time>/` before each change of a shell file or a harness config.
+- No local path goes into the config or the lock. A path differs between machines.
+- `add`, `remove`, and `import` edit the text of the YAML file by entry, so the comments, the blank lines, and the order of the user stay.
+- Each read-change-write of the config or the lock holds the advisory lock `<home>/cache/write.lock`, and reads the files again under it.
+- Each file write goes through a temporary file and a rename. Files have mode 0600 and folders 0700.
+- Never change the PATH order of the user: the toolbed folder goes last.
+- Never run sudo. Never run an uninstall command of a manager.
+- Each command takes `--json`, `--yes`, and `--config PATH`. Each command that writes takes `--dry-run`. In the read-only mode (`AGENT_TOOLBED_READ_ONLY` or `cli.Options.ReadOnly`), each command that writes fails.
+- Exit codes: 0 on success, 1 on an error, 2 on a usage error or on a question with no terminal and no `--yes`.
+
+## Public API
+
+This module is public, and products pin it. Treat an exported identifier as a promise.
+
+- Return concrete types. Each product defines the small interface that it needs.
+- Options are structs with an empty value that works. Add a field, do not add a positional argument.
+- Statuses, kinds, layers, and platforms are closed enums declared once. Do not spell an enum value inline.
+- Before v1.0.0, a breaking change is allowed. Write it in `CHANGELOG.md`.
+
+## Types, methods, functions
+
+- If several functions share the same first argument of type `T` / `*T`, they belong on `T` as methods.
+- Put related state on a struct. Inject dependencies in `NewT(...)` or `Open(...)`.
+- Unexported fields by default. Export a field only when it is part of the API and needs no invariant.
+- Consistent receivers per type: all pointer or all value.
+- Package-level functions are OK for constructors, pure conversions that do not belong to one type, and orchestration across two or more types (`manager.OwnerOf`).
+- Do not extract a one-off function unless it is reused or it names a real concept.
+
+## Files
+
+One file per type or per topic, not one file per function.
+
+- A new function goes in the existing file for its type or topic.
+- Make a new file only for a new type or a second named concern.
+- Forbidden: `helpers.go`, `utils.go`, `misc.go`, and files named after one function.
+- A new manager is a new YAML file in `manager/builtin/`, not Go code. Add Go only for a probe that a YAML file cannot express (`go-buildinfo`).
+- Tests: `foo_test.go` next to `foo.go`.
+
+## Interfaces
+
+- Accept interfaces, return concrete structs.
+- Keep interfaces small and defined by the consumer. Do not define an interface for mocking.
+
+## Constructors, wiring, state
+
+- No package-level mutable state. Allowed package-level vars: sentinel errors, `regexp.MustCompile`, `//go:embed` contents, and `version`. Anything else needs `//nolint:gochecknoglobals` with a reason on the same line.
+- No `init()`.
+- Read env vars once, in `cmd/agent-toolbed` or in the product.
+
+## Context, errors, concurrency
+
+- `context.Context` is the first argument of each function that does I/O, runs a command, or waits.
+- Each manager command has a timeout: 3 s for detect, 20 s for a list.
+- Wrap errors with context: `fmt.Errorf("read %s: %w", path, err)`. A config error names the file and the line.
+- Sentinel errors at package level (`ErrInvalid`, `ErrNotFound`, `ErrNoRepository`, `ErrReadOnly`). Compare with `errors.Is`.
+- Do not panic in library code.
+- Do not ignore an error with `_ =` unless the reason is on that line.
+
+## Logging
+
+The library takes `Options.Logger`. When it is nil, the library uses `slog.Default()`. Libraries return errors; log at the edge. Never log an env value.
+
+## Tests
+
+- Table-driven tests next to the code that they cover. Use `t.Parallel()` when the test has no shared mutable state.
+- Each test package has `func TestMain(m *testing.M) { fakebin.Main(m) }`. It sets a temporary `HOME` and `AGENT_TOOLBED_HOME` and an empty `PATH`.
+- A test never runs a real manager or a real harness. Fake manager programs come from `fakebin.New(t)` on a temporary PATH that the test gives in `Options.Path`. They are links to one script, because some systems check each new program file at its first run, which is slow.
+- The fake programs are sh scripts, so these tests skip on Windows. The other tests run there.
+- Golden files live in `testdata/`. Write them again with `go test -run <Test> -update`, then read the diff.
+- Run `go test -race ./...`.
+
+## Lint and format
+
+New code must pass:
+
+```bash
+GOWORK=off golangci-lint run ./...
+GOWORK=off go vet ./...
+GOWORK=off GOOS=windows go vet ./...
+GOWORK=off go test -race ./...
+```
+
+See `.golangci.yaml`. It has the standard rules plus `bodyclose`, `errorlint`, `noctx`, `funlen` (80 lines, 60 statements), `gocyclo` (15), `funcorder`, and `gochecknoglobals`. CI runs the tests on the Linux and macOS runners and on Windows, and the linter on Linux, on each push and pull request.
+
+- Format with `gofmt` and `goimports`. Do not hand-format imports.
+- Do not add `//nolint` without a reason on the same line.
+- Set `GOWORK=off` when a `go.work` file in a parent folder does not list this module.
+- `go.mod` pins Go with the line `toolchain go1.26.5`. `mise.toml` sets `GOTOOLCHAIN` to the same version. Run `mise trust` once in each new clone or worktree. To change the version, change the `toolchain` line and `mise.toml` together.
+
+## Releases
+
+A tag `vX.Y.Z` runs `.github/workflows/release.yml`. It builds the binary for darwin, linux, and windows (amd64 and arm64), uploads the archives, `SHA256SUMS`, and `install.sh`, and writes `Formula/agent-toolbed.rb` in `trebi-ai/homebrew-tap`.
+
+## Prose
+
+Write docs, comments, and commit messages in ASD-STE100 Simplified Technical English: one topic per sentence, active voice, present tense, short sentences. Docs use one paragraph per line with no hard wraps. Comments are brief. Name no product and no ticket.
+
+## What not to do
+
+- Do not put product words or product policy in this repository.
+- Do not add dependency solving, upgrades of the managers of the user, or sudo.
+- Do not store a local path or "installed by" in the config or the lock.
+- Do not write a file outside the home without a backup.
+- Do not add a package-level helper for logic that is used once and belongs on an existing type.

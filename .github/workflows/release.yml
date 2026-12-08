@@ -1,0 +1,163 @@
+name: release
+
+# A tag v* builds the binary for six platforms, publishes a GitHub release,
+# and bumps Formula/agent-toolbed.rb in trebi-ai/homebrew-tap. The repository
+# is public, so the formula uses the plain release URL.
+on:
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  GOWORK: off
+  GOFLAGS: -mod=readonly
+
+jobs:
+  build:
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - id: v
+        run: echo "version=${GITHUB_REF_NAME#v}" >>"$GITHUB_OUTPUT"
+      - name: Test
+        run: go vet ./... && go test ./...
+      - name: Build
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          rm -rf dist && mkdir dist
+          for p in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
+            os="${p%/*}" arch="${p#*/}"
+            name="agent-toolbed_${VERSION}_${os}_${arch}"
+            work="$RUNNER_TEMP/$name"
+            rm -rf "$work" && mkdir -p "$work"
+            exe=agent-toolbed
+            [[ "$os" == windows ]] && exe=agent-toolbed.exe
+            GOOS="$os" GOARCH="$arch" go build -trimpath \
+              -ldflags "-s -w -X main.version=${GITHUB_REF_NAME}" \
+              -o "$work/$exe" ./cmd/agent-toolbed
+            cp LICENSE README.md "$work/"
+            if [[ "$os" == windows ]]; then
+              (cd "$work" && python3 -m zipfile -c "$GITHUB_WORKSPACE/dist/$name.zip" "$exe" LICENSE README.md)
+            else
+              tar -czf "dist/$name.tar.gz" -C "$work" "$exe" LICENSE README.md
+            fi
+          done
+          cp install.sh dist/
+          (cd dist && sha256sum agent-toolbed_* >SHA256SUMS)
+          cat dist/SHA256SUMS
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes
+          fi
+
+  tap:
+    needs: [build]
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 10
+    steps:
+      - name: Mint a token that can write the tap
+        id: tap
+        uses: actions/create-github-app-token@v3.2.0
+        with:
+          client-id: "Iv23liHamBzMshOMTWIG"
+          private-key: ${{ secrets.GH_APP_SECRET }}
+          owner: trebi-ai
+          repositories: homebrew-tap
+      - name: Read the checksums
+        id: sums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          sums="$(gh release download "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" -p SHA256SUMS -O -)"
+          for p in darwin_arm64 darwin_amd64 linux_amd64 linux_arm64; do
+            sha="$(awk -v f="agent-toolbed_${VERSION}_${p}.tar.gz" '$2 == f {print $1}' <<<"$sums")"
+            [[ -n "$sha" ]] || { echo "::error::no checksum for $p" >&2; exit 1; }
+            echo "$p=$sha" >>"$GITHUB_OUTPUT"
+          done
+      - name: Bump the Homebrew tap
+        env:
+          GH_TOKEN: ${{ steps.tap.outputs.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+          SHA_DARWIN_ARM64: ${{ steps.sums.outputs.darwin_arm64 }}
+          SHA_DARWIN_AMD64: ${{ steps.sums.outputs.darwin_amd64 }}
+          SHA_LINUX_AMD64: ${{ steps.sums.outputs.linux_amd64 }}
+          SHA_LINUX_ARM64: ${{ steps.sums.outputs.linux_arm64 }}
+        run: |
+          set -euo pipefail
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/agent-toolbed_${VERSION}"
+          tmp="$(mktemp -d)"
+          gh repo clone trebi-ai/homebrew-tap "$tmp/tap"
+          git -C "$tmp/tap" checkout -B main
+          git -C "$tmp/tap" remote set-url origin \
+            "https://x-access-token:${GH_TOKEN}@github.com/trebi-ai/homebrew-tap.git"
+          mkdir -p "$tmp/tap/Formula"
+          cat >"$tmp/tap/Formula/agent-toolbed.rb" <<RUBY
+          class AgentToolbed < Formula
+            desc "Ledger of the tools that the agents of a machine use"
+            homepage "https://github.com/trebi-ai/agent-toolbed"
+            version "${VERSION}"
+            license "MIT"
+
+            on_macos do
+              on_arm do
+                url "${base}_darwin_arm64.tar.gz"
+                sha256 "${SHA_DARWIN_ARM64}"
+              end
+              on_intel do
+                url "${base}_darwin_amd64.tar.gz"
+                sha256 "${SHA_DARWIN_AMD64}"
+              end
+            end
+
+            on_linux do
+              on_arm do
+                url "${base}_linux_arm64.tar.gz"
+                sha256 "${SHA_LINUX_ARM64}"
+              end
+              on_intel do
+                url "${base}_linux_amd64.tar.gz"
+                sha256 "${SHA_LINUX_AMD64}"
+              end
+            end
+
+            def install
+              bin.install "agent-toolbed"
+            end
+
+            test do
+              assert_match version.to_s, shell_output("#{bin}/agent-toolbed version")
+            end
+          end
+          RUBY
+          git -C "$tmp/tap" config user.name "agent-toolbed-release"
+          git -C "$tmp/tap" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$tmp/tap" add Formula/agent-toolbed.rb
+          if git -C "$tmp/tap" diff --cached --quiet; then
+            echo "tap already at $VERSION"
+            exit 0
+          fi
+          git -C "$tmp/tap" commit -m "agent-toolbed ${VERSION}"
+          git -C "$tmp/tap" push origin HEAD:main
