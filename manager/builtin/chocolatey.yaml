@@ -1,0 +1,19 @@
+# Windows packages that chocolatey installed. Chocolatey writes to
+# C:\ProgramData\chocolatey, so an install needs an admin terminal.
+name: chocolatey
+label: Chocolatey
+platforms: [windows]
+kind: system
+detect: choco --version
+vars:
+  choco: {env: ChocolateyInstall, default: "C:/ProgramData/chocolatey"}
+list:
+  cmd: choco list --limit-output
+  parse: {format: pipe}
+owner:
+  path: ["{choco}/lib/{name}/"]
+install: choco install {name} --version {version} -y
+upgrade: choco upgrade {name} -y
+uninstall: choco uninstall {name} -y
+pins_version: true
+needs_root: true

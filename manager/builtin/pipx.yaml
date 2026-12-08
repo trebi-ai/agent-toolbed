@@ -1,13 +1,13 @@
 # Python tools that pipx installed.
 name: pipx
 label: pipx
-platforms: [darwin, linux]
+platforms: [darwin, linux, windows]
 kind: language
 detect: pipx --version
 vars:
   pipx_home: {env: PIPX_HOME, default: "~/.local/pipx"}
 owner:
-  path: ["{pipx_home}/venvs/{name}/"]
+  path: ["{pipx_home}/venvs/{name}/", "~/.local/bin/*.exe"]
 list:
   cmd: pipx list --json
   parse: {format: json, items: venvs, name: "@key", version: metadata.main_package.package_version}

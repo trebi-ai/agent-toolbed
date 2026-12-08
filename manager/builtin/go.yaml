@@ -2,7 +2,7 @@
 # from the build info in each binary. Read only: mise installs go sources.
 name: go
 label: go
-platforms: [darwin, linux]
+platforms: [darwin, linux, windows]
 kind: language
 detect: go env GOBIN GOPATH
 vars:
@@ -12,7 +12,7 @@ owner:
   path: ["{gobin}/"]
 list:
   dirs: "{gobin}/*"
-  parse: {format: dirs, pattern: '/(?P<name>[^/]+)$'}
+  parse: {format: dirs, pattern: '/(?P<name>[^/]+?)(?:\.exe)?$'}
 probe: go-buildinfo
 pins_version: true
 needs_root: false

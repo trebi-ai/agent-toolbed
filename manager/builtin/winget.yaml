@@ -1,0 +1,24 @@
+# Windows packages that winget installed. The list reads the file of
+# winget export, because winget list cuts long names. The owner path
+# covers portable packages only; an installer package has no owner path.
+name: winget
+label: winget
+platforms: [windows]
+kind: system
+detect: winget --version
+vars:
+  tmp: {env: TEMP}
+  localappdata: {env: LOCALAPPDATA}
+list:
+  cmd: winget export --output {tmp}/agent-toolbed-winget.json --include-versions --accept-source-agreements --disable-interactivity
+  file: "{tmp}/agent-toolbed-winget.json"
+  parse: {format: winget-export}
+owner:
+  path: ["{localappdata}/Microsoft/WinGet/Packages/{name}_*/"]
+install: >-
+  winget install --id {name} --exact --version {version} --scope user
+  --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
+upgrade: winget upgrade --id {name} --exact
+uninstall: winget uninstall --id {name} --exact
+pins_version: true
+needs_root: false

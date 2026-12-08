@@ -1,0 +1,19 @@
+# Windows apps that scoop installed. The list reads the apps folder with no
+# scoop process. A shim in scoop\shims names its target in a sidecar.
+name: scoop
+label: scoop
+platforms: [windows]
+kind: system
+vars:
+  scoop: {env: SCOOP, default: "{home}/scoop"}
+detect: {file: "{scoop}/apps/scoop/current/bin/scoop.ps1"}
+list:
+  dirs: "{scoop}/apps"
+  parse: {format: scoop-apps}
+owner:
+  path: ["{scoop}/apps/{name}/{version}/"]
+install: scoop install {name}@{version}
+upgrade: scoop update {name}
+uninstall: scoop uninstall {name}
+pins_version: partial
+needs_root: false

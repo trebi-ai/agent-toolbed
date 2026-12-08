@@ -1,13 +1,14 @@
 # Global npm packages.
 name: npm
 label: npm
-platforms: [darwin, linux]
+platforms: [darwin, linux, windows]
 kind: language
 detect: npm prefix -g
 vars:
   npm_prefix: {cmd: npm prefix -g}
 owner:
-  path: ["{npm_prefix}/lib/node_modules/{name}/"]
+  # Windows has no lib folder.
+  path: ["{npm_prefix}/lib/node_modules/{name}/", "{npm_prefix}/node_modules/{name}/"]
 list:
   cmd: npm ls -g --depth=0 --json
   parse: {format: json, items: dependencies, name: "@key", version: version}

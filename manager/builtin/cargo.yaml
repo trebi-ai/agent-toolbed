@@ -1,7 +1,7 @@
 # Rust crates that cargo install installed. The list gives the commands.
 name: cargo
 label: cargo
-platforms: [darwin, linux]
+platforms: [darwin, linux, windows]
 kind: language
 detect: cargo --version
 vars:

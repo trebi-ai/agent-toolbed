@@ -1,6 +1,7 @@
 package manager
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -19,8 +20,22 @@ func (p Parse) packages(out []byte, mgr string) ([]Package, error) {
 		return p.regexPackages(out, mgr)
 	case FormatTable:
 		return p.tablePackages(out, mgr), nil
+	case FormatWingetExport:
+		return withManager(parseWingetExport(bytes.NewReader(out)))(mgr)
+	case FormatPipe:
+		return withManager(parsePipe(bytes.NewReader(out)))(mgr)
 	}
 	return nil, fmt.Errorf("%w: parse format %q for command output", ErrInvalid, p.Format)
+}
+
+// withManager sets the manager of each package of a parse.
+func withManager(pkgs []Package, err error) func(string) ([]Package, error) {
+	return func(mgr string) ([]Package, error) {
+		for i := range pkgs {
+			pkgs[i].Manager = mgr
+		}
+		return pkgs, err
+	}
 }
 
 func (p Parse) jsonPackages(out []byte, mgr string) ([]Package, error) {

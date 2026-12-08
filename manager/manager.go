@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/trebi-ai/agent-toolbed/internal/shimfile"
 )
 
 // Package is one package that a manager installed. Path is the install
@@ -213,41 +216,89 @@ func (m *Manager) cmdBins(ctx context.Context, vals map[string]string, filter st
 
 func (m *Manager) list(ctx context.Context) ([]Package, error) {
 	l := m.file.List
-	var pkgs []Package
 	switch {
+	case l.Dirs != "" && l.Parse.Format == FormatScoopApps:
+		return m.listApps()
 	case l.Dirs != "":
-		glob, err := template(l.Dirs).expand(m.vars)
-		if err != nil {
-			return nil, err
-		}
-		files, err := filepath.Glob(glob)
-		if err != nil {
-			return nil, fmt.Errorf("%w: list.dirs %q: %w", ErrInvalid, l.Dirs, err)
-		}
-		re, err := regexp.Compile(l.Parse.Pattern)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %s: %w", ErrInvalid, m.file.Name, err)
-		}
-		for _, f := range files {
-			if pk, ok := matchPackage(re, toSlash(f), m.file.Name); ok {
-				pk.Path = f
-				pkgs = append(pkgs, m.probe(pk, f))
-			}
-		}
+		return m.listDirs()
 	case l.Cmd != "":
-		argv, err := template(l.Cmd).argv(m.vars)
-		if err != nil {
-			return nil, err
-		}
-		out, err := m.env.run(ctx, listTimeout, argv)
-		if err != nil {
-			return nil, fmt.Errorf("list %s: %w", m.file.Name, err)
-		}
-		if pkgs, err = l.Parse.packages(out, m.file.Name); err != nil {
-			return nil, err
+		return m.listCmd(ctx)
+	}
+	return nil, nil
+}
+
+// listApps reads a scoop apps folder: <dir>/<name>/<version>.
+func (m *Manager) listApps() ([]Package, error) {
+	dir, err := template(m.file.List.Dirs).expand(m.vars)
+	if err != nil {
+		return nil, err
+	}
+	pkgs, err := withManager(parseScoopApps(os.DirFS(dir)))(m.file.Name)
+	if err != nil {
+		return nil, err
+	}
+	for i, pk := range pkgs {
+		pkgs[i].Path = filepath.Join(dir, pk.Name, pk.Version)
+	}
+	return pkgs, nil
+}
+
+// listDirs matches the folders of a glob with the pattern.
+func (m *Manager) listDirs() ([]Package, error) {
+	l := m.file.List
+	glob, err := template(l.Dirs).expand(m.vars)
+	if err != nil {
+		return nil, err
+	}
+	files, err := filepath.Glob(glob)
+	if err != nil {
+		return nil, fmt.Errorf("%w: list.dirs %q: %w", ErrInvalid, l.Dirs, err)
+	}
+	re, err := regexp.Compile(l.Parse.Pattern)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %w", ErrInvalid, m.file.Name, err)
+	}
+	var pkgs []Package
+	for _, f := range files {
+		if pk, ok := matchPackage(re, toSlash(f), m.file.Name); ok {
+			pk.Path = f
+			pkgs = append(pkgs, m.probe(pk, f))
 		}
 	}
 	return pkgs, nil
+}
+
+// listCmd parses the output of the list command, or the file that it
+// writes.
+func (m *Manager) listCmd(ctx context.Context) ([]Package, error) {
+	l := m.file.List
+	argv, err := template(l.Cmd).argv(m.vars)
+	if err != nil {
+		return nil, err
+	}
+	out, err := m.env.run(ctx, listTimeout, argv)
+	if err != nil {
+		return nil, fmt.Errorf("list %s: %w", m.file.Name, err)
+	}
+	if l.File != "" {
+		if out, err = m.readListFile(); err != nil {
+			return nil, err
+		}
+	}
+	return l.Parse.packages(out, m.file.Name)
+}
+
+// readListFile reads the file that the list command wrote.
+func (m *Manager) readListFile() ([]byte, error) {
+	p, err := template(m.file.List.File).expand(m.vars)
+	if err != nil {
+		return nil, err
+	}
+	out, err := os.ReadFile(p)
+	if err != nil {
+		return nil, fmt.Errorf("list %s: %w", m.file.Name, err)
+	}
+	return out, nil
 }
 
 // matchPath matches the owner path templates against one step of the link
@@ -358,7 +409,8 @@ func (m *Manager) values(name, version, path string) map[string]string {
 	return v
 }
 
-// linkChain gives path, each link target after it, and last the real path.
+// linkChain gives path, each link target after it, and last the real
+// path. A Windows shim adds its target and the real path of the target.
 func linkChain(path string) []string {
 	chain := []string{path}
 	cur := path
@@ -376,5 +428,42 @@ func linkChain(path string) []string {
 	if real, err := filepath.EvalSymlinks(path); err == nil && real != chain[len(chain)-1] {
 		chain = append(chain, real)
 	}
+	// A Windows shim (scoop, or <home>\bin) names its target in a sidecar.
+	last := chain[len(chain)-1]
+	if strings.EqualFold(filepath.Ext(last), ".exe") {
+		if s, err := shimfile.Read(strings.TrimSuffix(last, filepath.Ext(last)) + shimfile.Ext); err == nil && s.Target != "" {
+			chain = append(chain, s.Target)
+			if real := throughJunctions(s.Target); real != s.Target {
+				chain = append(chain, real)
+			}
+		}
+	}
 	return chain
+}
+
+// throughJunctions replaces each folder of p that is a link or a Windows
+// junction (scoop apps\<name>\current) with its target. EvalSymlinks
+// stops at a junction.
+func throughJunctions(p string) string {
+	vol := filepath.VolumeName(p)
+	cur := vol
+	for _, part := range strings.Split(strings.TrimPrefix(p[len(vol):], string(filepath.Separator)), string(filepath.Separator)) {
+		cur = filepath.Join(cur+string(filepath.Separator), part)
+		st, err := os.Lstat(cur)
+		if err != nil {
+			return p
+		}
+		if st.Mode()&(fs.ModeSymlink|fs.ModeIrregular) == 0 {
+			continue
+		}
+		t, err := os.Readlink(cur)
+		if err != nil {
+			continue
+		}
+		if !filepath.IsAbs(t) {
+			t = filepath.Join(filepath.Dir(cur), t)
+		}
+		cur = filepath.Clean(t)
+	}
+	return cur
 }

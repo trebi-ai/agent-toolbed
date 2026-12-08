@@ -1,13 +1,15 @@
 # Tools that mise installed. The list key is the backend of the install.
 name: mise
 label: mise
-platforms: [darwin, linux]
+platforms: [darwin, linux, windows]
 kind: version
 detect: mise --version
 vars:
   mise_data: {env: MISE_DATA_DIR, default: "~/.local/share/mise"}
+  localappdata: {env: LOCALAPPDATA, default: "~/AppData/Local"}
 owner:
-  path: ["{mise_data}/installs/{name}/{version}/"]
+  # Windows: the data folder is %LOCALAPPDATA%\mise.
+  path: ["{mise_data}/installs/{name}/{version}/", "{localappdata}/mise/installs/{name}/{version}/"]
 list:
   cmd: mise ls --json
   parse: {format: json, name: "@key", version: version, path: install_path}

@@ -23,6 +23,17 @@ type Format string
 // Probe reads a version from a file with no command.
 type Probe string
 
+// Detect tells if a manager is on this machine: a command that exits 0, or
+// a file that exists. In YAML it is a command, or a mapping {file: path}.
+type Detect struct {
+	Cmd  string
+	File string
+}
+
+// PinsVersion tells if the install command installs the version that it
+// names: true, false, or partial (only some packages can).
+type PinsVersion string
+
 // Var is a value that a manager file uses in its templates: the output of
 // a command, else an env var, else a default.
 type Var struct {
@@ -59,9 +70,12 @@ type Owner struct {
 	Parse Parse    `yaml:"parse"`
 }
 
-// List lists the packages: a command, or the paths of a glob (Dirs).
+// List lists the packages: a command, or the paths of a glob (Dirs). File
+// is a file that the command writes; the parse reads it in place of
+// stdout. With the format scoop-apps, Dirs is the one folder to read.
 type List struct {
 	Cmd   string `yaml:"cmd"`
+	File  string `yaml:"file"`
 	Dirs  string `yaml:"dirs"`
 	Parse Parse  `yaml:"parse"`
 }
@@ -88,7 +102,7 @@ type File struct {
 	Label       string         `yaml:"label"`
 	Platforms   []string       `yaml:"platforms"`
 	Kind        Kind           `yaml:"kind"`
-	Detect      string         `yaml:"detect"`
+	Detect      Detect         `yaml:"detect"`
 	Vars        map[string]Var `yaml:"vars"`
 	Owner       Owner          `yaml:"owner"`
 	List        List           `yaml:"list"`
@@ -99,7 +113,7 @@ type File struct {
 	Install     string         `yaml:"install"`
 	Upgrade     string         `yaml:"upgrade"`
 	Uninstall   string         `yaml:"uninstall"`
-	PinsVersion bool           `yaml:"pins_version"`
+	PinsVersion PinsVersion    `yaml:"pins_version"`
 	NeedsRoot   bool           `yaml:"needs_root"`
 }
 
@@ -118,6 +132,18 @@ const (
 	FormatRegex Format = "regex"
 	FormatTable Format = "table"
 	FormatDirs  Format = "dirs"
+	// FormatWingetExport reads the JSON file of winget export.
+	FormatWingetExport Format = "winget-export"
+	// FormatScoopApps reads <dir>/<name>/current/manifest.json.
+	FormatScoopApps Format = "scoop-apps"
+	// FormatPipe reads name|version lines.
+	FormatPipe Format = "pipe"
+)
+
+const (
+	PinsTrue    PinsVersion = "true"
+	PinsFalse   PinsVersion = "false"
+	PinsPartial PinsVersion = "partial"
 )
 
 const ProbeGoBuildInfo Probe = "go-buildinfo"
@@ -151,16 +177,36 @@ func (s *Search) UnmarshalYAML(n *yaml.Node) error {
 	}
 	type plain Search
 	var p plain
-	b, err := yaml.Marshal(n)
-	if err != nil {
-		return err
-	}
-	dec := yaml.NewDecoder(bytes.NewReader(b))
-	dec.KnownFields(true)
-	if err := dec.Decode(&p); err != nil {
+	if err := decodeKnown(n, &p); err != nil {
 		return err
 	}
 	*s = Search(p)
+	return nil
+}
+
+// UnmarshalYAML takes a command, or a mapping {file: path}.
+func (d *Detect) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode {
+		*d = Detect{Cmd: n.Value}
+		return nil
+	}
+	var m struct {
+		File string `yaml:"file"`
+	}
+	if err := decodeKnown(n, &m); err != nil {
+		return err
+	}
+	*d = Detect{File: m.File}
+	return nil
+}
+
+// UnmarshalYAML takes true, false or partial.
+func (p *PinsVersion) UnmarshalYAML(n *yaml.Node) error {
+	v := PinsVersion(strings.ToLower(n.Value))
+	if n.Kind != yaml.ScalarNode || !slices.Contains([]PinsVersion{PinsTrue, PinsFalse, PinsPartial}, v) {
+		return fmt.Errorf("line %d: pins_version: use true, false or partial", n.Line)
+	}
+	*p = v
 	return nil
 }
 
@@ -176,8 +222,8 @@ func (f File) check() error {
 	if !varName.MatchString(strings.ReplaceAll(f.Name, "-", "_")) {
 		return fmt.Errorf("name %q", f.Name)
 	}
-	if len(f.Platforms) == 0 || f.Detect == "" {
-		return errors.New("platforms and detect are required")
+	if len(f.Platforms) == 0 || (f.Detect.Cmd == "") == (f.Detect.File == "") {
+		return errors.New("platforms and detect (a command or {file: path}) are required")
 	}
 	if !slices.Contains([]Kind{KindSystem, KindLanguage, KindVersion}, f.Kind) {
 		return fmt.Errorf("kind %q: use system, language or version", f.Kind)
@@ -210,7 +256,8 @@ func (f File) check() error {
 // templates gives each template of the file by its key.
 func (f File) templates() map[string]string {
 	t := map[string]string{
-		"detect": f.Detect, "owner.cmd": f.Owner.Cmd, "list.cmd": f.List.Cmd, "list.dirs": f.List.Dirs,
+		"detect": f.Detect.Cmd, "detect.file": f.Detect.File, "owner.cmd": f.Owner.Cmd, "list.cmd": f.List.Cmd,
+		"list.file": f.List.File, "list.dirs": f.List.Dirs,
 		"bins.path": f.Bins.Path, "bins.cmd": f.Bins.Cmd, "bins.filter": f.Bins.Filter, "source": f.Source,
 		"search.cmd": f.Search.Cmd, "install": f.Install, "upgrade": f.Upgrade, "uninstall": f.Uninstall,
 	}
@@ -229,7 +276,7 @@ func (f File) on(goos string) bool { return slices.Contains(f.Platforms, goos) }
 
 func (p Parse) check() error {
 	switch p.Format {
-	case "", FormatJSON, FormatTable:
+	case "", FormatJSON, FormatTable, FormatWingetExport, FormatScoopApps, FormatPipe:
 	case FormatRegex, FormatDirs:
 		if p.Pattern == "" {
 			return fmt.Errorf("parse %s needs a pattern", p.Format)
@@ -295,18 +342,24 @@ func (t template) argv(vals map[string]string) ([]string, error) {
 }
 
 // pattern makes a path template a regexp. The placeholders that vals does
-// not fill become the groups name, version and hash. A template that ends
-// with "/" matches the start of a path.
-func (t template) pattern(vals map[string]string) (*regexp.Regexp, error) {
+// not fill become the groups name, version and hash. A * matches a part of
+// one path segment. A template that ends with "/" matches the start of a
+// path. With fold, case does not count, as in Windows paths.
+func (t template) pattern(vals map[string]string, fold bool) (*regexp.Regexp, error) {
 	s := string(t)
 	if strings.HasPrefix(s, "~/") {
 		s = "{home}" + s[1:]
 	}
 	var b strings.Builder
+	if fold {
+		b.WriteString("(?i)")
+	}
 	b.WriteString("^")
 	last := 0
+	// A * in the text matches a part of one path segment.
+	lit := func(t string) string { return strings.ReplaceAll(regexp.QuoteMeta(toSlash(t)), `\*`, `[^/]*`) }
 	for _, m := range placeholder.FindAllStringSubmatchIndex(s, -1) {
-		b.WriteString(regexp.QuoteMeta(toSlash(s[last:m[0]])))
+		b.WriteString(lit(s[last:m[0]]))
 		n := s[m[2]:m[3]]
 		if v, ok := vals[n]; ok {
 			b.WriteString(regexp.QuoteMeta(toSlash(strings.TrimSuffix(v, "/"))))
@@ -315,7 +368,7 @@ func (t template) pattern(vals map[string]string) (*regexp.Regexp, error) {
 		}
 		last = m[1]
 	}
-	b.WriteString(regexp.QuoteMeta(toSlash(s[last:])))
+	b.WriteString(lit(s[last:]))
 	if !strings.HasSuffix(s, "/") {
 		b.WriteString("$")
 	}
@@ -378,3 +431,14 @@ func splitWords(s string) ([]string, error) {
 }
 
 func toSlash(p string) string { return strings.ReplaceAll(p, `\`, "/") }
+
+// decodeKnown decodes a node into v and refuses an unknown key.
+func decodeKnown(n *yaml.Node, v any) error {
+	b, err := yaml.Marshal(n)
+	if err != nil {
+		return err
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	dec.KnownFields(true)
+	return dec.Decode(v)
+}

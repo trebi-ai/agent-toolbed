@@ -1,13 +1,14 @@
 # Python tools that uv installed.
 name: uv
 label: uv
-platforms: [darwin, linux]
+platforms: [darwin, linux, windows]
 kind: language
 detect: uv --version
 vars:
   uv_tool_dir: {cmd: uv tool dir}
 owner:
-  path: ["{uv_tool_dir}/{name}/"]
+  # On Windows the commands are copies in ~/.local/bin; the list gives them.
+  path: ["{uv_tool_dir}/{name}/", "~/.local/bin/*.exe"]
 list:
   cmd: uv tool list
   parse: {format: regex, pattern: '^(?P<name>\S+) v(?P<version>\S+)$', bin: '^- (?P<bin>\S+)$'}

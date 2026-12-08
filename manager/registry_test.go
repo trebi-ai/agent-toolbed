@@ -25,7 +25,7 @@ func TestBuiltinFilesLoad(t *testing.T) {
 		names = append(names, f.Name)
 	}
 	slices.Sort(names)
-	want := []string{"apk", "apt", "brew", "bun", "cargo", "dnf", "gem", "go", "mise", "nix", "npm", "pacman", "pipx", "pnpm", "uv", "nvm"}
+	want := []string{"apk", "apt", "brew", "bun", "cargo", "chocolatey", "dnf", "gem", "go", "mise", "nix", "npm", "pacman", "pipx", "pnpm", "scoop", "uv", "nvm", "winget"}
 	slices.Sort(want)
 	if !slices.Equal(names, want) {
 		t.Fatalf("names = %v, want %v", names, want)

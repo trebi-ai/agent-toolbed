@@ -146,22 +146,36 @@ func detect(ctx context.Context, f File, env Env) *Manager {
 	if !ok {
 		return nil
 	}
-	argv, err := template(f.Detect).argv(vars)
-	if err != nil {
-		return nil
-	}
-	if _, err := env.run(ctx, detectTimeout, argv); err != nil {
+	if !present(ctx, f.Detect, env, vars) {
 		return nil
 	}
 	m := &Manager{file: f, vars: vars, env: env}
 	for _, p := range f.Owner.Path {
-		re, err := template(p).pattern(vars)
+		re, err := template(p).pattern(vars, env.GOOS == "windows")
 		if err != nil {
 			return nil
 		}
 		m.owners = append(m.owners, re)
 	}
 	return m
+}
+
+// present runs the detect command, or checks that the detect file exists.
+func present(ctx context.Context, d Detect, env Env, vars map[string]string) bool {
+	if d.File != "" {
+		p, err := template(d.File).expand(vars)
+		if err != nil {
+			return false
+		}
+		_, err = os.Stat(p)
+		return err == nil
+	}
+	argv, err := template(d.Cmd).argv(vars)
+	if err != nil {
+		return false
+	}
+	_, err = env.run(ctx, detectTimeout, argv)
+	return err == nil
 }
 
 // resolveVars gives the value of each var, and home. A var can use another
