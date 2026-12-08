@@ -31,7 +31,7 @@ FAKE_DIR=${0%/*}
 `
 
 // Main runs the tests of a package with a temporary HOME,
-// AGENT_TOOLBED_HOME and an empty PATH.
+// AGENT_TOOLBED_HOME, an empty PATH and a proxy that refuses each request.
 func Main(m *testing.M) {
 	fail := func(err error) {
 		fmt.Fprintln(os.Stderr, "fakebin:", err)
@@ -55,6 +55,9 @@ func Main(m *testing.M) {
 		"HOME": filepath.Join(tmp, "home"), "USERPROFILE": filepath.Join(tmp, "home"),
 		"AGENT_TOOLBED_HOME": filepath.Join(tmp, "home", ".agent-toolbed"), "PATH": empty,
 		envDispatch: script,
+		// A request that a test forgets to fake fails at once. Go never
+		// sends a loopback request to the proxy, so a test server works.
+		"HTTPS_PROXY": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9",
 	} {
 		if err := os.Setenv(k, v); err != nil {
 			fail(err)
@@ -114,3 +117,30 @@ func (d *Dir) File(name, text string) {
 		d.t.Fatal(err)
 	}
 }
+
+// Mise makes a fake mise in this folder and gives its path. Put the folder
+// on no PATH, so no test finds it as a manager of the user. lock is the
+// mise.lock that "mise lock" writes. "mise install" makes
+// $HOME/.local/share/mise/installs/<backend>/<version>/bin/<cmd>, where cmd
+// is the last part of the backend name, or the text of the file
+// cmd.<backend> (the backend with - for : and /). "mise where" gives that
+// folder, and "mise registry <name>" prints the file registry.<name>. Each
+// call goes to .out/mise.argv, and each install to .out/installs.
+func (d *Dir) Mise(lock string) string {
+	d.t.Helper()
+	d.File("mise.lock", lock)
+	d.Program("mise", fakeMise)
+	return filepath.Join(d.dir, "mise")
+}
+
+const fakeMise = `echo "$*" >>"$FAKE_DIR/.out/mise.argv"
+DATA="$HOME/.local/share/mise/installs"
+dir() { b=${1%@*}; v=${1##*@}; echo "$DATA/$(echo "$b" | /usr/bin/tr ':/' '--')/$v"; }
+cmd() { b=$(echo "${1%@*}" | /usr/bin/tr ':/' '--'); if [ -f "$FAKE_DIR/.out/cmd.$b" ]; then /bin/cat "$FAKE_DIR/.out/cmd.$b"; else n=${1%@*}; echo "${n##*[:/]}"; fi; }
+case "$1" in
+lock) /bin/cat "$FAKE_DIR/.out/mise.lock" >mise.lock;;
+install) shift; [ "$1" = --locked ] && shift
+  for a in "$@"; do echo "$a" >>"$FAKE_DIR/.out/installs"; d=$(dir "$a"); c=$(cmd "$a"); /bin/mkdir -p "$d/bin"; printf '#!/bin/sh\n' >"$d/bin/$c"; /bin/chmod 755 "$d/bin/$c"; done;;
+where) d=$(dir "$2"); [ -d "$d" ] || { echo "mise ERROR $2 is not installed" >&2; exit 1; }; echo "$d";;
+registry) [ -f "$FAKE_DIR/.out/registry.$2" ] && /bin/cat "$FAKE_DIR/.out/registry.$2"; exit 0;;
+esac`
