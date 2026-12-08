@@ -2,9 +2,11 @@ package toolbed
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"flag"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -27,7 +29,14 @@ type fakeMachine struct {
 	home   string
 	user   string
 	path   []string
+	mise   string
+	// miseBin holds the fake mise. It is not on PATH, so no test finds it
+	// as a manager of the user.
+	miseBin *fakebin.Dir
 }
+
+// noNetwork fails each request, so no test reaches the network.
+type noNetwork struct{ t *testing.T }
 
 const fakeBrewJSON = `{"formulae":[
  {"name":"imagemagick","installed":[{"version":"7.1.1-41"}]},
@@ -60,7 +69,7 @@ func TestAdd(t *testing.T) {
 	t.Run("no copy", func(t *testing.T) {
 		t.Parallel()
 		m := newFakeMachine(t)
-		ch, err := m.open(Options{}).Add(t.Context(), "sling", AddOptions{From: "github:slingdata-io/sling-cli"})
+		ch, err := m.open(Options{}).Add(t.Context(), "sling", AddOptions{From: "github:slingdata-io/sling-cli", NoInstall: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -71,6 +80,42 @@ func TestAdd(t *testing.T) {
 			if l, _ := LoadLock(filepath.Join(m.home, "toolbed.lock")); len(l.Tools) != 0 {
 				t.Fatalf("lock = %+v", l.Tools)
 			}
+		}
+	})
+	t.Run("no copy installs", func(t *testing.T) {
+		t.Parallel()
+		m := newFakeMachine(t)
+		m.fakeMise(fakeMiseLock)
+		m.miseBin.File("cmd.github-slingdata-io-sling-cli", "sling")
+		ch, err := m.open(Options{}).Add(t.Context(), "sling", AddOptions{From: "github:slingdata-io/sling-cli"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ch.Sync == nil || len(ch.Sync.Results) != 1 || ch.Sync.Results[0].Step.Action != ActionInstall || ch.Sync.Results[0].Err != nil {
+			t.Fatalf("change = %+v, sync %+v", ch, ch.Sync)
+		}
+		if m.out("installs") != "github:slingdata-io/sling-cli@1.6.8\n" || !strings.Contains(m.out("mise.argv"), "lock --platform") {
+			t.Fatalf("mise calls = %q", m.out("mise.argv"))
+		}
+		lock, err := LoadLock(filepath.Join(m.home, "toolbed.lock"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e, _ := lock.Entry("sling"); e.Version != "1.6.8" || len(e.Assets) != 2 {
+			t.Fatalf("lock entry = %+v", e)
+		}
+	})
+	t.Run("auto install off", func(t *testing.T) {
+		t.Parallel()
+		m := newFakeMachine(t)
+		m.fakeMise(fakeMiseLock)
+		m.write(filepath.Join(m.home, "toolbed.yaml"), "version: 1\nauto_install: false\ntools:\n")
+		ch, err := m.open(Options{}).Add(t.Context(), "sling", AddOptions{From: "github:slingdata-io/sling-cli"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ch.Sync != nil || m.out("mise.argv") != "" || len(ch.Notes) != 1 {
+			t.Fatalf("change = %+v, mise calls %q", ch, m.out("mise.argv"))
 		}
 	})
 	t.Run("project file", func(t *testing.T) {
@@ -316,11 +361,38 @@ func (m *fakeMachine) open(o Options) *Bed {
 	m.t.Helper()
 	o.Home, o.UserHome = m.home, m.user
 	o.Path = strings.Join(m.path, string(os.PathListSeparator))
+	o.Mise = cmp.Or(o.Mise, m.mise)
+	o.Platform = cmp.Or(o.Platform, DarwinARM64)
+	if o.HTTPClient == nil {
+		o.HTTPClient = &http.Client{Transport: noNetwork{m.t}}
+	}
 	b, err := Open(m.t.Context(), o)
 	if err != nil {
 		m.t.Fatal(err)
 	}
 	return b
+}
+
+// fakeMise puts a fake mise on the machine, off PATH. See fakebin.Dir.Mise.
+func (m *fakeMachine) fakeMise(lock string) {
+	m.t.Helper()
+	m.miseBin = fakebin.New(m.t)
+	m.mise = m.miseBin.Mise(lock)
+}
+
+// out reads a file of .out of the fake programs or of the fake mise, or
+// empty.
+func (m *fakeMachine) out(name string) string {
+	b, _ := os.ReadFile(filepath.Join(m.bin.Path(), ".out", name)) // missing is empty
+	if len(b) == 0 && m.miseBin != nil {
+		b, _ = os.ReadFile(filepath.Join(m.miseBin.Path(), ".out", name)) // missing is empty
+	}
+	return string(b)
+}
+
+func (n noNetwork) RoundTrip(r *http.Request) (*http.Response, error) {
+	n.t.Errorf("a test made an HTTP request: %s", r.URL)
+	return nil, errors.New("no network in tests")
 }
 
 // repo makes a repository under the user home and gives its root.

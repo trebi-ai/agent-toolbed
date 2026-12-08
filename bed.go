@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -45,7 +45,21 @@ type Options struct {
 	DryRun bool
 	// ReadOnly refuses each change.
 	ReadOnly bool
-	Logger   *slog.Logger
+	// Platform is the platform to install for. Empty is the platform of
+	// this build.
+	Platform Platform
+	// Name is the command line of the CLI in the hints, for example
+	// "agent-toolbed". Empty is agent-toolbed.
+	Name string
+	// Self is the argv that a stub in <home>/bin runs. With one element,
+	// <home>/bin/agent-toolbed links to it.
+	Self []string
+	// HTTPClient downloads the pinned mise. Nil is http.DefaultClient.
+	HTTPClient *http.Client
+	// Mise is a mise program to use in place of the pinned release. Empty
+	// downloads the pinned release when an install needs it.
+	Mise   string
+	Logger *slog.Logger
 }
 
 // Bed is the tools of this machine: the layers, the lock and the managers.
@@ -61,6 +75,11 @@ type Bed struct {
 	env      manager.Env
 	dryRun   bool
 	readOnly bool
+	platform Platform
+	name     string
+	self     []string
+	http     *http.Client
+	miseProg string
 	log      *slog.Logger
 
 	msOnce sync.Once
@@ -84,6 +103,9 @@ type AddOptions struct {
 	ProjectFile bool
 	// Copy is the copy to lock. Empty is the first copy on PATH.
 	Copy string
+	// NoInstall only records the tool. Without it, Add installs a tool
+	// that has no copy here, unless auto_install is false.
+	NoInstall bool
 }
 
 // RemoveOptions configures Remove.
@@ -99,15 +121,20 @@ type Change struct {
 	After   []byte       `json:"-"`
 	Lock    []LockChange `json:"lock,omitempty"`
 	Notes   []string     `json:"notes,omitempty"`
+	// Sync is the install of a tool that had no copy.
+	Sync *SyncReport `json:"sync,omitempty"`
+	Bin  *BinReport  `json:"bin,omitempty"`
 }
 
 // LockChange is one lock entry that changed. An empty From is a new entry;
 // an empty To is a removed entry.
 type LockChange struct {
-	Tool    string `json:"tool"`
-	From    string `json:"from,omitempty"`
-	To      string `json:"to,omitempty"`
-	Manager string `json:"manager,omitempty"`
+	Tool      string `json:"tool"`
+	From      string `json:"from,omitempty"`
+	To        string `json:"to,omitempty"`
+	Manager   string `json:"manager,omitempty"`
+	Source    Source `json:"source,omitempty"`
+	Platforms int    `json:"platforms,omitempty"`
 }
 
 // ListOptions limits List.
@@ -161,15 +188,20 @@ const (
 	StatusNotDeclared Status = "not_declared"
 )
 
+// noCopyNote starts the note of Add for a tool with no copy.
+const noCopyNote = "not on this machine"
+
 var ErrReadOnly = errors.New("toolbed: read-only mode: this command changes nothing")
 
 // Open loads the config, the layers, the repository file of WorkDir, the
 // needs files, the lock and the manager files. It runs no manager yet.
 func Open(_ context.Context, o Options) (*Bed, error) {
 	home := NewHome(o.Home)
-	b := &Bed{home: home, dryRun: o.DryRun, readOnly: o.ReadOnly, log: cmp.Or(o.Logger, slog.Default())}
+	b := &Bed{home: home, dryRun: o.DryRun, readOnly: o.ReadOnly, log: cmp.Or(o.Logger, slog.Default()),
+		platform: cmp.Or(o.Platform, CurrentPlatform()), name: cmp.Or(o.Name, "agent-toolbed"),
+		self: slices.Clone(o.Self), http: o.HTTPClient, miseProg: o.Mise}
 	b.log = b.log.With("source", "toolbed")
-	b.env = manager.Env{Home: o.UserHome, Path: filepath.SplitList(o.Path), GOOS: runtime.GOOS, Getenv: o.Getenv}
+	b.env = manager.Env{Home: o.UserHome, Path: filepath.SplitList(o.Path), GOOS: b.platform.OS(), Getenv: o.Getenv}
 	cfgPath := cmp.Or(o.Config, home.Config())
 	if err := b.load(cfgPath, o.WorkDir, o.UserHome); err != nil {
 		return nil, err
@@ -234,6 +266,7 @@ func (b *Bed) Add(ctx context.Context, name string, o AddOptions) (Change, error
 		return Change{}, fmt.Errorf("%w: --from and --state go to toolbed.yaml; the repository file holds only names", ErrInvalid)
 	}
 	var ch Change
+	found := false
 	err := b.change(ctx, o.ProjectFile, func(f editable) error {
 		var err error
 		ch.File = f.Path()
@@ -247,8 +280,20 @@ func (b *Bed) Add(ctx context.Context, name string, o AddOptions) (Change, error
 			return err
 		}
 		ch.After, _ = f.Bytes() // Bytes never fails
-		return b.lockCopy(ctx, name, o, &ch)
+		found, err = b.lockCopy(ctx, name, o, &ch)
+		return err
 	})
+	if err != nil || b.dryRun {
+		return ch, err
+	}
+	if !found && !o.NoInstall && b.autoInstall() {
+		ch.Notes = slices.DeleteFunc(ch.Notes, func(n string) bool { return strings.HasPrefix(n, noCopyNote) })
+		rep, err := b.Sync(ctx, SyncOptions{Tools: []string{name}})
+		ch.Sync, ch.Bin = &rep, &rep.Bin
+		return ch, err
+	}
+	rep, err := b.Reconcile(ctx)
+	ch.Bin = &rep
 	return ch, err
 }
 
@@ -285,6 +330,11 @@ func (b *Bed) Remove(ctx context.Context, name string, o RemoveOptions) (Change,
 		}
 		return nil
 	})
+	if err != nil || b.dryRun {
+		return ch, err
+	}
+	rep, err := b.Reconcile(ctx)
+	ch.Bin = &rep
 	return ch, err
 }
 
@@ -464,6 +514,11 @@ func (b *Bed) fillCopy(ctx context.Context, ms []*manager.Manager, row *Row, com
 		path = b.copyByPackage(ctx, ms, row.Name)
 	}
 	if path == "" {
+		if target := b.miseLink(commands); target != "" {
+			e, _ := b.lock.Entry(row.Name)
+			row.Path, row.Version, row.InstalledBy, row.Status = target, e.Version, "mise", StatusPresent
+			return
+		}
 		row.Status = StatusMissing
 		if row.Source == "" {
 			row.Status = StatusNoSource
@@ -480,24 +535,38 @@ func (b *Bed) fillCopy(ctx context.Context, ms []*manager.Manager, row *Row, com
 	}
 }
 
-// lockCopy writes the lock entry of a copy on this machine.
-func (b *Bed) lockCopy(ctx context.Context, name string, o AddOptions, ch *Change) error {
+// miseLink gives the target of a link in <home>/bin into the mise data
+// folder: a tool that Sync installed.
+func (b *Bed) miseLink(commands []string) string {
+	data := b.miseData()
+	for _, c := range commands {
+		t, err := os.Readlink(filepath.Join(b.home.Bin(), c))
+		if err == nil && data != "" && strings.HasPrefix(t, data+string(filepath.Separator)) && fileExists(t) {
+			return t
+		}
+	}
+	return ""
+}
+
+// lockCopy writes the lock entry of a copy on this machine. It gives false
+// when there is no copy.
+func (b *Bed) lockCopy(ctx context.Context, name string, o AddOptions, ch *Change) (bool, error) {
 	ms, err := b.managers(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	path := cmp.Or(o.Copy, b.findCopy(ctx, ms, name))
 	if path == "" {
-		ch.Notes = append(ch.Notes, "not on this machine: run `agent-toolbed sync`")
-		return nil
+		ch.Notes = append(ch.Notes, fmt.Sprintf("%s: run `%s sync`", noCopyNote, b.name))
+		return false, nil
 	}
 	pk, err := b.owner(ctx, ms, path)
 	if err != nil {
-		return err
+		return true, err
 	}
 	if pk.Version == "" {
 		ch.Notes = append(ch.Notes, fmt.Sprintf("no version found for %s: the lock has no entry", path))
-		return nil
+		return true, nil
 	}
 	e := b.entryOf(ctx, ms, pk, path, o.From)
 	old, had := b.lock.Entry(name)
@@ -509,11 +578,12 @@ func (b *Bed) lockCopy(ctx context.Context, name string, o AddOptions, ch *Chang
 		}
 	}
 	if had && old.Version == e.Version && old.Source == e.Source && slices.Equal(old.Bins, e.Bins) {
-		return nil
+		return true, nil
 	}
 	b.lock.Set(name, e)
-	ch.Lock = append(ch.Lock, LockChange{Tool: name, From: old.Version, To: e.Version, Manager: pk.Manager})
-	return nil
+	ch.Lock = append(ch.Lock, LockChange{Tool: name, From: old.Version, To: e.Version, Manager: pk.Manager,
+		Source: e.Source, Platforms: len(e.Assets)})
+	return true, nil
 }
 
 // findCopy gives the first copy of the tool on PATH: by its name, by the
@@ -576,14 +646,11 @@ func (b *Bed) copyByPackage(ctx context.Context, ms []*manager.Manager, name str
 // writer loses nothing.
 func (b *Bed) change(ctx context.Context, projectFile bool, fn func(f editable) error) error {
 	if !b.dryRun {
-		unlock, err := lockWrites(ctx, filepath.Join(b.home.Cache(), "write.lock"))
+		unlock, err := b.beginWrite(ctx)
 		if err != nil {
 			return err
 		}
 		defer unlock()
-		if err := b.reload(); err != nil {
-			return err
-		}
 	}
 	f, err := b.target(projectFile)
 	if err != nil {
@@ -651,6 +718,9 @@ func (b *Bed) notHere(name string, projectFile bool) error {
 	return fmt.Errorf("%w: %s is in the %s layer, which this command does not change", ErrNotFound, name,
 		Merge(b.allLayers()...).Label(d.Layer))
 }
+
+// autoInstall is auto_install of the config. The default is true.
+func (b *Bed) autoInstall() bool { return b.cfg.AutoInstall == nil || *b.cfg.AutoInstall }
 
 func (b *Bed) writable() error {
 	if b.readOnly {

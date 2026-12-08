@@ -1,0 +1,322 @@
+package toolbed
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/trebi-ai/agent-toolbed/internal/mise"
+	"github.com/trebi-ai/agent-toolbed/manager"
+)
+
+// LockOptions limits LockTools.
+type LockOptions struct {
+	// Platforms are the platforms to lock. Empty is the platforms in the
+	// lock entry, else all.
+	Platforms []Platform
+	// Tools are the tools to lock. Empty is each declared tool.
+	Tools []string
+	// DryRun saves nothing.
+	DryRun bool
+}
+
+// LockReport is what LockTools changed, or would change with DryRun.
+type LockReport struct {
+	Changes  []LockChange `json:"changes"`
+	Warnings []string     `json:"warnings,omitempty"`
+}
+
+// lockCandidate is one tool for LockTools: the entry to fill and the copy
+// of this machine.
+type lockCandidate struct {
+	name  string
+	from  Source
+	entry LockEntry
+	had   bool
+	copy  manager.Package
+}
+
+// githubURL finds owner/repo in a GitHub URL.
+var githubURL = regexp.MustCompile(`^https?://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?(?:/|$)`)
+
+// LockTools finds a source for each tool and fills its lock entry: the
+// version of the copy of this machine (or of the lock), the source, and the
+// asset of each platform. Source order: from: of the layer that wins, then
+// FindSource for the copy.
+func (b *Bed) LockTools(ctx context.Context, o LockOptions) (LockReport, error) {
+	var rep LockReport
+	dry := o.DryRun || b.dryRun
+	if !dry {
+		unlock, err := b.beginWrite(ctx)
+		if err != nil {
+			return rep, err
+		}
+		defer unlock()
+	}
+	set := b.Set()
+	names := o.Tools
+	if len(names) == 0 {
+		for _, d := range set.Tools() {
+			names = append(names, d.Name)
+		}
+	}
+	ms, err := b.managers(ctx)
+	if err != nil {
+		return rep, err
+	}
+	for _, n := range names {
+		d, ok := set.Lookup(n)
+		if !ok {
+			return rep, fmt.Errorf("%w: %s is not declared; run `%s add %s`", ErrNotFound, n, b.name, n)
+		}
+		c := b.candidate(ctx, ms, d)
+		warns := b.lockOne(ctx, &c, o.Platforms)
+		rep.Warnings = append(rep.Warnings, warns...)
+		old, _ := b.lock.Entry(n)
+		if c.entry.Version == "" || (c.had && reflect.DeepEqual(old, c.entry)) {
+			continue
+		}
+		b.lock.Set(n, c.entry)
+		rep.Changes = append(rep.Changes, LockChange{Tool: n, From: old.Version, To: c.entry.Version,
+			Manager: c.copy.Manager, Source: c.entry.Source, Platforms: len(c.entry.Assets)})
+	}
+	if dry || len(rep.Changes) == 0 {
+		return rep, nil
+	}
+	return rep, b.lock.Save()
+}
+
+// beginWrite takes the write lock and reads the files again under it. The
+// caller calls the func to release it.
+func (b *Bed) beginWrite(ctx context.Context) (func(), error) {
+	if err := b.writable(); err != nil {
+		return nil, err
+	}
+	unlock, err := lockWrites(ctx, filepath.Join(b.home.Cache(), "write.lock"))
+	if err != nil {
+		return nil, err
+	}
+	if err := b.reload(); err != nil {
+		unlock()
+		return nil, err
+	}
+	return unlock, nil
+}
+
+// FindSource finds an exact source for a package of this machine: the
+// source template of its manager; for a system manager, a GitHub URL of the
+// package, then the mise registry (the first candidate that mise can lock
+// at the version wins); else system for a system manager. It writes no lock
+// entry.
+func (b *Bed) FindSource(ctx context.Context, p manager.Package) (Source, error) {
+	ms, err := b.managers(ctx)
+	if err != nil {
+		return "", err
+	}
+	m := b.managerOf(ms, p.Manager)
+	if m == nil {
+		return "", fmt.Errorf("%w: no source for %s: no manager of this machine owns it", ErrNotFound, p.Name)
+	}
+	if s, ok := m.Source(p); ok {
+		if src, err := ParseSource(s); err == nil {
+			return src, nil
+		}
+	}
+	if m.File().Kind != manager.KindSystem {
+		return "", fmt.Errorf("%w: no source for %s (%s)", ErrNotFound, p.Name, p.Manager)
+	}
+	if p.Version != "" {
+		if src, ok := b.exactSource(ctx, m, p); ok {
+			return src, nil
+		}
+	}
+	return sourceSystem, nil
+}
+
+// exactSource tries the GitHub URLs of a package, then the registry.
+func (b *Bed) exactSource(ctx context.Context, m *manager.Manager, p manager.Package) (Source, bool) {
+	cands := githubSources(ctx, m, p.Name)
+	mi, err := b.mise(ctx, true)
+	if err != nil {
+		b.log.Debug("no mise for the source search", "err", err)
+		return "", false
+	}
+	if reg, err := mi.Registry(ctx, p.Name); err == nil {
+		for _, r := range reg {
+			if strings.HasPrefix(r, "aqua:") || strings.HasPrefix(r, "github:") {
+				cands = appendSource(cands, r)
+			}
+		}
+	}
+	plat, err := mise.PlatformName(string(b.platform))
+	if err != nil {
+		return "", false
+	}
+	for _, c := range cands {
+		t := b.miseTool(p.Name, LockEntry{Version: p.Version, Source: c})
+		locked, err := mi.Lock(ctx, []mise.Tool{t}, []string{plat})
+		if err == nil && len(locked) == 1 && locked[0].Assets[plat].URL != "" {
+			return c, true
+		}
+	}
+	return "", false
+}
+
+// candidate gathers the facts of one tool: the lock entry and the copy.
+func (b *Bed) candidate(ctx context.Context, ms []*manager.Manager, d Declared) lockCandidate {
+	old, had := b.lock.Entry(d.Name)
+	c := lockCandidate{name: d.Name, from: d.Spec.From, entry: old, had: had}
+	c.entry.Assets = maps.Clone(old.Assets)
+	c.entry.System = maps.Clone(old.System)
+	path := b.findCopy(ctx, ms, d.Name)
+	if path == "" {
+		return c
+	}
+	pk, err := b.owner(ctx, ms, path)
+	if err != nil || pk.Version == "" {
+		return c
+	}
+	c.copy = pk
+	fresh := b.entryOf(ctx, ms, pk, path, "")
+	if fresh.Version != old.Version {
+		c.entry.Assets = nil
+	}
+	c.entry.Version = fresh.Version
+	if len(fresh.Bins) > 0 {
+		c.entry.Bins = fresh.Bins
+	}
+	return c
+}
+
+// lockOne picks the source and locks the assets of one candidate. It gives
+// the warnings.
+func (b *Bed) lockOne(ctx context.Context, c *lockCandidate, platforms []Platform) []string {
+	e := &c.entry
+	switch {
+	case c.from != "":
+		e.Source = c.from
+	case c.copy.Manager != "" && (e.Source == "" || len(e.Assets) == 0):
+		if src, err := b.FindSource(ctx, c.copy); err == nil {
+			e.Source = src
+		}
+	}
+	if e.Source.System() {
+		e.Assets = nil
+		if c.copy.Manager != "" && b.isSystem(ctx, c.copy.Manager) {
+			if e.System == nil {
+				e.System = map[string]string{}
+			}
+			e.System[c.copy.Manager] = c.copy.Name
+		}
+		return nil
+	}
+	if !e.Source.UserSpace() {
+		if e.Version == "" {
+			return []string{fmt.Sprintf("%s: no copy here and no source: run `%s add %s --from <source>`", c.name, b.name, c.name)}
+		}
+		return nil
+	}
+	return b.lockAssets(ctx, c, platforms)
+}
+
+// lockAssets runs mise lock for one tool. A tool with no version locks the
+// newest version of its source.
+func (b *Bed) lockAssets(ctx context.Context, c *lockCandidate, platforms []Platform) []string {
+	e := &c.entry
+	if !e.Source.binary() && e.Version != "" {
+		return nil
+	}
+	mi, err := b.mise(ctx, true)
+	if err != nil {
+		return []string{fmt.Sprintf("%s: %v", c.name, err)}
+	}
+	if len(platforms) == 0 {
+		platforms = slices.Sorted(maps.Keys(e.Assets))
+	}
+	if len(platforms) == 0 {
+		platforms = Platforms()
+	}
+	t := b.miseTool(c.name, LockEntry{Version: e.Version, Source: e.Source})
+	if t.Version == "" {
+		t.Version = "latest"
+	}
+	locked, err := mi.Lock(ctx, []mise.Tool{t}, misePlatforms(platforms))
+	if err != nil {
+		return []string{fmt.Sprintf("%s: %v", c.name, err)}
+	}
+	e.Version = locked[0].Version
+	if e.Source.binary() {
+		e.Assets = assetsOf(locked[0])
+	}
+	if e.Source.Backend() != "github" {
+		return nil
+	}
+	reg, err := mi.Registry(ctx, c.name)
+	if err != nil || (!slices.Contains(reg, string(e.Source)) && !slices.Contains(reg, "aqua:"+e.Source.Name())) {
+		return []string{fmt.Sprintf("%s is not in a registry; check the source", e.Source)}
+	}
+	return nil
+}
+
+func (b *Bed) isSystem(ctx context.Context, name string) bool {
+	ms, _ := b.managers(ctx) // detected already
+	m := b.managerOf(ms, name)
+	return m != nil && m.File().Kind == manager.KindSystem
+}
+
+// githubSources gives a github: source for each GitHub URL of the package.
+// A Homebrew tap repository is no source.
+func githubSources(ctx context.Context, m *manager.Manager, name string) []Source {
+	found, err := m.Search(ctx, name)
+	if err != nil {
+		return nil
+	}
+	var out []Source
+	for _, f := range found {
+		for _, u := range f.URLs {
+			if g := githubURL.FindStringSubmatch(u); g != nil && !strings.HasPrefix(g[2], "homebrew-") {
+				out = appendSource(out, "github:"+g[1]+"/"+g[2])
+			}
+		}
+	}
+	return out
+}
+
+// misePlatforms maps platforms to mise names.
+func misePlatforms(platforms []Platform) []string {
+	var names []string
+	for _, p := range platforms {
+		if n, err := mise.PlatformName(string(p)); err == nil {
+			names = append(names, n)
+		}
+	}
+	return names
+}
+
+// assetsOf gives the sha256 assets of a locked mise tool. An asset with
+// another checksum is not exact, so it stays out.
+func assetsOf(t mise.Tool) map[Platform]Asset {
+	out := map[Platform]Asset{}
+	for n, a := range t.Assets {
+		p, err := mise.FromPlatformName(n)
+		sum, ok := strings.CutPrefix(a.Checksum, "sha256:")
+		if err != nil || !ok || !sha256Hex.MatchString(sum) || a.URL == "" {
+			continue
+		}
+		out[Platform(p)] = Asset{URL: a.URL, SHA256: sum}
+	}
+	return out
+}
+
+func appendSource(list []Source, s string) []Source {
+	src, err := ParseSource(s)
+	if err != nil || slices.Contains(list, src) {
+		return list
+	}
+	return append(list, src)
+}

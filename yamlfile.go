@@ -196,6 +196,11 @@ func writeFile(path string, data []byte) error {
 			mode = st.Mode().Perm()
 		}
 	}
+	return writeFileMode(path, data, mode)
+}
+
+// writeFileMode writes data through a temporary file and a rename, with mode.
+func writeFileMode(path string, data []byte, mode os.FileMode) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("make %s: %w", dir, err)

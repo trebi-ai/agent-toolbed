@@ -213,7 +213,13 @@ func (a *app) printChange(cmd *cli.Command, b *toolbed.Bed, verb, prep, name str
 			return err
 		}
 	}
-	return nil
+	if ch.Sync == nil {
+		return nil
+	}
+	if err := a.printSync(p, b, *ch.Sync, false); err != nil {
+		return err
+	}
+	return syncExit(*ch.Sync, false)
 }
 
 func (a *app) printRows(p printer, b *toolbed.Bed, rows []toolbed.Row) error {

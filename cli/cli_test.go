@@ -22,7 +22,35 @@ type machine struct {
 	root string
 	env  map[string]string
 	wd   string
+	mise *fakebin.Dir
+	exec []string
 }
+
+// slingLock is the mise.lock that the fake mise writes.
+const slingLock = `lockfile_version = 5
+
+[[tools."github:slingdata-io/sling-cli"]]
+version = "1.6.8"
+backend = "github:slingdata-io/sling-cli"
+` + slingPlatforms
+
+const slingPlatforms = `
+[tools."github:slingdata-io/sling-cli"."platforms.macos-arm64"]
+checksum = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+url = "https://example.com/sling_darwin_arm64.tar.gz"
+
+[tools."github:slingdata-io/sling-cli"."platforms.macos-x64"]
+checksum = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+url = "https://example.com/sling_darwin_amd64.tar.gz"
+
+[tools."github:slingdata-io/sling-cli"."platforms.linux-x64"]
+checksum = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+url = "https://example.com/sling_linux_amd64.tar.gz"
+
+[tools."github:slingdata-io/sling-cli"."platforms.linux-arm64"]
+checksum = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+url = "https://example.com/sling_linux_arm64.tar.gz"
+`
 
 func TestCommandFlags(t *testing.T) {
 	t.Parallel()
@@ -36,7 +64,7 @@ func TestCommandFlags(t *testing.T) {
 			t.Fatalf("--%s is local; each command needs it", name)
 		}
 	}
-	writers := []string{"add", "remove"}
+	writers := []string{"add", "remove", "lock", "sync"}
 	for _, c := range root.Commands {
 		hasDry := slices.ContainsFunc(c.Flags, func(f cli.Flag) bool { return slices.Contains(f.Names(), "dry-run") })
 		if slices.Contains(writers, c.Name) != hasDry {
@@ -56,12 +84,13 @@ func TestAddLsWhichRemove(t *testing.T) {
 		{[]string{"add", "jq", "--dry-run"}, 0, "--- toolbed.yaml\n+++ toolbed.yaml\n@@ -1,2 +1,3 @@\n version: 1\n tools:\n+  jq:\nlock: jq 1.7.1 (Homebrew)\ndry run: nothing written\n"},
 		{[]string{"add", "jq"}, 0, "added jq to toolbed.yaml; lock: jq 1.7.1 (Homebrew)\n"},
 		{[]string{"add", "sling", "--from", "github:slingdata-io/sling-cli", "--state", "~/.sling"}, 0,
-			"added sling to toolbed.yaml\n  not on this machine: run `agent-toolbed sync`\n"},
-		{[]string{"ls"}, 0, "TOOL   VERSION  INSTALLED BY         SOURCE                         STATE\n" +
-			"jq     1.7.1    Homebrew             ?                              -\n" +
-			"sling  -        not on this machine  github:slingdata-io/sling-cli  ~/.sling\n\n" +
-			"2 tools · 1 on this machine\njq has no source for other machines: agent-toolbed add jq --from <source>\n"},
-		{[]string{"which", "jq"}, 0, "jq → $TMP/brew/bin/jq 1.7.1 (Homebrew jq, the one copy)\n  declared as jq in toolbed.yaml (yours) · no source\n"},
+			"added sling to toolbed.yaml\n✓  sling 1.6.8  github release  exact\n" +
+				"! github:slingdata-io/sling-cli is not in a registry; check the source\nbin: 1 linked · 0 stubbed · 0 removed\n"},
+		{[]string{"ls"}, 0, "TOOL   VERSION  INSTALLED BY  SOURCE                         STATE\n" +
+			"jq     1.7.1    Homebrew      ?                              -\n" +
+			"sling  1.6.8    mise          github:slingdata-io/sling-cli  ~/.sling\n\n" +
+			"2 tools · all on this machine\njq has no source for other machines: agent-toolbed add jq --from <source>\n"},
+		{[]string{"which", "jq"}, 0, "jq → $TMP/brew/bin/jq 1.7.1 (Homebrew jq, the one copy)\n  linked from $TMP/home/bin/jq\n  declared as jq in toolbed.yaml (yours) · no source\n"},
 		{[]string{"which", "nope"}, 0, "nope: not on PATH\n  not declared: it runs in your shell, not in a strict run\n  to add it: agent-toolbed add nope\n"},
 		{[]string{"remove", "jq"}, 0, "removed jq from toolbed.yaml; lock: jq removed\n"},
 		{[]string{"remove", "jq"}, 1, ""},
@@ -146,6 +175,39 @@ func TestUnifiedDiff(t *testing.T) {
 	}
 }
 
+func TestSyncLockStubHint(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	steps := []struct {
+		args []string
+		code int
+		out  string
+		err  string
+	}{
+		{[]string{"add", "jq"}, 0, "added jq to toolbed.yaml; lock: jq 1.7.1 (Homebrew)\n", ""},
+		{[]string{"lock", "--dry-run"}, 0, "✓ lock: jq 1.7.1 system\ndry run: nothing written\n", ""},
+		{[]string{"lock", "--platform", "plan9-arm"}, ExitUsage, "", "platform"},
+		{[]string{"sync", "--locked"}, 0, "✓  jq 1.7.1  Homebrew  your copy\n", ""},
+		{[]string{"add", "sling", "--from", "github:slingdata-io/sling-cli"}, 0, "", ""},
+		{[]string{"stub", "sling", "--", "-v", "--json"}, 3, "", ""},
+		{[]string{"add", "nope", "--from", "aqua:x/nope"}, ExitNotFound, "", ""},
+		{[]string{"hint", "ffmpeg"}, ExitNotFound, "", "ffmpeg is not in your toolbed. Found: registry (none)\n  agent-toolbed add ffmpeg && agent-toolbed sync\n"},
+		{[]string{"stub", "nope"}, ExitNotFound, "", "agent-toolbed: nope is not on this machine: no version in the lock"},
+	}
+	for _, s := range steps {
+		code, out, errOut := m.run(s.args...)
+		if code != s.code || (s.out != "" && out != s.out) || !strings.Contains(errOut, s.err) {
+			t.Fatalf("%v: code %d, stdout\n%s\nstderr %s\nwant code %d, stdout\n%s\nstderr %q", s.args, code, out, errOut, s.code, s.out, s.err)
+		}
+	}
+	if len(m.exec) != 4 || !strings.HasSuffix(m.exec[0], "/bin/sling") || !slices.Equal(m.exec[1:], []string{"sling", "-v", "--json"}) {
+		t.Fatalf("exec = %q", m.exec)
+	}
+	if code, out, _ := m.run("sync", "--json", "--dry-run"); code != 0 || !strings.Contains(out, `"action": "use_copy"`) {
+		t.Fatalf("sync --json: %d %s", code, out)
+	}
+}
+
 func newMachine(t *testing.T) *machine {
 	t.Helper()
 	bin := fakebin.New(t)
@@ -167,7 +229,10 @@ func newMachine(t *testing.T) *machine {
 	if err := os.Symlink("../Cellar/jq/1.7.1/bin/jq", filepath.Join(prefix, "bin/jq")); err != nil {
 		t.Fatal(err)
 	}
-	return &machine{t: t, root: root, wd: root, env: map[string]string{
+	mise := fakebin.New(t)
+	mise.Mise(slingLock)
+	mise.File("cmd.github-slingdata-io-sling-cli", "sling")
+	return &machine{t: t, root: root, wd: root, mise: mise, env: map[string]string{
 		"HOME": filepath.Join(root, "user"),
 		"PATH": strings.Join([]string{bin.Path(), filepath.Join(prefix, "bin")}, string(os.PathListSeparator)),
 	}}
@@ -183,6 +248,12 @@ func (m *machine) run(args ...string) (int, string, string) {
 		Stderr: &stderr,
 		Getenv: func(k string) string { return m.env[k] },
 		Getwd:  func() (string, error) { return m.wd, nil },
+		Mise:   filepath.Join(m.mise.Path(), "mise"),
+		Self:   []string{"/x/agent-toolbed"},
+		Exec: func(path string, argv []string) (int, error) {
+			m.exec = append([]string{path}, argv...)
+			return 3, nil
+		},
 	}, append([]string{"agent-toolbed"}, args...))
 	return code, strings.ReplaceAll(stdout.String(), m.root, "$TMP"), stderr.String()
 }

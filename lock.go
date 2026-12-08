@@ -68,6 +68,12 @@ func Platforms() []Platform {
 // CurrentPlatform is the platform of this build.
 func CurrentPlatform() Platform { return Platform(runtime.GOOS + "-" + runtime.GOARCH) }
 
+// OS gives the os part, for example darwin.
+func (p Platform) OS() string {
+	goos, _, _ := strings.Cut(string(p), "-")
+	return goos
+}
+
 func ParsePlatform(s string) (Platform, error) {
 	for _, p := range Platforms() {
 		if string(p) == s {
@@ -142,6 +148,16 @@ func (s Source) System() bool { return s == sourceSystem }
 func (s Source) UserSpace() bool {
 	switch s.Backend() {
 	case "github", "aqua", "go", "cargo", "npm", "pypi", "conda":
+		return true
+	}
+	return false
+}
+
+// binary is true for a source that gives one build per platform, so an
+// install needs the asset of the platform.
+func (s Source) binary() bool {
+	switch s.Backend() {
+	case "github", "aqua":
 		return true
 	}
 	return false

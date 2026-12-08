@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -41,6 +42,13 @@ type Options struct {
 	// Getenv and Getwd default to the os functions. Tests replace them.
 	Getenv func(string) string
 	Getwd  func() (string, error)
+	// HTTPClient downloads the pinned mise. Nil is http.DefaultClient.
+	HTTPClient *http.Client
+	// Mise is a mise program to use in place of the pinned release.
+	Mise string
+	// Exec runs the program of a stub with argv and gives its exit code.
+	// Nil replaces this process on unix, and runs a child on Windows.
+	Exec func(path string, argv []string) (int, error)
 }
 
 // app holds the options for the actions of one command tree.
@@ -51,11 +59,17 @@ type app struct {
 // usageError is a wrong flag or argument. It gives exit code 2.
 type usageError struct{ err error }
 
+// exitError ends a command with a code. The command printed its message.
+type exitError struct{ code int }
+
 // Exit codes of Run.
 const (
 	ExitOK    = 0
 	ExitError = 1
 	ExitUsage = 2
+	// ExitNotFound means that a command is not on this machine and nothing
+	// installed it.
+	ExitNotFound = toolbed.ExitNotFound
 )
 
 // ErrNeedsAnswer means that a command must ask a question, but there is no
@@ -82,6 +96,9 @@ func Command(opts Options) *cli.Command {
 	if a.opts.Getwd == nil {
 		a.opts.Getwd = os.Getwd
 	}
+	if a.opts.Exec == nil {
+		a.opts.Exec = execProgram
+	}
 	root := &cli.Command{
 		Name:      a.opts.Name,
 		Usage:     a.opts.Usage,
@@ -94,7 +111,8 @@ func Command(opts Options) *cli.Command {
 			&cli.BoolFlag{Name: "yes", Usage: "answer yes to each question"},
 		},
 		Commands: []*cli.Command{
-			a.addCommand(), a.removeCommand(), a.lsCommand(), a.whichCommand(), a.versionCommand(),
+			a.addCommand(), a.removeCommand(), a.lsCommand(), a.whichCommand(), a.lockCommand(), a.syncCommand(),
+			a.versionCommand(), a.stubCommand(), a.hintCommand(),
 		},
 		ExitErrHandler: func(context.Context, *cli.Command, error) {},
 		Action: func(_ context.Context, cmd *cli.Command) error {
@@ -117,6 +135,10 @@ func Run(ctx context.Context, opts Options, args []string) int {
 	if err == nil {
 		return ExitOK
 	}
+	var ee exitError
+	if errors.As(err, &ee) {
+		return ee.code
+	}
 	fmt.Fprintf(cmd.ErrWriter, "%s: %v\n", cmd.Name, err)
 	var ue usageError
 	if errors.As(err, &ue) || errors.Is(err, ErrNeedsAnswer) {
@@ -128,6 +150,8 @@ func Run(ctx context.Context, opts Options, args []string) int {
 func (e usageError) Error() string { return e.err.Error() }
 func (e usageError) Unwrap() error { return e.err }
 
+func (e exitError) Error() string { return fmt.Sprintf("exit %d", e.code) }
+
 // open opens the bed from the flags, the env and the work folder. needs are
 // needs files.
 func (a *app) open(ctx context.Context, cmd *cli.Command, dryRun bool, needs ...string) (*toolbed.Bed, error) {
@@ -136,17 +160,37 @@ func (a *app) open(ctx context.Context, cmd *cli.Command, dryRun bool, needs ...
 		return nil, fmt.Errorf("work folder: %w", err)
 	}
 	return toolbed.Open(ctx, toolbed.Options{
-		Home:     cmd.String("home"),
-		Config:   cmd.String("config"),
-		Layers:   a.opts.Layers,
-		WorkDir:  wd,
-		UserHome: cmp.Or(a.opts.Getenv("HOME"), a.opts.Getenv("USERPROFILE")),
-		Path:     a.opts.Getenv("PATH"),
-		Getenv:   a.opts.Getenv,
-		Needs:    slices.DeleteFunc(needs, func(n string) bool { return n == "" }),
-		DryRun:   dryRun,
-		ReadOnly: a.readOnly(),
+		Home:       cmd.String("home"),
+		Config:     cmd.String("config"),
+		Layers:     a.opts.Layers,
+		WorkDir:    wd,
+		UserHome:   cmp.Or(a.opts.Getenv("HOME"), a.opts.Getenv("USERPROFILE")),
+		Path:       a.opts.Getenv("PATH"),
+		Getenv:     a.opts.Getenv,
+		Needs:      slices.DeleteFunc(needs, func(n string) bool { return n == "" }),
+		DryRun:     dryRun,
+		ReadOnly:   a.readOnly(),
+		Name:       a.opts.Name,
+		Self:       a.self(cmd),
+		HTTPClient: a.opts.HTTPClient,
+		Mise:       a.opts.Mise,
 	})
+}
+
+// self is the argv that a stub runs: Self, plus --home and --config when
+// the flags change them.
+func (a *app) self(cmd *cli.Command) []string {
+	if len(a.opts.Self) == 0 {
+		return nil
+	}
+	self := slices.Clone(a.opts.Self)
+	if h := cmd.String("home"); h != a.opts.Home {
+		self = append(self, "--home", h)
+	}
+	if c := cmd.String("config"); c != "" {
+		self = append(self, "--config", c)
+	}
+	return self
 }
 
 func (a *app) readOnly() bool { return a.opts.ReadOnly || a.opts.Getenv(toolbed.EnvReadOnly) != "" }
