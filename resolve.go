@@ -135,7 +135,7 @@ func (b *Bed) Sync(ctx context.Context, o SyncOptions) (SyncReport, error) {
 
 // sync is Sync with no install lock. The caller holds it.
 func (b *Bed) sync(ctx context.Context, o SyncOptions) (SyncReport, error) {
-	var rep SyncReport
+	rep := SyncReport{Results: []Result{}}
 	dry := o.DryRun || b.dryRun
 	if !o.Locked && !dry && !b.readOnly {
 		if err := b.lockMissing(ctx, o, &rep); err != nil {

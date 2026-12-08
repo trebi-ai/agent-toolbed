@@ -51,8 +51,8 @@ type Options struct {
 	// Name is the command line of the CLI in the hints, for example
 	// "agent-toolbed". Empty is agent-toolbed.
 	Name string
-	// Self is the argv that a stub in <home>/bin runs. With one element,
-	// <home>/bin/agent-toolbed links to it.
+	// Self is the argv that a stub in <home>/bin runs. When the program is
+	// named agent-toolbed, <home>/bin/agent-toolbed links to it.
 	Self []string
 	// HTTPClient downloads the pinned mise. Nil is http.DefaultClient.
 	HTTPClient *http.Client

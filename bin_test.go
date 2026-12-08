@@ -24,7 +24,7 @@ func TestReconcile(t *testing.T) {
 	m.write(filepath.Join(bin, "mine"), "#!/bin/sh\necho mine\n")
 	m.symlink("/elsewhere/tool", filepath.Join(bin, "elsewhere"))
 
-	rep, err := m.open(Options{Self: []string{"/x/agent-toolbed"}}).Reconcile(t.Context())
+	rep, err := m.open(Options{Self: []string{"/x/agent-toolbed", "--home", m.home}}).Reconcile(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

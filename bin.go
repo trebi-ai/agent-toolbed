@@ -204,7 +204,7 @@ func (b *Bed) setEntry(bin Bin, w, cur BinEntry, exists bool, rep *BinReport) er
 // Target is a stub.
 func (b *Bed) wantBin(ctx context.Context, ms []*manager.Manager) map[string]BinEntry {
 	want := map[string]BinEntry{}
-	if len(b.self) == 1 {
+	if len(b.self) > 0 && commandName(b.self[0]) == SelfCommand {
 		want[SelfCommand] = BinEntry{Command: SelfCommand, Target: b.self[0]}
 	}
 	for _, d := range b.Set().Tools() {
