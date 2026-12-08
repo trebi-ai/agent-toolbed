@@ -55,6 +55,8 @@ type Options struct {
 	// harnessTested replaces hook.ClaudeTested and hook.CodexTested in a
 	// test.
 	harnessTested map[string]bool
+	// loginGOOS replaces the system of the login hints in a test.
+	loginGOOS string
 }
 
 // app holds the options for the actions of one command tree.
@@ -119,7 +121,7 @@ func Command(opts Options) *cli.Command {
 		Commands: []*cli.Command{
 			a.addCommand(), a.removeCommand(), a.lsCommand(), a.whichCommand(), a.lockCommand(), a.syncCommand(),
 			a.pinCommand(), a.doctorCommand(), a.setupCommand(), a.uninstallCommand(), a.envCommand(), a.execCommand(),
-			a.hookCommand(), a.skillsCommand(), a.versionCommand(), a.stubCommand(), a.hintCommand(),
+			a.hookCommand(), a.stateCommand(), a.skillsCommand(), a.versionCommand(), a.stubCommand(), a.hintCommand(),
 		},
 		ExitErrHandler: func(context.Context, *cli.Command, error) {},
 		Action: func(_ context.Context, cmd *cli.Command) error {

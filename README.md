@@ -171,6 +171,30 @@ Before each change of a shell file or an agent config, agent-toolbed copies the 
 
 `uninstall` removes the blocks, the agent entries, the links and stubs, and the views. Your config, your lock, the backups, and each installed tool stay. `uninstall --purge` also removes the home, except `backups/`.
 
+## Move to a new machine
+
+The config and the lock move the tools. `state pack` moves their state: the folders that the `state:` entries name, with their skip lists. The file is a gzip tar with a manifest, the lock entries of the selected tools, and the needs names, so `sync --locked` works on a machine with no lock yet.
+
+```text
+$ agent-toolbed state pack --needs ~/work/repo/.agent-toolbed.yaml -o tools-state.tgz
+sling     ~/.sling                                148 MB  skipped bin 6.5 GB, logs 281 MB
+himalaya  ~/Library/Application Support/himalaya  24 KB
+gh        keychain → log in again on the new machine (gh auth login)
+tools-state.tgz holds logins and secrets of these tools. Send it only over a private channel.
+
+new$ agent-toolbed state unpack tools-state.tgz && agent-toolbed sync --locked
+```
+
+- The file holds logins and secrets, and has no encryption. It has mode 0600. Send it only over a private channel, or pipe it: `agent-toolbed state pack -o - | ssh new agent-toolbed state unpack -`.
+- A state folder must be below your home folder. The manifest keeps it as `~/…`, so another user name on the new machine works.
+- Unpack merges. It keeps the other files of a folder that exists, and copies each file that it changes to `~/.agent-toolbed/backups/<time>/state/` first. A file that is newer on the new machine stays, unless you give `--overwrite-newer`.
+- Unpack refuses an archive entry with an absolute name, with `..`, or with a link out of its folder.
+- Unpack adds the lock entries that this lock does not have, and never changes one that is there. It prints `lock differs` for a tool with another version.
+- A login in the keychain of the system (for example the token of `gh`) does not move. `state ls` and `state pack` name it, and `unpack` prints the command that logs in again.
+- A pack from another system unpacks to the same `~/…` path, with a warning, because a tool can read another folder there.
+
+The package `statepack` gives the same plan, pack, and unpack to a product.
+
 ## Home
 
 The home is `~/.agent-toolbed` (`%USERPROFILE%\.agent-toolbed` on Windows). `AGENT_TOOLBED_HOME` and `--home` change it.
@@ -181,7 +205,7 @@ toolbed.lock   # written by the tool
 managers/      # your own manager files
 layers/        # product layers
 bin/           # links and stubs, this machine only
-backups/       # files before each edit
+backups/       # files before each edit or unpack
 cache/         # downloads, views, and the write lock
 ```
 
@@ -228,10 +252,13 @@ Each command takes `--json`, `--yes`, and `--config PATH`. Each command that wri
 | `env` | Prints the PATH line and the not-found hook for a shell. | `--shell` `--claude` `--strict` `--needs FILE` |
 | `exec -- <cmd>` | Runs a command with the tools on PATH. | `--strict` `--needs FILE` |
 | `hook add\|remove\|status` | Adds, removes, or shows the shell blocks and the agent entries. | `--shell` `--harness` |
+| `state ls [tool...]` | Lists the state folders, their sizes, the skipped paths, and the logins that a folder copy does not move. | `--needs FILE` |
+| `state pack [tool...]` | Packs the state folders into one file with mode 0600. The file holds logins and secrets. | `-o FILE` `--needs FILE` |
+| `state unpack <file>` | Unpacks a state file into the same folders. A changed file goes to a backup first. Adds the missing lock entries. | `--overwrite-newer` |
 | `skills [ref]` | Prints the skill for agents. | |
 | `version` | Prints the build. | |
 
-Planned: `import`, `state`, `audit`, and `export container`.
+Planned: `import`, `audit`, and `export container`.
 
 ```text
 $ agent-toolbed which jq

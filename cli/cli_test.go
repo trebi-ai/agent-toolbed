@@ -32,6 +32,8 @@ type machine struct {
 	// realExec runs the program of exec as a child.
 	realExec bool
 	tested   map[string]bool
+	// goos is the system of the login hints; empty is this system.
+	goos string
 }
 
 // slingLock is the mise.lock that the fake mise writes.
@@ -72,7 +74,7 @@ func TestCommandFlags(t *testing.T) {
 			t.Fatalf("--%s is local; each command needs it", name)
 		}
 	}
-	writers := []string{"add", "remove", "lock", "sync", "pin", "doctor", "setup", "uninstall", "hook add", "hook remove"}
+	writers := []string{"add", "remove", "lock", "sync", "pin", "doctor", "setup", "uninstall", "hook add", "hook remove", "state pack", "state unpack"}
 	var check func(prefix string, cs []*cli.Command)
 	check = func(prefix string, cs []*cli.Command) {
 		for _, c := range cs {
@@ -280,6 +282,7 @@ func (m *machine) run(args ...string) (int, string, string) {
 		Home:          filepath.Join(m.root, "home"),
 		Stdin:         strings.NewReader(stdin),
 		harnessTested: m.tested,
+		loginGOOS:     m.goos,
 		Stdout:        &stdout,
 		Stderr:        &stderr,
 		Getenv:        func(k string) string { return m.env[k] },

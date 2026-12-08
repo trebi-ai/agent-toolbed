@@ -1,0 +1,34 @@
+{
+  "plan": {
+    "items": [
+      {
+        "tool": "sling",
+        "path": "~/.sling",
+        "abs": "/home/user/.sling",
+        "exists": true,
+        "files": 1,
+        "bytes": 10,
+        "skipped": [
+          {
+            "rel": "bin",
+            "bytes": 6
+          }
+        ]
+      }
+    ],
+    "bytes": 10,
+    "logins": [
+      {
+        "tool": "gh",
+        "store": "keychain",
+        "found": true,
+        "command": "gh auth login"
+      }
+    ]
+  },
+  "no_state": [
+    "jq",
+    "gh"
+  ],
+  "dry_run": true
+}

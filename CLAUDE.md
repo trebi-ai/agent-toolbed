@@ -35,6 +35,8 @@ Prefer types that own behavior. Prefer fewer, denser files. Prefer explicit wiri
 manager/             # manager files: format, Registry, Manager, owner lookup, probes
 manager/builtin/     # the built-in manager files (embedded)
 cli/                 # the exported command tree; a product mounts it under its own binary
+statepack/           # pack and unpack of the state folders of the tools; the login table (embedded)
+contract/            # JSON fixtures of the state manifest and the state plan for products
 cmd/agent-toolbed/   # thin main
 internal/mise/       # the pinned mise release, its private config root, mise.lock
 internal/fakebin/    # test isolation, fake manager programs, and a fake mise
@@ -51,14 +53,14 @@ Dependency direction is one way:
 cmd/agent-toolbed ──▶ cli ──▶ toolbed ──▶ manager
 ```
 
-- `manager` and `internal/mise` import nothing from this repository. The root package uses `internal/mise`.
-- `cli` uses only the exported API of the root package and of `manager`, plus `internal/shell`, `internal/hook`, and `internal/skills`.
+- `manager`, `statepack`, and `internal/mise` import nothing from this repository. `cli` maps a config `state:` entry to a `statepack.Entry`. The root package uses `internal/mise`.
+- `cli` uses only the exported API of the root package, `manager`, and `statepack`, plus `internal/shell`, `internal/hook`, and `internal/skills`.
 - `internal/shell` and `internal/skills` import nothing from this repository. `internal/hook` uses the root package and `internal/shell`. The root package never imports them.
-- Only the root package, `manager`, and `cli` are part of the public API. Put other code under `internal/`.
+- Only the root package, `manager`, `statepack`, and `cli` are part of the public API. Put other code under `internal/`.
 
 ## Rules for files and the machine
 
-- Write no file outside the home, except the repository file (`--project-file`), the shell files, and the harness configs of the hook commands. Make a backup in `<home>/backups/<time>/` before each change of a shell file or a harness config.
+- Write no file outside the home, except the repository file (`--project-file`), the shell files, the harness configs of the hook commands, the state folders that `state unpack` writes, and the file of `state pack -o`. Make a backup in `<home>/backups/<time>/` before each change of a shell file, a harness config, or a file of a state folder.
 - No local path goes into the config or the lock. A path differs between machines.
 - `add`, `remove`, and `import` edit the text of the YAML file by entry, so the comments, the blank lines, and the order of the user stay.
 - Each read-change-write of the config or the lock holds the advisory lock `<home>/cache/write.lock`, and reads the files again under it.
@@ -69,6 +71,10 @@ cmd/agent-toolbed ──▶ cli ──▶ toolbed ──▶ manager
 - Exit codes: 0 on success, 1 on an error, 2 on a usage error or on a question with no terminal and no `--yes`, 127 when a tool is not on this machine and nothing installed it.
 - Install only through the pinned mise (`internal/mise`) or a manager that needs no root. Never use the mise of the user PATH. Never put mise shims on PATH: a link in `<home>/bin` points to the install folder.
 - `<home>/bin/agent-toolbed` belongs to the binary or to a product. Reconcile never removes it, and never touches a file that it did not write.
+
+## State files
+
+A state folder can hold logins and secrets. Never print or log the content of a state file or of a state archive. The archive has mode 0600. Unpack refuses an absolute name, `..`, and a link out of its folder, and writes through a temporary file and a rename. A test never reads a real state folder of the machine.
 
 ## Public API
 

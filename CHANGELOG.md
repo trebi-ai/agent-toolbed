@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The commands `state ls`, `state pack`, and `state unpack` move the state folders of the tools to another machine. The file has mode 0600 and holds a manifest, the lock entries, and the needs names. Unpack merges, makes a backup of each changed file, keeps a newer file unless `--overwrite-newer` is given, refuses unsafe entries, and adds the missing lock entries. The new package `statepack` gives the plan, the pack, and the unpack to a product. The contract files `contract/state-manifest.v1.json` and `contract/state-plan.v1.json` show the manifest and the plan.
+- `Bed.LockText` and `Bed.MergeLock`: the lock text of some tools, and a merge that adds the missing entries and never changes an entry.
 - First version: the config, the repository file, the layers, and the lock, with edits that keep comments and blank lines.
 - Manager files for brew, apt, dnf, apk, pacman, nix, npm, pnpm, bun, uv, pipx, cargo, go, gem, mise, and nvm, with the owner lookup of a path.
 - The commands `add`, `remove`, `ls`, `which`, and `version`, as a library (`cli.Command`) and as the `agent-toolbed` binary.
