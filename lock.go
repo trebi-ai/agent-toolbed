@@ -2,12 +2,14 @@ package toolbed
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -48,6 +50,20 @@ type Lock struct {
 	// build is the version of this build. Save writes it to WrittenBy
 	// when it is known.
 	build string
+}
+
+// LockMerge is what MergeLock adds to the lock. Differs are the tools with
+// another version here; their entries stay as they are.
+type LockMerge struct {
+	Added   []LockChange `json:"added,omitempty"`
+	Differs []LockDiff   `json:"differs,omitempty"`
+}
+
+// LockDiff is a tool that has one version here and another in a lock text.
+type LockDiff struct {
+	Tool  string `json:"tool"`
+	Here  string `json:"here"`
+	Other string `json:"other"`
 }
 
 const (
@@ -189,18 +205,63 @@ func LoadLock(path string) (*Lock, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-	if err := dec.Decode(l); err != nil {
-		return nil, fmt.Errorf("%w: %s: %w", ErrInvalid, path, err)
-	}
-	if l.Tools == nil {
-		l.Tools = map[string]LockEntry{}
-	}
-	if err := l.validate(); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+	if err := l.decode(data, path); err != nil {
+		return nil, err
 	}
 	return l, nil
+}
+
+// LockText gives the text of a lock file with only the entries of tools.
+// A tool with no entry is left out.
+func (b *Bed) LockText(tools []string) ([]byte, error) {
+	l := &Lock{Version: 1, Tools: map[string]LockEntry{}, path: b.lock.path}
+	for _, t := range tools {
+		if e, ok := b.lock.Entry(t); ok {
+			l.Set(t, e)
+		}
+	}
+	return l.Bytes()
+}
+
+// MergeLock adds each entry of a lock text that this lock does not have.
+// It never changes an entry that is here: a different version goes to
+// Differs. With DryRun it writes nothing.
+func (b *Bed) MergeLock(ctx context.Context, text []byte) (LockMerge, error) {
+	var m LockMerge
+	if len(bytes.TrimSpace(text)) == 0 {
+		return m, nil
+	}
+	other := &Lock{}
+	if err := other.decode(text, "the other lock"); err != nil {
+		return m, err
+	}
+	if !b.dryRun {
+		unlock, err := b.beginWrite(ctx)
+		if err != nil {
+			return m, err
+		}
+		defer unlock()
+	}
+	names := make([]string, 0, len(other.Tools))
+	for n := range other.Tools {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	for _, n := range names {
+		e := other.Tools[n]
+		here, ok := b.lock.Entry(n)
+		switch {
+		case !ok:
+			b.lock.Set(n, e)
+			m.Added = append(m.Added, LockChange{Tool: n, To: e.Version, Source: e.Source})
+		case here.Version != e.Version:
+			m.Differs = append(m.Differs, LockDiff{Tool: n, Here: here.Version, Other: e.Version})
+		}
+	}
+	if b.dryRun || len(m.Added) == 0 {
+		return m, nil
+	}
+	return m, b.lock.Save()
 }
 
 func (l *Lock) Path() string { return l.path }
@@ -244,6 +305,22 @@ func (l *Lock) Save() error {
 		return err
 	}
 	return writeFile(l.path, data)
+}
+
+// decode reads the lock text data of the file name and checks it.
+func (l *Lock) decode(data []byte, name string) error {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(l); err != nil {
+		return fmt.Errorf("%w: %s: %w", ErrInvalid, name, err)
+	}
+	if l.Tools == nil {
+		l.Tools = map[string]LockEntry{}
+	}
+	if err := l.validate(); err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	return nil
 }
 
 func (l *Lock) validate() error {

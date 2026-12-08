@@ -2,6 +2,7 @@ package toolbed
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -128,5 +129,46 @@ func TestPlatforms(t *testing.T) {
 	}
 	if _, err := ParsePlatform("linux"); !errors.Is(err, ErrInvalid) {
 		t.Fatal(err)
+	}
+}
+
+func TestMergeLock(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	here := "version: 1\ntools:\n  jq:\n    version: \"1.7\"\n    source: system\n"
+	if err := os.WriteFile(filepath.Join(home, "toolbed.lock"), []byte(here), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	other := []byte("version: 1\ntools:\n  jq:\n    version: \"1.6\"\n  sling:\n    version: 1.6.8\n    source: github:slingdata-io/sling-cli\n")
+	for _, dry := range []bool{true, false} {
+		b, err := Open(t.Context(), Options{Home: home, DryRun: dry})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := b.MergeLock(t.Context(), other)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(m.Added) != 1 || m.Added[0].Tool != "sling" || len(m.Differs) != 1 || m.Differs[0] != (LockDiff{Tool: "jq", Here: "1.7", Other: "1.6"}) {
+			t.Fatalf("dry %v: merge = %+v", dry, m)
+		}
+		text := readFile(t, filepath.Join(home, "toolbed.lock"))
+		if dry != !strings.Contains(text, "sling") || !strings.Contains(text, `version: "1.7"`) {
+			t.Fatalf("dry %v: lock =\n%s", dry, text)
+		}
+		got, err := b.LockText([]string{"sling", "nope"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !dry && (!strings.Contains(string(got), "sling:") || strings.Contains(string(got), "jq")) {
+			t.Fatalf("lock text =\n%s", got)
+		}
+	}
+	b, err := Open(t.Context(), Options{Home: home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.MergeLock(t.Context(), []byte("version: 2\n")); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("bad text: err = %v", err)
 	}
 }
