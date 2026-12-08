@@ -106,6 +106,7 @@ func (b *Bed) Doctor(ctx context.Context, o DoctorOptions) (Report, error) {
 		{"collisions", func(ctx context.Context) ([]Finding, error) { return b.checkCollisions(ctx, dir) }},
 		{"state", b.checkState},
 		{"binary", b.checkBinary},
+		{"views", b.checkViews},
 	}, o.Extra...)
 	first := runChecks(ctx, checks)
 	if !o.Fix || dry {

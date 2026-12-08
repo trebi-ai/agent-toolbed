@@ -249,6 +249,10 @@ func Open(_ context.Context, o Options) (*Bed, error) {
 // Home gives the home of the bed.
 func (b *Bed) Home() Home { return b.home }
 
+// Managers gives the managers that this machine has. It runs the detect
+// command of each manager file once.
+func (b *Bed) Managers(ctx context.Context) ([]*manager.Manager, error) { return b.managers(ctx) }
+
 // Set gives the merged layers, limited by layers: in the config.
 func (b *Bed) Set() Set {
 	var out []Layer

@@ -42,6 +42,9 @@ func (h Home) Bin() string      { return filepath.Join(h.dir, "bin") }
 func (h Home) Backups() string  { return filepath.Join(h.dir, "backups") }
 func (h Home) Cache() string    { return filepath.Join(h.dir, "cache") }
 
+// Views is the folder of the views for strict PATHs.
+func (h Home) Views() string { return filepath.Join(h.dir, "cache", "views") }
+
 // Machine is the file of the facts of this machine only.
 func (h Home) Machine() string { return filepath.Join(h.dir, "cache", "machine.json") }
 
