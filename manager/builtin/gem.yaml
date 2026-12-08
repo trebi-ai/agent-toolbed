@@ -11,7 +11,9 @@ owner:
 list:
   cmd: gem list --local
   parse: {format: regex, pattern: '^(?P<name>\S+) \((?:default: )?(?P<version>[^,) ]+)'}
-search: gem search --exact {name}
+search:
+  cmd: gem search --exact {name}
+  parse: {format: regex, pattern: '^(?P<name>\S+) \((?P<version>[^,)\s]+)'}
 install: gem install {name} --version {version}
 upgrade: gem update {name}
 uninstall: gem uninstall {name}

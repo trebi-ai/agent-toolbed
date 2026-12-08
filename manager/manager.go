@@ -3,6 +3,7 @@ package manager
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -23,6 +24,7 @@ type Package struct {
 	Path    string   `json:"path,omitempty"`
 	Source  string   `json:"source,omitempty"`
 	Bins    []string `json:"bins,omitempty"`
+	URLs    []string `json:"urls,omitempty"`
 }
 
 // Manager is a manager that is present on this machine.
@@ -37,12 +39,55 @@ type Manager struct {
 }
 
 const (
-	listTimeout  = 20 * time.Second
-	ownerTimeout = 5 * time.Second
+	listTimeout    = 20 * time.Second
+	ownerTimeout   = 5 * time.Second
+	installTimeout = 30 * time.Minute
 )
+
+// ErrNeedsRoot means that the install command of a manager needs root. The
+// package never runs sudo.
+var ErrNeedsRoot = errors.New("manager: the install needs root")
 
 func (m *Manager) Name() string { return m.file.Name }
 func (m *Manager) File() File   { return m.file }
+
+// Search finds the package name that this manager can install. It gives no
+// package when the manager does not have it. The caller sets the timeout
+// with ctx.
+func (m *Manager) Search(ctx context.Context, name string) ([]Package, error) {
+	s := m.file.Search
+	if s.Cmd == "" {
+		return nil, nil
+	}
+	argv, err := template(s.Cmd).argv(m.values(name, "", ""))
+	if err != nil {
+		return nil, err
+	}
+	out, err := m.env.run(ctx, listTimeout, argv)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("search %s: %w", m.file.Name, ctx.Err())
+		}
+		return nil, nil // most managers exit 1 for an unknown name
+	}
+	return s.Parse.searchPackages(out, m.file.Name, name)
+}
+
+// Install runs the install command for one package. It refuses a manager
+// that needs root: the caller prints the command instead.
+func (m *Manager) Install(ctx context.Context, name, version string) error {
+	if m.file.NeedsRoot {
+		return fmt.Errorf("%w: %s", ErrNeedsRoot, m.file.Name)
+	}
+	argv, err := m.Argv("install", name, version)
+	if err != nil {
+		return err
+	}
+	if _, err := m.env.run(ctx, installTimeout, argv); err != nil {
+		return fmt.Errorf("install %s: %w", name, err)
+	}
+	return nil
+}
 
 // List gives the installed packages. It runs the list command once.
 func (m *Manager) List(ctx context.Context) ([]Package, error) {

@@ -13,7 +13,9 @@ list:
   parse: {format: json, items: dependencies, name: "@key", version: version}
 bins: {path: "{npm_prefix}/bin/*", filter: "/node_modules/{name}/"}
 source: npm:{name}@{version}
-search: npm view {name} version
+search:
+  cmd: npm view {name} version
+  parse: {format: regex, pattern: '^(?P<version>[0-9]\S*)$'}
 install: npm install -g {name}@{version}
 upgrade: npm install -g {name}@latest
 uninstall: npm uninstall -g {name}

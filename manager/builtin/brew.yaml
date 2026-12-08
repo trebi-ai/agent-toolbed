@@ -12,7 +12,9 @@ list:
   cmd: brew info --json=v2 --installed
   parse: {format: json, items: formulae, name: name, version: installed.0.version}
 bins: {path: "{prefix}/Cellar/{name}/{version}/bin/*"}
-search: brew info --json=v2 {name}
+search:
+  cmd: brew info --json=v2 {name}
+  parse: {format: json, items: formulae, name: name, version: versions.stable, urls: [urls.stable.url, bottle.stable.root_url, homepage]}
 install: brew install {name}
 upgrade: brew upgrade {name}
 uninstall: brew uninstall {name}

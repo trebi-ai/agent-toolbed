@@ -47,6 +47,9 @@ type Parse struct {
 	Path    string `yaml:"path"`
 	Pattern string `yaml:"pattern"`
 	Bin     string `yaml:"bin"`
+	// URLs are dot paths to the URLs of a package (json only), for
+	// example its source archive. A GitHub URL gives a source.
+	URLs []string `yaml:"urls"`
 }
 
 // Owner finds the package of a path: path templates first, else a command.
@@ -60,6 +63,13 @@ type Owner struct {
 type List struct {
 	Cmd   string `yaml:"cmd"`
 	Dirs  string `yaml:"dirs"`
+	Parse Parse  `yaml:"parse"`
+}
+
+// Search finds one package that the manager can install. A file can give
+// only the command: then exit 0 with output means "found".
+type Search struct {
+	Cmd   string `yaml:"cmd"`
 	Parse Parse  `yaml:"parse"`
 }
 
@@ -85,7 +95,7 @@ type File struct {
 	Bins        Bins           `yaml:"bins"`
 	Probe       Probe          `yaml:"probe"`
 	Source      string         `yaml:"source"`
-	Search      string         `yaml:"search"`
+	Search      Search         `yaml:"search"`
 	Install     string         `yaml:"install"`
 	Upgrade     string         `yaml:"upgrade"`
 	Uninstall   string         `yaml:"uninstall"`
@@ -133,6 +143,27 @@ func ParseFile(data []byte) (File, error) {
 	return f, nil
 }
 
+// UnmarshalYAML takes a command, or a mapping with cmd and parse.
+func (s *Search) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode {
+		*s = Search{Cmd: n.Value}
+		return nil
+	}
+	type plain Search
+	var p plain
+	b, err := yaml.Marshal(n)
+	if err != nil {
+		return err
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	dec.KnownFields(true)
+	if err := dec.Decode(&p); err != nil {
+		return err
+	}
+	*s = Search(p)
+	return nil
+}
+
 // DisplayName is the label, else the name.
 func (f File) DisplayName() string {
 	if f.Label != "" {
@@ -154,7 +185,7 @@ func (f File) check() error {
 	if f.Probe != "" && f.Probe != ProbeGoBuildInfo {
 		return fmt.Errorf("probe %q", f.Probe)
 	}
-	for _, p := range []Parse{f.Owner.Parse, f.List.Parse} {
+	for _, p := range []Parse{f.Owner.Parse, f.List.Parse, f.Search.Parse} {
 		if err := p.check(); err != nil {
 			return err
 		}
@@ -181,7 +212,7 @@ func (f File) templates() map[string]string {
 	t := map[string]string{
 		"detect": f.Detect, "owner.cmd": f.Owner.Cmd, "list.cmd": f.List.Cmd, "list.dirs": f.List.Dirs,
 		"bins.path": f.Bins.Path, "bins.cmd": f.Bins.Cmd, "bins.filter": f.Bins.Filter, "source": f.Source,
-		"search": f.Search, "install": f.Install, "upgrade": f.Upgrade, "uninstall": f.Uninstall,
+		"search.cmd": f.Search.Cmd, "install": f.Install, "upgrade": f.Upgrade, "uninstall": f.Uninstall,
 	}
 	for i, p := range f.Owner.Path {
 		t[fmt.Sprintf("owner.path[%d]", i)] = p

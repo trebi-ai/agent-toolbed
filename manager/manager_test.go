@@ -227,6 +227,70 @@ func TestManagerArgv(t *testing.T) {
 	}
 }
 
+func TestManagerSearch(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		goos    string
+		program string
+		body    string
+		out     string
+		query   string
+		want    []Package
+	}{
+		{"brew json with URLs", "darwin", "brew", `case "$1" in --prefix) echo /opt/fake;; info) [ "$3" = himalaya ] && /bin/cat "$FAKE_DIR/.out/x" || exit 1;; esac`,
+			`{"formulae":[{"name":"himalaya","versions":{"stable":"3.0.0"},"urls":{"stable":{"url":"https://github.com/pimalaya/himalaya/archive/v3.0.0.tar.gz"}},"homepage":"https://pimalaya.org"}]}`,
+			"himalaya", []Package{{Manager: "brew", Name: "himalaya", Version: "3.0.0",
+				URLs: []string{"https://github.com/pimalaya/himalaya/archive/v3.0.0.tar.gz", "https://pimalaya.org"}}}},
+		{"brew does not have it", "darwin", "brew", `case "$1" in --prefix) echo /opt/fake;; *) exit 1;; esac`, "", "nope", nil},
+		{"apt policy", "linux", "apt-cache", `/bin/cat "$FAKE_DIR/.out/x"`,
+			"ffmpeg:\n  Installed: (none)\n  Candidate: 7:6.1.1-3ubuntu5\n", "ffmpeg",
+			[]Package{{Manager: "apt", Name: "ffmpeg", Version: "7:6.1.1-3ubuntu5"}}},
+		{"apt has no candidate", "linux", "apt-cache", `/bin/cat "$FAKE_DIR/.out/x"`,
+			"ffmpeg:\n  Installed: (none)\n  Candidate: (none)\n", "ffmpeg", nil},
+		{"cargo gives a near name", "darwin", "cargo", `[ "$1" = search ] && /bin/cat "$FAKE_DIR/.out/x"; exit 0`,
+			"ripgrep_all = \"0.10.6\"    # rga\n", "ripgrep", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m := newMachine(t)
+			m.goos = tt.goos
+			m.bin.File("x", tt.out)
+			m.bin.Program(tt.program, tt.body)
+			if tt.program == "apt-cache" {
+				m.bin.Program("dpkg", "exit 0")
+			}
+			ms := m.managers()
+			if len(ms) != 1 {
+				t.Fatalf("managers = %d, want 1", len(ms))
+			}
+			got, err := ms[0].Search(t.Context(), tt.query)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("Search =\n%+v\nwant\n%+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestManagerInstallNeedsRoot(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.goos = "linux"
+	m.bin.Program("dpkg", "exit 0")
+	m.bin.Program("apt-get", `echo "$*" >"$FAKE_DIR/.out/apt-get"`)
+	ms := m.managers()
+	if err := ms[0].Install(t.Context(), "gimp", ""); !errors.Is(err, ErrNeedsRoot) {
+		t.Fatalf("err = %v, want ErrNeedsRoot", err)
+	}
+	if _, err := os.Stat(filepath.Join(m.bin.Path(), ".out", "apt-get")); err == nil {
+		t.Fatal("apt-get ran")
+	}
+}
+
 func newMachine(t *testing.T) *machine {
 	t.Helper()
 	return &machine{t: t, bin: fakebin.New(t), home: t.TempDir(), env: map[string]string{}, goos: "darwin"}

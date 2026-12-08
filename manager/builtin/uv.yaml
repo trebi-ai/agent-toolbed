@@ -12,7 +12,9 @@ list:
   cmd: uv tool list
   parse: {format: regex, pattern: '^(?P<name>\S+) v(?P<version>\S+)$', bin: '^- (?P<bin>\S+)$'}
 source: pypi:{name}@{version}
-search: uv pip index versions {name}
+search:
+  cmd: uv pip index versions {name}
+  parse: {format: regex, pattern: '^(?P<name>\S+) \((?P<version>[^)]+)\)$'}
 install: uv tool install {name}=={version}
 upgrade: uv tool upgrade {name}
 uninstall: uv tool uninstall {name}

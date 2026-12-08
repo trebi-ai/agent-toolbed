@@ -11,7 +11,9 @@ list:
   cmd: apk list --installed
   parse: {format: regex, pattern: '^(?P<name>.+)-(?P<version>[0-9][^-\s]*-r[0-9]+) '}
 bins: {cmd: "apk info -L {name}", filter: bin/}
-search: apk search -x {name}
+search:
+  cmd: apk search -x {name}
+  parse: {format: regex, pattern: '^(?P<name>.+)-(?P<version>[0-9][^-\s]*-r[0-9]+)$'}
 install: apk add {name}
 upgrade: apk upgrade {name}
 uninstall: apk del {name}

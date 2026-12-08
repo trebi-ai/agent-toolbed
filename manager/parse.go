@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -60,6 +61,11 @@ func (p Parse) jsonPackages(out []byte, mgr string) ([]Package, error) {
 	for _, it := range items {
 		pk := Package{Manager: mgr, Name: field(it.v, it.key, p.Name),
 			Version: field(it.v, it.key, p.Version), Path: field(it.v, it.key, p.Path)}
+		for _, u := range p.URLs {
+			if s := field(it.v, it.key, u); s != "" && !slices.Contains(pk.URLs, s) {
+				pk.URLs = append(pk.URLs, s)
+			}
+		}
 		if pk.Name != "" {
 			pkgs = append(pkgs, pk)
 		}
@@ -133,6 +139,47 @@ func (p Parse) tablePackages(out []byte, mgr string) []Package {
 		}
 	}
 	return pkgs
+}
+
+// searchPackages reads the output of a search for query. A regex with no
+// name group names the package query. With no format, output means found.
+func (p Parse) searchPackages(out []byte, mgr, query string) ([]Package, error) {
+	var pkgs []Package
+	switch p.Format {
+	case "":
+		if strings.TrimSpace(string(out)) != "" {
+			pkgs = []Package{{Manager: mgr, Name: query}}
+		}
+	case FormatRegex:
+		re, err := regexp.Compile(p.Pattern)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s: %w", ErrInvalid, mgr, err)
+		}
+		for _, l := range strings.Split(string(out), "\n") {
+			m := re.FindStringSubmatch(strings.TrimRight(l, "\r"))
+			if m == nil {
+				continue
+			}
+			pk := Package{Manager: mgr, Name: query}
+			if i := re.SubexpIndex("name"); i > 0 {
+				pk.Name = m[i]
+			}
+			if i := re.SubexpIndex("version"); i > 0 {
+				pk.Version = m[i]
+			}
+			pkgs = append(pkgs, pk)
+		}
+	default:
+		var err error
+		if pkgs, err = p.packages(out, mgr); err != nil {
+			return nil, err
+		}
+	}
+	pkgs = slices.DeleteFunc(pkgs, func(pk Package) bool { return !strings.EqualFold(pk.Name, query) })
+	if len(pkgs) == 0 {
+		return nil, nil
+	}
+	return pkgs, nil
 }
 
 // matchPackage reads one line with the groups name and version.

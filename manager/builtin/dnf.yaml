@@ -11,7 +11,9 @@ list:
   cmd: rpm -qa --qf '%{NAME} %{VERSION}\n'
   parse: {format: regex, pattern: '^(?P<name>\S+) (?P<version>\S+)$'}
 bins: {cmd: "rpm -ql {name}", filter: /bin/}
-search: dnf info {name}
+search:
+  cmd: dnf info {name}
+  parse: {format: regex, pattern: '^Version\s*: (?P<version>\S+)$'}
 install: dnf install -y {name}
 upgrade: dnf upgrade -y {name}
 uninstall: dnf remove -y {name}

@@ -12,7 +12,9 @@ list:
   cmd: pnpm ls -g --json
   parse: {format: json, items: 0.dependencies, name: "@key", version: version}
 source: npm:{name}@{version}
-search: pnpm view {name} version
+search:
+  cmd: pnpm view {name} version
+  parse: {format: regex, pattern: '^(?P<version>[0-9]\S*)$'}
 install: pnpm add -g {name}@{version}
 upgrade: pnpm update -g {name}
 uninstall: pnpm remove -g {name}
