@@ -40,8 +40,9 @@ func TestClaudeLive(t *testing.T) {
 	if _, err := c.Add(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), prog, "-p", "--allowedTools", "Bash",
-		"Run the command toolbed-probe with the Bash tool and give its output. Then quote the line of your context that names `agent-toolbed skills`, if there is one.")
+	cmd := exec.CommandContext(t.Context(), prog, "-p",
+		"Run the command toolbed-probe with the Bash tool and give its output. Then quote the line of your context that names `agent-toolbed skills`, if there is one.",
+		"--allowedTools", "Bash")
 	cmd.Dir = scratch
 	cmd.Env = []string{"HOME=" + home, "PATH=" + filepath.Dir(prog) + ":/usr/bin:/bin", "USER=" + os.Getenv("USER"), "TERM=dumb"}
 	var out bytes.Buffer

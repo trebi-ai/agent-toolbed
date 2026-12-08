@@ -160,10 +160,10 @@ Before each change of a shell file or an agent config, agent-toolbed copies the 
 
 | Agent | Entry | State |
 |---|---|---|
-| Claude Code | A `SessionStart` hook in `~/.claude/settings.json` (`CLAUDE_CONFIG_DIR` moves it). It appends the PATH line to `$CLAUDE_ENV_FILE` and prints the version notices. Hooks of other tools in the file stay. | Not tested in a live session yet |
+| Claude Code | A `SessionStart` hook in `~/.claude/settings.json` (`CLAUDE_CONFIG_DIR` moves it). It appends the PATH line to `$CLAUDE_ENV_FILE` and prints the version notices. Hooks of other tools in the file stay. | Tested in a live session |
 | Codex | A marked `[shell_environment_policy.set]` block with `PATH` in `~/.codex/config.toml` (`CODEX_HOME` moves it). When your file sets that table already, add the PATH by hand. | Not tested in a live session yet |
 
-`setup` adds an agent entry only when it is tested. Until then it prints `agent-toolbed exec -- <agent>`, which starts the agent with the tools on PATH. `hook add --harness claude` adds the entry now. `doctor` reports a missing, outdated, or duplicate block.
+`setup` adds an agent entry only when it is tested: the Claude Code entry now, the Codex entry later. For Codex it prints `agent-toolbed exec -- codex`, which starts the agent with the tools on PATH. `doctor` reports a missing, outdated, or duplicate block.
 
 `env` prints the lines of the block for your shell. `exec -- <cmd>` runs a command with the tools last on PATH. With `--strict`, PATH is only the tools and the system folders. With `--needs FILE`, PATH has only the tools of that needs file, through a view in `~/.agent-toolbed/cache/views/`. `doctor --fix` removes a view that is older than a week.
 

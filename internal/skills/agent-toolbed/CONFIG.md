@@ -50,7 +50,7 @@ The lock holds the version, the source, the commands and the download of each pl
 
 `agent-toolbed setup` adds one marked block at the end of the shell file. The block puts `~/.agent-toolbed/bin` LAST on PATH. `agent-toolbed hook remove` removes only the marked lines.
 
-- Claude Code: a SessionStart hook in `~/.claude/settings.json` writes PATH to `$CLAUDE_ENV_FILE` and adds the version notes and the skills line to the session. Status: not tested in a live session yet, so `setup` does not add it. To add it, run `agent-toolbed hook add --harness claude`.
+- Claude Code: a SessionStart hook in `~/.claude/settings.json` writes PATH to `$CLAUDE_ENV_FILE` and adds the version notes and the skills line to the session. Status: tested in a live session. `setup` adds it.
 - Codex: a block in `~/.codex/config.toml` sets `shell_environment_policy.set.PATH`. Codex cannot append to PATH, so the value is the PATH at the time of the change. Status: not tested yet.
 - Any other harness: run it through `agent-toolbed exec -- <harness>`. This always works.
 

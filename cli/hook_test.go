@@ -255,7 +255,8 @@ func TestDoctorHooks(t *testing.T) {
 	for _, want := range []string{
 		"✗ ~/.bashrc: 2 agent-toolbed blocks → agent-toolbed hook add --shell bash",
 		"! ~/.zshrc: no agent-toolbed block",
-		"Claude      ! no hook; the hook is not tested yet → agent-toolbed exec -- claude",
+		"Claude      ✗ no hook → agent-toolbed hook add --harness claude",
+		"Codex       ! no hook; the hook is not tested yet → agent-toolbed exec -- codex",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("doctor has no %q:\n%s", want, out)

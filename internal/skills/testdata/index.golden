@@ -5,7 +5,7 @@ agent-toolbed 0.1.0 has 1 skill. Print one with `agent-toolbed skills <skill>`. 
 ## agent-toolbed (SKILL.md, 2.5 KB)
 Find, add and check the tools of this machine. Use when a command is not found, when a version differs from the lock, when the user asks to import or move tools, or before a session on a new machine.
 Sub-files:
-- CONFIG.md (2.4 KB): toolbed.yaml and the repository file
+- CONFIG.md (2.3 KB): toolbed.yaml and the repository file
 - IMPORT.md (1.3 KB): Import tools from session logs
 - MANAGERS.md (1.8 KB): Managers and manager files
 - MISSING.md (2.0 KB): A missing tool

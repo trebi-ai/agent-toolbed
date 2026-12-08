@@ -32,7 +32,7 @@ type handlerRef struct {
 const (
 	// ClaudeTested becomes true when a live session shows that the hook
 	// works. Until then Status gives untested and setup adds no hook.
-	ClaudeTested = false
+	ClaudeTested = true
 	// HookVersion is the shape of the hook command. Increase it when the
 	// command changes.
 	HookVersion = 1
