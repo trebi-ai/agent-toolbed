@@ -1,0 +1,4 @@
+model = "gpt-5"
+
+[projects."/w/repo"]
+trust_level = "trusted"
