@@ -1,0 +1,7 @@
+# Tools that keep a login outside their state folder. A folder copy does
+# not move these logins, so the user logs in again on the new machine.
+# Each system key gives the store and the item that the probe looks for.
+# Only the darwin rows have a check on a real system.
+gh:
+  command: gh auth login
+  darwin: {store: keychain, service: "gh:github.com"}

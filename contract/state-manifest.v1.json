@@ -1,0 +1,41 @@
+{
+  "format": 1,
+  "created": "2026-12-07T10:00:00Z",
+  "platform": "darwin-arm64",
+  "toolbed_version": "0.1.0",
+  "needs_file": "~/work/repo/.agent-toolbed.yaml",
+  "needs": [
+    "gh",
+    "himalaya",
+    "jq",
+    "sling"
+  ],
+  "items": [
+    {
+      "tool": "sling",
+      "dir": "sling",
+      "path": "~/.sling",
+      "files": 2,
+      "bytes": 14,
+      "skip": [
+        "bin",
+        "logs"
+      ]
+    },
+    {
+      "tool": "himalaya",
+      "dir": "himalaya",
+      "path": "~/Library/Application Support/himalaya",
+      "files": 1,
+      "bytes": 6
+    }
+  ],
+  "logins": [
+    {
+      "tool": "gh",
+      "store": "keychain",
+      "found": true,
+      "command": "gh auth login"
+    }
+  ]
+}
