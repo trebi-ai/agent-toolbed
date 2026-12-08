@@ -112,7 +112,7 @@ func Command(opts Options) *cli.Command {
 		},
 		Commands: []*cli.Command{
 			a.addCommand(), a.removeCommand(), a.lsCommand(), a.whichCommand(), a.lockCommand(), a.syncCommand(),
-			a.versionCommand(), a.stubCommand(), a.hintCommand(),
+			a.pinCommand(), a.doctorCommand(), a.versionCommand(), a.stubCommand(), a.hintCommand(),
 		},
 		ExitErrHandler: func(context.Context, *cli.Command, error) {},
 		Action: func(_ context.Context, cmd *cli.Command) error {

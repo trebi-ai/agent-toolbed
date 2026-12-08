@@ -93,6 +93,48 @@ $ agent-toolbed sync --locked
 bin: 3 linked · 0 stubbed · 0 removed
 ```
 
+## Version mismatches
+
+`<home>/bin` links to the one copy of each tool on this machine, so a mismatch can exist only between this machine and the lock. An example: `brew upgrade himalaya` moves this machine to 3.0.0, and the lock keeps 1.2.0. agent-toolbed shows a mismatch, and it never resolves one without you. `version_match` (`exact`, `minor`, or `major`; the default is `minor`) says how close the local version must be. A tool entry can set its own `version_match`.
+
+The check is cheap. agent-toolbed keeps the real path, the size, and the mtime of each copy in `cache/machine.json`, and runs a manager only when a copy changed. You can delete that file: the next call makes it again, and a mismatch shows one more time.
+
+```text
+$ agent-toolbed ls himalaya
+TOOL      VERSION  INSTALLED BY  SOURCE                    STATE  NOTE
+himalaya  3.0.0    Homebrew      github:pimalaya/himalaya  -      ! lock says 1.2.0
+
+$ agent-toolbed pin himalaya
+✓ lock: himalaya 1.2.0 → 3.0.0 (github:pimalaya/himalaya, 4 platforms)
+  other machines get 3.0.0 at their next sync
+```
+
+- `pin <tool>` follows this machine: the lock moves to the local version and locks the downloads again. Other machines get the new version at their next `sync`.
+- `pin <tool> --keep` keeps the locked version: the pinned mise installs it as a second copy, and the link in `<home>/bin` points to it for strict runs. Your shell keeps its own copy first. `ls` shows "two copies" until you run `pin` with no `--keep`. A tool with `source: system` cannot keep an old version, because a system manager gives only its current version.
+
+Collisions are notes, and agent-toolbed changes none of them: two copies of a command on PATH (the first wins), a folder pin (`mise.toml`, `.tool-versions`, `.nvmrc`, `.node-version`, `.python-version`, `.ruby-version`) that differs from the lock (the folder pin wins for that runtime), two tools that give one command (set `bins:` in one entry; until then the tool of the higher layer gets the link), and two builds of one version with a different `--version` output.
+
+A library caller gets one line for each new mismatch from `Bed.Notices` with `Once`, for example at each shell start.
+
+## Doctor
+
+`doctor` checks the managers, the links in `<home>/bin`, the versions, the lock, the collisions, the state folders, and the binary that wrote the lock. It exits 1 when a problem is left. `doctor --fix` fixes the links and the lock entries, and leaves the notes and the version mismatches for you. `doctor --dry-run` lists the fixes and runs none.
+
+```text
+$ agent-toolbed doctor
+Managers    ✓ 2 found: brew, npm
+Links       ✓ 12 of 12 commands have a link or a stub
+Versions    ✗ himalaya: 3.0.0 here, lock 1.2.0 → agent-toolbed pin himalaya
+Lock        ✓ 12 tools locked for darwin-arm64
+Collisions  ! node: the folder pin wins for node: 22 in ~/src/web/.nvmrc; the lock has 20.11.0
+State       ✓ ~/.sling: present
+Binary      ✓ agent-toolbed 0.1.0
+
+1 problem, 1 note.
+```
+
+A user manager file that does not parse stays out, and `doctor` shows it as a problem. A product adds its own checks with `DoctorOptions.Extra`.
+
 ## Missing tools
 
 `~/.agent-toolbed/bin` holds a link for each command of a declared tool, and a stub for a command that is not on this machine yet. The first call of a stub installs the tool, prints one line on stderr, and runs it. Then a link replaces the stub. `auto_install: false` in the config turns this off: the stub prints the `sync` command and exits 127.
@@ -150,13 +192,15 @@ Each command takes `--json`, `--yes`, and `--config PATH`. Each command that wri
 |---|---|---|
 | `add <tool>` | Adds a tool. Locks the version of your copy when you have one. | `--from` `--state` `--project-file` |
 | `remove <tool>` | Removes the entry. Never uninstalls your copy. | `--project-file` |
-| `ls [tool...]` | Tool, version, installed by, source, state. | `--needs FILE` |
+| `ls [tool...]` | Tool, version, installed by, source, state, and a version mismatch. | `--needs FILE` |
 | `which <cmd>` | Tells where a command comes from and why. | |
 | `lock [tool...]` | Finds the source of each tool and locks the download of each platform. | `--platform` |
 | `sync [tool...]` | Installs the declared tools that this machine does not have, and makes the links and stubs. | `--locked` `--needs FILE` |
+| `pin <tool>` | Ends a version mismatch: moves the lock to the version of this machine, or keeps the locked version as a second copy. | `--keep` |
+| `doctor` | Checks the managers, the links, the versions, the lock, the collisions, the state folders, and the binary. | `--fix` |
 | `version` | Prints the build. | |
 
-Planned: `setup`, `uninstall`, `import`, `pin`, `doctor`, `env`, `exec`, `hook`, `skills`, `state`, `audit`, and `export container`.
+Planned: `setup`, `uninstall`, `import`, `env`, `exec`, `hook`, `skills`, `state`, `audit`, and `export container`.
 
 ```text
 $ agent-toolbed which jq

@@ -64,7 +64,7 @@ func TestCommandFlags(t *testing.T) {
 			t.Fatalf("--%s is local; each command needs it", name)
 		}
 	}
-	writers := []string{"add", "remove", "lock", "sync"}
+	writers := []string{"add", "remove", "lock", "sync", "pin", "doctor"}
 	for _, c := range root.Commands {
 		hasDry := slices.ContainsFunc(c.Flags, func(f cli.Flag) bool { return slices.Contains(f.Names(), "dry-run") })
 		if slices.Contains(writers, c.Name) != hasDry {

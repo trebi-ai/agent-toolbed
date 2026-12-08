@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/urfave/cli/v3"
@@ -226,28 +227,31 @@ func (a *app) printRows(p printer, b *toolbed.Bed, rows []toolbed.Row) error {
 	if len(rows) == 0 {
 		return p.Line("no tools yet: %s add <tool>", a.opts.Name)
 	}
-	t := p.Table("TOOL", "VERSION", "INSTALLED BY", "SOURCE", "STATE")
-	here, noSource := 0, []string{}
+	header := []string{"TOOL", "VERSION", "INSTALLED BY", "SOURCE", "STATE"}
+	mismatch := slices.ContainsFunc(rows, func(r toolbed.Row) bool { return r.Mismatch != nil })
+	if mismatch {
+		header = append(header, "NOTE")
+	}
+	t := p.Table(header...)
+	here, noSource, pins := 0, []string{}, []string{}
 	for _, r := range rows {
-		by := b.ManagerLabel(r.InstalledBy)
-		switch {
-		case r.Status == toolbed.StatusPresent && r.InstalledBy == "":
-			by = "no manager"
-		case r.Status == toolbed.StatusPresent:
-		case r.Status == toolbed.StatusNotDeclared:
-			by = "not declared"
-		default:
-			by = "not on this machine"
-		}
-		if r.Status == toolbed.StatusPresent {
+		present := r.Status == toolbed.StatusPresent || r.Mismatch != nil
+		if present {
 			here++
 		}
 		src := string(r.Source)
 		if src == "" {
 			src = "?"
-			noSource = append(noSource, r.Name)
+			noSource = append(noSource, fmt.Sprintf("%s has no source for other machines: %s add %s --from <source>", r.Name, a.opts.Name, r.Name))
 		}
-		t.Row(r.Name, r.Version, by, src, stateText(r.State))
+		cells := []string{r.Name, r.Version, installedBy(b, r, present), src, stateText(r.State)}
+		if mismatch {
+			cells = append(cells, mismatchText(r))
+		}
+		if r.Status == toolbed.StatusMismatch {
+			pins = append(pins, fmt.Sprintf("%s: run %s pin %s to follow this machine, or pin %s --keep", r.Name, a.opts.Name, r.Name, r.Name))
+		}
+		t.Row(cells...)
 	}
 	if err := t.Flush(); err != nil {
 		return err
@@ -256,11 +260,8 @@ func (a *app) printRows(p printer, b *toolbed.Bed, rows []toolbed.Row) error {
 	if here == len(rows) {
 		count = fmt.Sprintf("%d tools · all on this machine", len(rows))
 	}
-	if err := p.Line("\n%s", count); err != nil {
-		return err
-	}
-	for _, n := range noSource {
-		if err := p.Line("%s has no source for other machines: %s add %s --from <source>", n, a.opts.Name, n); err != nil {
+	for _, l := range slices.Concat([]string{"\n" + count}, noSource, pins) {
+		if err := p.Line("%s", l); err != nil {
 			return err
 		}
 	}
@@ -342,6 +343,30 @@ func lockText(b *toolbed.Bed, l toolbed.LockChange) string {
 		return l.Tool + " " + l.To + by
 	}
 	return fmt.Sprintf("%s %s → %s%s", l.Tool, l.From, l.To, by)
+}
+
+// installedBy is the INSTALLED BY cell of ls.
+func installedBy(b *toolbed.Bed, r toolbed.Row, present bool) string {
+	switch {
+	case present && r.InstalledBy == "":
+		return "no manager"
+	case present:
+		return b.ManagerLabel(r.InstalledBy)
+	case r.Status == toolbed.StatusNotDeclared:
+		return "not declared"
+	}
+	return "not on this machine"
+}
+
+// mismatchText is the note of ls for a mismatch.
+func mismatchText(r toolbed.Row) string {
+	switch {
+	case r.Mismatch == nil:
+		return ""
+	case r.Mismatch.Kept:
+		return "two copies: " + r.Mismatch.Locked + " for strict runs"
+	}
+	return "! lock says " + r.Mismatch.Locked
 }
 
 func stateText(s *toolbed.StateSpec) string {

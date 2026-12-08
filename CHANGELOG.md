@@ -11,3 +11,11 @@
 - The hidden commands `stub` and `hint` for the stubs and for a not-found hook of a shell.
 - `add` installs a tool that has no copy on this machine, unless `auto_install` is false. `AddOptions.NoInstall` only records it.
 - Manager files: `search` takes a mapping with `cmd` and `parse`, and `parse` takes `urls` (dot paths to the URLs of a package). A text value is still the command.
+- Version mismatches: `ls` and `Bed.Mismatches` show a local copy whose version the `version_match` of its tool does not accept. `Bed.Notices` gives one line for each new mismatch. The cheap check keeps the stamps of the copies in `cache/machine.json`.
+- The command `pin <tool>` moves the lock to the version of this machine. `pin --keep` keeps the locked version as a second copy for strict runs.
+- `Bed.Collisions`: two copies on PATH, a folder pin that differs from the lock, two tools that give one command, and two builds of one version.
+- The command `doctor` (`--fix`, `--dry-run`) checks the managers, the links, the versions, the lock, the collisions, the state folders, and the binary. A product adds checks with `DoctorOptions.Extra`.
+- The lock has `written_by`: the version of the build that saved it.
+- Breaking: `manager.Load` gives the registry of the good files together with the error of a user manager file that does not parse. `Open` leaves the bad file out and `doctor` reports it.
+- `sync` and the links accept a copy that `version_match` accepts, not only an equal version. When two declared tools give one command, the tool of the higher layer gets the link.
+- `lock` keeps an exact source of a lock entry when the version changes.
