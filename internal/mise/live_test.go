@@ -14,6 +14,9 @@ import (
 // temporary HOME. It checks that a tool in the global config of the user
 // does not install. Run it by hand: go test -tags live -run TestMiseLiveRoot ./internal/mise
 func TestMiseLiveRoot(t *testing.T) {
+	// TestMain sets a proxy that refuses all requests. This test needs the network.
+	t.Setenv("HTTPS_PROXY", "")
+	t.Setenv("HTTP_PROXY", "")
 	home := t.TempDir()
 	global := filepath.Join(home, ".config", "mise", "config.toml")
 	if err := os.MkdirAll(filepath.Dir(global), 0o700); err != nil {
@@ -22,7 +25,7 @@ func TestMiseLiveRoot(t *testing.T) {
 	if err := os.WriteFile(global, []byte("[tools]\n\"aqua:BurntSushi/ripgrep\" = \"14.1.1\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	m, err := Ensure(t.Context(), t.TempDir(), runtime.GOOS+"-"+runtime.GOARCH, &http.Client{Transport: http.DefaultTransport})
+	m, err := Ensure(t.Context(), t.TempDir(), runtime.GOOS+"-"+runtime.GOARCH, &http.Client{Transport: &http.Transport{}})
 	if err != nil {
 		t.Fatal(err)
 	}
