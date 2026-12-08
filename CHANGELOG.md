@@ -19,3 +19,10 @@
 - Breaking: `manager.Load` gives the registry of the good files together with the error of a user manager file that does not parse. `Open` leaves the bad file out and `doctor` reports it.
 - `sync` and the links accept a copy that `version_match` accepts, not only an equal version. When two declared tools give one command, the tool of the higher layer gets the link.
 - `lock` keeps an exact source of a lock entry when the version changes.
+- The command `setup`: finds the managers, adds a marked block to the shell file, adds the tested agent entries, and makes the links. A second run changes nothing.
+- The command `uninstall` (`--purge`) and `Bed.Uninstall`: remove the blocks, the agent entries, the links, the stubs, and the views. The config, the lock, the backups, and each tool stay.
+- The commands `env` and `exec` (`--strict`, `--needs`): the PATH line and the not-found hook for bash, zsh, and fish, and a run with the tools last on PATH.
+- The command `hook add|remove|status` for the shell blocks, a Claude Code `SessionStart` hook, and a Codex `shell_environment_policy` block. Each edit makes a backup in `<home>/backups/<time>/`. `setup` adds no agent entry until it is tested in a live session. `doctor` checks the blocks and the entries.
+- The command `skills`: prints the embedded skill for agents and its sub-files on stdout.
+- `Bed.View` and `Bed.PruneViews`: a folder in `cache/views/` with only the tools of a needs file. `doctor` reports old views. `Home.Views` and `Bed.Managers` are new.
+- Breaking: `cli.Options.Exec` takes the env of the new process: `func(path string, argv, env []string) (int, error)`.

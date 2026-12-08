@@ -2,7 +2,9 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -23,7 +25,13 @@ type machine struct {
 	env  map[string]string
 	wd   string
 	mise *fakebin.Dir
+	bin  *fakebin.Dir
 	exec []string
+	// stdin is the input of the next run.
+	stdin string
+	// realExec runs the program of exec as a child.
+	realExec bool
+	tested   map[string]bool
 }
 
 // slingLock is the mise.lock that the fake mise writes.
@@ -64,13 +72,22 @@ func TestCommandFlags(t *testing.T) {
 			t.Fatalf("--%s is local; each command needs it", name)
 		}
 	}
-	writers := []string{"add", "remove", "lock", "sync", "pin", "doctor"}
-	for _, c := range root.Commands {
-		hasDry := slices.ContainsFunc(c.Flags, func(f cli.Flag) bool { return slices.Contains(f.Names(), "dry-run") })
-		if slices.Contains(writers, c.Name) != hasDry {
-			t.Errorf("%s: --dry-run %v", c.Name, hasDry)
+	writers := []string{"add", "remove", "lock", "sync", "pin", "doctor", "setup", "uninstall", "hook add", "hook remove"}
+	var check func(prefix string, cs []*cli.Command)
+	check = func(prefix string, cs []*cli.Command) {
+		for _, c := range cs {
+			name := strings.TrimSpace(prefix + " " + c.Name)
+			if len(c.Commands) > 0 {
+				check(name, c.Commands)
+				continue
+			}
+			hasDry := slices.ContainsFunc(c.Flags, func(f cli.Flag) bool { return slices.Contains(f.Names(), "dry-run") })
+			if slices.Contains(writers, name) != hasDry {
+				t.Errorf("%s: --dry-run %v", name, hasDry)
+			}
 		}
 	}
+	check("", root.Commands)
 }
 
 func TestAddLsWhichRemove(t *testing.T) {
@@ -214,7 +231,7 @@ func newMachine(t *testing.T) *machine {
 	root := t.TempDir()
 	prefix := filepath.Join(root, "brew")
 	bin.File("brew.json", `{"formulae":[{"name":"jq","installed":[{"version":"1.7.1"}]}]}`)
-	bin.Program("brew", `case "$1" in --prefix) echo '`+prefix+`';; info) /bin/cat "$FAKE_DIR/.out/brew.json";; *) exit 1;; esac`)
+	bin.Program("brew", `echo "$*" >>"$FAKE_DIR/.out/brew.argv"; case "$1" in --prefix) echo '`+prefix+`';; info) /bin/cat "$FAKE_DIR/.out/brew.json";; *) exit 1;; esac`)
 	for _, p := range []string{filepath.Join(prefix, "Cellar/jq/1.7.1/bin/jq"), filepath.Join(root, "local/bin/jq")} {
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			t.Fatal(err)
@@ -232,7 +249,7 @@ func newMachine(t *testing.T) *machine {
 	mise := fakebin.New(t)
 	mise.Mise(slingLock)
 	mise.File("cmd.github-slingdata-io-sling-cli", "sling")
-	return &machine{t: t, root: root, wd: root, mise: mise, env: map[string]string{
+	return &machine{t: t, root: root, wd: root, mise: mise, bin: bin, env: map[string]string{
 		"HOME": filepath.Join(root, "user"),
 		"PATH": strings.Join([]string{bin.Path(), filepath.Join(prefix, "bin")}, string(os.PathListSeparator)),
 	}}
@@ -241,19 +258,35 @@ func newMachine(t *testing.T) *machine {
 func (m *machine) run(args ...string) (int, string, string) {
 	m.t.Helper()
 	var stdout, stderr bytes.Buffer
+	run := func(path string, argv, env []string) (int, error) {
+		m.exec = append([]string{path}, argv...)
+		return 3, nil
+	}
+	if m.realExec {
+		run = func(path string, argv, env []string) (int, error) {
+			c := exec.CommandContext(m.t.Context(), path, argv[1:]...)
+			c.Env, c.Stdout, c.Stderr = mergeEnv(os.Environ(), env), &stdout, &stderr
+			err := c.Run()
+			var ee *exec.ExitError
+			if errors.As(err, &ee) {
+				return ee.ExitCode(), nil
+			}
+			return 0, err
+		}
+	}
+	stdin := m.stdin
+	m.stdin = ""
 	code := Run(m.t.Context(), Options{
-		Home:   filepath.Join(m.root, "home"),
-		Stdin:  strings.NewReader(""),
-		Stdout: &stdout,
-		Stderr: &stderr,
-		Getenv: func(k string) string { return m.env[k] },
-		Getwd:  func() (string, error) { return m.wd, nil },
-		Mise:   filepath.Join(m.mise.Path(), "mise"),
-		Self:   []string{"/x/agent-toolbed"},
-		Exec: func(path string, argv []string) (int, error) {
-			m.exec = append([]string{path}, argv...)
-			return 3, nil
-		},
+		Home:          filepath.Join(m.root, "home"),
+		Stdin:         strings.NewReader(stdin),
+		harnessTested: m.tested,
+		Stdout:        &stdout,
+		Stderr:        &stderr,
+		Getenv:        func(k string) string { return m.env[k] },
+		Getwd:         func() (string, error) { return m.wd, nil },
+		Mise:          filepath.Join(m.mise.Path(), "mise"),
+		Self:          []string{"/x/agent-toolbed"},
+		Exec:          run,
 	}, append([]string{"agent-toolbed"}, args...))
 	return code, strings.ReplaceAll(stdout.String(), m.root, "$TMP"), stderr.String()
 }

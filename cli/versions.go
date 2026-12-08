@@ -75,7 +75,7 @@ func (a *app) doctorCommand() *cli.Command {
 			if err != nil {
 				return err
 			}
-			rep, err := b.Doctor(ctx, toolbed.DoctorOptions{Fix: fix, DryRun: dry})
+			rep, err := b.Doctor(ctx, toolbed.DoctorOptions{Fix: fix, DryRun: dry, Extra: a.hookChecks(cmd)})
 			if err != nil {
 				return err
 			}

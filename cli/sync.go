@@ -126,7 +126,7 @@ func (a *app) stubCommand() *cli.Command {
 			if out.Exit != 0 {
 				return exitError{out.Exit}
 			}
-			code, err := a.opts.Exec(out.Path, append([]string{command}, rest...))
+			code, err := a.opts.Exec(out.Path, append([]string{command}, rest...), nil)
 			if err != nil {
 				return err
 			}

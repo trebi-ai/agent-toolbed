@@ -16,6 +16,7 @@ import (
 	"github.com/urfave/cli/v3"
 
 	toolbed "github.com/trebi-ai/agent-toolbed"
+	"github.com/trebi-ai/agent-toolbed/internal/skills"
 )
 
 // Options configures the command tree.
@@ -46,9 +47,14 @@ type Options struct {
 	HTTPClient *http.Client
 	// Mise is a mise program to use in place of the pinned release.
 	Mise string
-	// Exec runs the program of a stub with argv and gives its exit code.
-	// Nil replaces this process on unix, and runs a child on Windows.
-	Exec func(path string, argv []string) (int, error)
+	// Exec runs a program with argv and gives its exit code. env holds
+	// KEY=VALUE entries that replace the same keys of the env of this
+	// process. Nil replaces this process on unix, and runs a child on
+	// Windows.
+	Exec func(path string, argv, env []string) (int, error)
+	// harnessTested replaces hook.ClaudeTested and hook.CodexTested in a
+	// test.
+	harnessTested map[string]bool
 }
 
 // app holds the options for the actions of one command tree.
@@ -112,7 +118,8 @@ func Command(opts Options) *cli.Command {
 		},
 		Commands: []*cli.Command{
 			a.addCommand(), a.removeCommand(), a.lsCommand(), a.whichCommand(), a.lockCommand(), a.syncCommand(),
-			a.pinCommand(), a.doctorCommand(), a.versionCommand(), a.stubCommand(), a.hintCommand(),
+			a.pinCommand(), a.doctorCommand(), a.setupCommand(), a.uninstallCommand(), a.envCommand(), a.execCommand(),
+			a.hookCommand(), a.skillsCommand(), a.versionCommand(), a.stubCommand(), a.hintCommand(),
 		},
 		ExitErrHandler: func(context.Context, *cli.Command, error) {},
 		Action: func(_ context.Context, cmd *cli.Command) error {
@@ -159,12 +166,17 @@ func (a *app) open(ctx context.Context, cmd *cli.Command, dryRun bool, needs ...
 	if err != nil {
 		return nil, fmt.Errorf("work folder: %w", err)
 	}
+	return a.openAt(ctx, cmd, wd, dryRun, needs...)
+}
+
+// openAt opens the bed with wd as the work folder.
+func (a *app) openAt(ctx context.Context, cmd *cli.Command, wd string, dryRun bool, needs ...string) (*toolbed.Bed, error) {
 	return toolbed.Open(ctx, toolbed.Options{
 		Home:       cmd.String("home"),
 		Config:     cmd.String("config"),
 		Layers:     a.opts.Layers,
 		WorkDir:    wd,
-		UserHome:   cmp.Or(a.opts.Getenv("HOME"), a.opts.Getenv("USERPROFILE")),
+		UserHome:   a.userHome(),
 		Path:       a.opts.Getenv("PATH"),
 		Getenv:     a.opts.Getenv,
 		Needs:      slices.DeleteFunc(needs, func(n string) bool { return n == "" }),
@@ -237,6 +249,21 @@ func (a *app) versionCommand() *cli.Command {
 				return p.JSON(map[string]string{"build": build})
 			}
 			return p.Line("%s %s", a.opts.Name, build)
+		},
+	}
+}
+
+func (a *app) skillsCommand() *cli.Command {
+	return &cli.Command{
+		Name:      "skills",
+		Usage:     "Print the agent-toolbed skills for the current agent session",
+		ArgsUsage: "[refs...]",
+		Action: func(_ context.Context, cmd *cli.Command) error {
+			err := skills.Print(a.opts.Stdout, a.opts.Name, a.opts.Build, cmd.Args().Slice())
+			if errors.Is(err, skills.ErrUnknownRef) {
+				return usageError{err}
+			}
+			return err
 		},
 	}
 }

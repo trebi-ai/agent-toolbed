@@ -24,7 +24,7 @@ Or use Go:
 go install github.com/trebi-ai/agent-toolbed/cmd/agent-toolbed@latest
 ```
 
-Then run `agent-toolbed setup` (it comes in a later version).
+Then run `agent-toolbed setup`. It finds the managers of this machine, adds a marked block to your shell file, and makes the links in `~/.agent-toolbed/bin`. Run it again at any time: a second run changes nothing.
 
 ## Your copies stay first on PATH
 
@@ -146,6 +146,31 @@ agent-toolbed: installing jq 1.7.1 from aqua (jqlang/jq) · sha256 ✓ · 1.1 MB
 
 A command that no layer declares never installs. `agent-toolbed hint <cmd>` tells where the managers of this machine have it and exits 127. A shell hook can call it when a command is not found.
 
+## Shells and agents
+
+`setup` and `hook add` put one marked block at the end of your shell file (`~/.bashrc`, `~/.zshrc`, or `~/.config/fish/config.fish`). The block puts `~/.agent-toolbed/bin` last on PATH and adds a not-found hook that calls `agent-toolbed hint`. When the binary is not there, the block does nothing and prints nothing. It runs no manager and uses no network at shell start. An old not-found hook of your shell still runs after the hint.
+
+```text
+# >>> agent-toolbed >>> managed; remove with `agent-toolbed hook remove`
+if [ -x '/opt/homebrew/bin/agent-toolbed' ]; then eval "$('/opt/homebrew/bin/agent-toolbed' env --shell bash)"; fi
+# <<< agent-toolbed <<<
+```
+
+Before each change of a shell file or an agent config, agent-toolbed copies the file to `~/.agent-toolbed/backups/<time>/`. `hook remove` and `uninstall` remove only the marked lines, so the file is the same as before, byte for byte.
+
+| Agent | Entry | State |
+|---|---|---|
+| Claude Code | A `SessionStart` hook in `~/.claude/settings.json` (`CLAUDE_CONFIG_DIR` moves it). It appends the PATH line to `$CLAUDE_ENV_FILE` and prints the version notices. Hooks of other tools in the file stay. | Not tested in a live session yet |
+| Codex | A marked `[shell_environment_policy.set]` block with `PATH` in `~/.codex/config.toml` (`CODEX_HOME` moves it). When your file sets that table already, add the PATH by hand. | Not tested in a live session yet |
+
+`setup` adds an agent entry only when it is tested. Until then it prints `agent-toolbed exec -- <agent>`, which starts the agent with the tools on PATH. `hook add --harness claude` adds the entry now. `doctor` reports a missing, outdated, or duplicate block.
+
+`env` prints the lines of the block for your shell. `exec -- <cmd>` runs a command with the tools last on PATH. With `--strict`, PATH is only the tools and the system folders. With `--needs FILE`, PATH has only the tools of that needs file, through a view in `~/.agent-toolbed/cache/views/`. `doctor --fix` removes a view that is older than a week.
+
+`skills` prints the skill for agents on stdout: the index, a skill, or a sub-file (`agent-toolbed skills agent-toolbed/MISSING.md`). It writes no file.
+
+`uninstall` removes the blocks, the agent entries, the links and stubs, and the views. Your config, your lock, the backups, and each installed tool stay. `uninstall --purge` also removes the home, except `backups/`.
+
 ## Home
 
 The home is `~/.agent-toolbed` (`%USERPROFILE%\.agent-toolbed` on Windows). `AGENT_TOOLBED_HOME` and `--home` change it.
@@ -157,7 +182,7 @@ managers/      # your own manager files
 layers/        # product layers
 bin/           # links and stubs, this machine only
 backups/       # files before each edit
-cache/         # downloads and the write lock
+cache/         # downloads, views, and the write lock
 ```
 
 ## Managers
@@ -197,10 +222,16 @@ Each command takes `--json`, `--yes`, and `--config PATH`. Each command that wri
 | `lock [tool...]` | Finds the source of each tool and locks the download of each platform. | `--platform` |
 | `sync [tool...]` | Installs the declared tools that this machine does not have, and makes the links and stubs. | `--locked` `--needs FILE` |
 | `pin <tool>` | Ends a version mismatch: moves the lock to the version of this machine, or keeps the locked version as a second copy. | `--keep` |
-| `doctor` | Checks the managers, the links, the versions, the lock, the collisions, the state folders, and the binary. | `--fix` |
+| `doctor` | Checks the managers, the links, the versions, the lock, the collisions, the state folders, the views, the shell blocks, the agent entries, and the binary. | `--fix` |
+| `setup` | Finds the managers, adds the shell block and the tested agent entries, and makes the links. | `--shell` `--harness` `--no-hooks` |
+| `uninstall` | Removes the blocks, the entries, the links, and the views. Never uninstalls a tool. | `--purge` |
+| `env` | Prints the PATH line and the not-found hook for a shell. | `--shell` `--claude` `--strict` `--needs FILE` |
+| `exec -- <cmd>` | Runs a command with the tools on PATH. | `--strict` `--needs FILE` |
+| `hook add\|remove\|status` | Adds, removes, or shows the shell blocks and the agent entries. | `--shell` `--harness` |
+| `skills [ref]` | Prints the skill for agents. | |
 | `version` | Prints the build. | |
 
-Planned: `setup`, `uninstall`, `import`, `env`, `exec`, `hook`, `skills`, `state`, `audit`, and `export container`.
+Planned: `import`, `state`, `audit`, and `export container`.
 
 ```text
 $ agent-toolbed which jq

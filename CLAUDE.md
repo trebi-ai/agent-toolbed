@@ -38,6 +38,9 @@ cli/                 # the exported command tree; a product mounts it under its 
 cmd/agent-toolbed/   # thin main
 internal/mise/       # the pinned mise release, its private config root, mise.lock
 internal/fakebin/    # test isolation, fake manager programs, and a fake mise
+internal/shell/      # shell text (env, not-found hook), the marked block, the file editor with backups
+internal/hook/       # hook targets: shell files, Claude Code settings, Codex config, the session hook
+internal/skills/     # the embedded skill for agents and the skills output
 ```
 
 The root package is named `toolbed`, not `agenttoolbed`, so a call site reads `toolbed.Open`. The import path still names the module.
@@ -49,7 +52,8 @@ cmd/agent-toolbed ──▶ cli ──▶ toolbed ──▶ manager
 ```
 
 - `manager` and `internal/mise` import nothing from this repository. The root package uses `internal/mise`.
-- `cli` uses only the exported API of the root package and of `manager`.
+- `cli` uses only the exported API of the root package and of `manager`, plus `internal/shell`, `internal/hook`, and `internal/skills`.
+- `internal/shell` and `internal/skills` import nothing from this repository. `internal/hook` uses the root package and `internal/shell`. The root package never imports them.
 - Only the root package, `manager`, and `cli` are part of the public API. Put other code under `internal/`.
 
 ## Rules for files and the machine
