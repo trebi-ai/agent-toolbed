@@ -1,0 +1,2 @@
+# Keep LF line ends on each system. The tests compare golden files byte by byte.
+* text=auto eol=lf
