@@ -81,6 +81,12 @@ type Bed struct {
 	http     *http.Client
 	miseProg string
 	log      *slog.Logger
+	workDir  string
+	// badManagers names the user manager files that do not parse. The
+	// bed works without them, and Doctor reports them.
+	badManagers error
+	// build is the version of this build of the module, or empty.
+	build string
 
 	msOnce sync.Once
 	ms     []*manager.Manager
@@ -158,6 +164,9 @@ type Row struct {
 	Layers      []LayerName `json:"layers,omitempty"`
 	Status      Status      `json:"status"`
 	Notes       []string    `json:"notes,omitempty"`
+	// Locked is the version of the lock entry.
+	Locked   string    `json:"locked,omitempty"`
+	Mismatch *Mismatch `json:"mismatch,omitempty"`
 }
 
 // Status is the state of a tool on this machine.
@@ -186,6 +195,11 @@ const (
 	StatusMissing     Status = "missing"
 	StatusNoSource    Status = "no_source"
 	StatusNotDeclared Status = "not_declared"
+	// StatusMismatch is a copy whose version the lock does not accept.
+	StatusMismatch Status = "mismatch"
+	// StatusTwoCopies is a mismatch where pin --keep kept the locked
+	// version as a second copy.
+	StatusTwoCopies Status = "two_copies"
 )
 
 // noCopyNote starts the note of Add for a tool with no copy.
@@ -199,7 +213,7 @@ func Open(_ context.Context, o Options) (*Bed, error) {
 	home := NewHome(o.Home)
 	b := &Bed{home: home, dryRun: o.DryRun, readOnly: o.ReadOnly, log: cmp.Or(o.Logger, slog.Default()),
 		platform: cmp.Or(o.Platform, CurrentPlatform()), name: cmp.Or(o.Name, "agent-toolbed"),
-		self: slices.Clone(o.Self), http: o.HTTPClient, miseProg: o.Mise}
+		self: slices.Clone(o.Self), http: o.HTTPClient, miseProg: o.Mise, workDir: o.WorkDir, build: moduleVersion()}
 	b.log = b.log.With("source", "toolbed")
 	b.env = manager.Env{Home: o.UserHome, Path: filepath.SplitList(o.Path), GOOS: b.platform.OS(), Getenv: o.Getenv}
 	cfgPath := cmp.Or(o.Config, home.Config())
@@ -221,8 +235,12 @@ func Open(_ context.Context, o Options) (*Bed, error) {
 		b.needs.Path = cmp.Or(b.needs.Path, p)
 	}
 	reg, err := manager.Load(o.Managers, home.Managers())
-	if err != nil {
+	if reg == nil {
 		return nil, err
+	}
+	if err != nil {
+		b.badManagers = err
+		b.log.Warn("a manager file does not parse; run doctor", "err", err)
 	}
 	b.reg = reg
 	return b, nil
@@ -356,10 +374,16 @@ func (b *Bed) List(ctx context.Context, o ListOptions) ([]Row, error) {
 	if err != nil {
 		return nil, err
 	}
+	st, err := loadMachine(b.home.Machine())
+	if err != nil {
+		return nil, err
+	}
+	pins := b.runtimePins(set.Tools())
 	rows := []Row{}
 	for _, d := range set.Tools() {
 		row := Row{Name: d.Name, Layer: d.Layer, Layers: d.Layers, State: d.Spec.State, Source: b.source(d)}
 		b.fillCopy(ctx, ms, &row, b.commands(d))
+		b.markMismatch(&row, st, pins)
 		rows = append(rows, row)
 	}
 	for _, n := range o.Tools {
@@ -416,6 +440,7 @@ func (b *Bed) load(cfgPath, workDir, userHome string) error {
 	if err != nil {
 		return err
 	}
+	lock.build = b.build
 	b.cfg, b.lock = cfg, lock
 	if workDir == "" {
 		return nil
@@ -677,6 +702,7 @@ func (b *Bed) reload() error {
 	if err != nil {
 		return err
 	}
+	lock.build = b.build
 	b.cfg, b.lock, b.repo = cfg, lock, nil
 	if b.repoPath != "" && exists(b.repoPath) {
 		if b.repo, err = LoadRepoFile(b.repoPath); err != nil {
@@ -767,6 +793,16 @@ func (b *Bed) source(d Declared) Source {
 		return e.Source
 	}
 	return d.Spec.From
+}
+
+// tilde writes a path under the user home with ~.
+func (b *Bed) tilde(p string) string {
+	if h := b.env.Home; h != "" {
+		if rel, err := filepath.Rel(h, p); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return filepath.Join("~", rel)
+		}
+	}
+	return p
 }
 
 // commandName is the file name of a command with no .exe.

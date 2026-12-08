@@ -38,10 +38,16 @@ type LockEntry struct {
 }
 
 // Lock is toolbed.lock. The tool writes it, sorted, with no comments.
+// WrittenBy is the program and the version of the last build that saved it,
+// for example "agent-toolbed 0.1.0".
 type Lock struct {
-	Version int                  `yaml:"version"`
-	Tools   map[string]LockEntry `yaml:"tools"`
-	path    string
+	Version   int                  `yaml:"version"`
+	WrittenBy string               `yaml:"written_by,omitempty"`
+	Tools     map[string]LockEntry `yaml:"tools"`
+	path      string
+	// build is the version of this build. Save writes it to WrittenBy
+	// when it is known.
+	build string
 }
 
 const (
@@ -54,6 +60,9 @@ const (
 )
 
 const sourceSystem Source = "system"
+
+// writtenByName starts the written_by line of the lock.
+const writtenByName = "agent-toolbed"
 
 var (
 	sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -227,6 +236,9 @@ func (l *Lock) Bytes() ([]byte, error) {
 
 // Save writes the lock when its bytes change.
 func (l *Lock) Save() error {
+	if l.build != "" {
+		l.WrittenBy = writtenByName + " " + l.build
+	}
 	data, err := l.Bytes()
 	if err != nil {
 		return err

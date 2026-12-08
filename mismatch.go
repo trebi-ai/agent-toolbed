@@ -1,0 +1,203 @@
+package toolbed
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"time"
+)
+
+// Mismatch is a local copy whose version the version_match of its tool
+// does not accept. Kept is true when pin --keep kept the locked version as
+// a second copy. Since is the first time that a notice showed it.
+type Mismatch struct {
+	Tool    string    `json:"tool"`
+	Locked  string    `json:"locked"`
+	Local   string    `json:"local"`
+	Manager string    `json:"manager,omitempty"`
+	Path    string    `json:"path"`
+	Kept    bool      `json:"kept,omitempty"`
+	Since   time.Time `json:"since,omitzero"`
+}
+
+// Notice is one line about a mismatch for a shell or a session.
+type Notice struct {
+	ID   string `json:"id"`
+	Tool string `json:"tool"`
+	Text string `json:"text"`
+}
+
+// NoticeOptions configures Notices. With Once, each mismatch gives a notice
+// only the first time. Now is the time of the call; zero is time.Now.
+type NoticeOptions struct {
+	Once bool
+	Now  time.Time
+}
+
+// ID gives "<tool> <locked>→<local>". It is the same for one change on
+// each call.
+func (m Mismatch) ID() string { return fmt.Sprintf("%s %s→%s", m.Tool, m.Locked, m.Local) }
+
+// Mismatches compares the local copy of each declared tool with its lock
+// entry. It runs the owner lookup only for a copy whose file changed since
+// the last call. A runtime that a folder pin in the work folder sets is no
+// mismatch.
+func (b *Bed) Mismatches(ctx context.Context) ([]Mismatch, error) {
+	st, err := loadMachine(b.home.Machine())
+	if err != nil {
+		return nil, err
+	}
+	out, err := b.mismatches(ctx, st)
+	if err != nil {
+		return nil, err
+	}
+	return out, b.saveMachine(st)
+}
+
+// Notices gives one notice for each mismatch that is not kept. It runs no
+// command when no copy changed. With Once, it gives only the mismatches
+// that no earlier call gave, and records them.
+func (b *Bed) Notices(ctx context.Context, o NoticeOptions) ([]Notice, error) {
+	st, err := loadMachine(b.home.Machine())
+	if err != nil {
+		return nil, err
+	}
+	mms, err := b.mismatches(ctx, st)
+	if err != nil {
+		return nil, err
+	}
+	now := o.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+	out := []Notice{}
+	for _, m := range mms {
+		if m.Kept || (o.Once && !st.see(m.ID(), now)) {
+			continue
+		}
+		out = append(out, Notice{ID: m.ID(), Tool: m.Tool, Text: fmt.Sprintf(
+			"%s: %s is %s here, the lock says %s. Run: %s pin %s (or pin --keep)",
+			b.name, m.Tool, m.Local, m.Locked, b.name, m.Tool)})
+	}
+	return out, b.saveMachine(st)
+}
+
+func (b *Bed) mismatches(ctx context.Context, st *machineState) ([]Mismatch, error) {
+	tools := b.Set().Tools()
+	pins := b.runtimePins(tools)
+	var out []Mismatch
+	for _, d := range tools {
+		e, ok := b.lock.Entry(d.Name)
+		if !ok || e.Version == "" {
+			continue
+		}
+		path := b.firstCopy(b.commands(d))
+		if path == "" {
+			continue
+		}
+		version, mgr, err := b.stampedVersion(ctx, st, d.Name, path)
+		if err != nil {
+			return nil, err
+		}
+		if m, ok := b.mismatchOf(d.Name, e, version, mgr, path, st); ok && pins[d.Name] == (folderPin{}) {
+			out = append(out, m)
+		}
+	}
+	return out, nil
+}
+
+// stampedVersion gives the version and the manager of a copy: from the
+// stamp when the file did not change, else from the owner lookup.
+func (b *Bed) stampedVersion(ctx context.Context, st *machineState, tool, path string) (string, string, error) {
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", "", nil //nolint:nilerr // a copy that went away has no version
+	}
+	fi, err := os.Stat(real)
+	if err != nil {
+		return "", "", nil //nolint:nilerr // a copy that went away has no version
+	}
+	if !st.changed(tool, real, fi) {
+		s := st.Links[tool]
+		return s.Version, s.Manager, nil
+	}
+	ms, err := b.managers(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	pk, err := b.owner(ctx, ms, path)
+	if err != nil {
+		return "", "", err
+	}
+	st.stamp(tool, real, fi, pk.Version, pk.Manager)
+	return pk.Version, pk.Manager, nil
+}
+
+// mismatchOf compares a local version with the lock entry. ok is false
+// when the version_match of the tool accepts it, or when it is not known.
+func (b *Bed) mismatchOf(tool string, e LockEntry, local, mgr, path string, st *machineState) (Mismatch, bool) {
+	if local == "" || e.Version == "" || b.accepts(tool, e.Version, local) {
+		return Mismatch{}, false
+	}
+	m := Mismatch{Tool: tool, Locked: e.Version, Local: local, Manager: mgr, Path: path, Kept: st.Kept[tool] == e.Version}
+	m.Since = st.Seen[m.ID()]
+	return m, true
+}
+
+// markMismatch sets the lock version of a row, and its mismatch when the
+// copy is present and no folder pin sets the runtime.
+func (b *Bed) markMismatch(row *Row, st *machineState, pins map[string]folderPin) {
+	e, locked := b.lock.Entry(row.Name)
+	row.Locked = e.Version
+	m, ok := b.mismatchOf(row.Name, e, row.Version, row.InstalledBy, row.Path, st)
+	if !ok || !locked || row.Status != StatusPresent || pins[row.Name] != (folderPin{}) {
+		return
+	}
+	row.Mismatch, row.Status = &m, StatusMismatch
+	if m.Kept {
+		row.Status = StatusTwoCopies
+	}
+}
+
+// runtimePins reads the folder pins of the work folder when a tool is a
+// runtime. It reads no file for other tools.
+func (b *Bed) runtimePins(tools []Declared) map[string]folderPin {
+	if !slices.ContainsFunc(tools, func(d Declared) bool { return isRuntime(d.Name) }) {
+		return nil
+	}
+	return b.folderPins(b.workDir)
+}
+
+// accepts is true when the version_match of the tool accepts local.
+func (b *Bed) accepts(tool, locked, local string) bool {
+	return b.matchOf(tool).Accepts(ParseVersion(locked), ParseVersion(local))
+}
+
+// matchOf gives the version_match of the tool entry, else of the config.
+func (b *Bed) matchOf(tool string) Match {
+	if d, ok := b.Set().Lookup(tool); ok && d.Spec.VersionMatch != "" {
+		return d.Spec.VersionMatch
+	}
+	return b.cfg.VersionMatch
+}
+
+// firstCopy gives the first copy of the commands on PATH, except in
+// <home>/bin. It only reads the folders of PATH.
+func (b *Bed) firstCopy(commands []string) string {
+	for _, c := range commands {
+		if paths := b.env.FindAll(c, b.home.Bin()); len(paths) > 0 {
+			return paths[0]
+		}
+	}
+	return ""
+}
+
+// saveMachine writes the machine state, except in a dry run.
+func (b *Bed) saveMachine(st *machineState) error {
+	if b.dryRun {
+		return nil
+	}
+	return st.save()
+}

@@ -234,7 +234,7 @@ func (b *Bed) step(ctx context.Context, ms []*manager.Manager, d Declared, e Loc
 	s := Step{Tool: d.Name, Version: e.Version, Source: b.source(d)}
 	if path := b.findCopy(ctx, ms, d.Name); path != "" {
 		pk, _ := b.owner(ctx, ms, path) // no owner is a copy with no manager
-		if !locked || e.Version == "" || pk.Version == "" || versionMatches(pk.Version, e.Version) {
+		if !locked || e.Version == "" || pk.Version == "" || b.accepts(d.Name, e.Version, pk.Version) {
 			s.Action, s.Copy, s.Manager, s.Version = ActionUseCopy, path, pk.Manager, cmp.Or(pk.Version, e.Version)
 			return s
 		}
@@ -289,7 +289,7 @@ func (b *Bed) systemStep(ctx context.Context, ms []*manager.Manager, s *Step, e 
 	s.Action = ActionSystem
 	s.Close = true
 	if found, err := pick.Search(ctx, name); err == nil && len(found) > 0 && found[0].Version != "" {
-		s.Close = !versionMatches(found[0].Version, e.Version)
+		s.Close = !b.accepts(s.Tool, e.Version, found[0].Version)
 		if s.Close {
 			s.Note = fmt.Sprintf("%s gives %s; the lock has %s", b.ManagerLabel(pick.Name()), found[0].Version, e.Version)
 		}
@@ -399,10 +399,4 @@ func (b *Bed) installDir(ctx context.Context, name string, e LockEntry) string {
 func (e LockEntry) hasAsset(p Platform) bool {
 	_, ok := e.Assets[p]
 	return ok
-}
-
-// versionMatches compares a local version with the locked version. The
-// compare is "equal" for now.
-func versionMatches(have, want string) bool {
-	return strings.TrimPrefix(have, "v") == strings.TrimPrefix(want, "v")
 }

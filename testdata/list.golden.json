@@ -9,7 +9,8 @@
     "layers": [
       "yours"
     ],
-    "status": "present"
+    "status": "present",
+    "locked": "7.1.1-41"
   },
   {
     "name": "jq",

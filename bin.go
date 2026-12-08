@@ -133,11 +133,18 @@ func (b Bin) stubText(command, tool string) []byte {
 // goes. A file that the tool did not write stays. With DryRun it only
 // reports.
 func (b *Bed) Reconcile(ctx context.Context) (BinReport, error) {
+	rep, _, err := b.reconcile(ctx, b.dryRun)
+	return rep, err
+}
+
+// reconcile is Reconcile. With dry it only reports. It also gives the
+// entry that each declared command needs.
+func (b *Bed) reconcile(ctx context.Context, dry bool) (BinReport, map[string]BinEntry, error) {
 	var rep BinReport
 	bin := NewBin(b.home.Bin(), b.self)
 	entries, err := bin.Entries()
 	if err != nil {
-		return rep, err
+		return rep, nil, err
 	}
 	have := map[string]BinEntry{}
 	for _, e := range entries {
@@ -145,13 +152,13 @@ func (b *Bed) Reconcile(ctx context.Context) (BinReport, error) {
 	}
 	ms, err := b.managers(ctx)
 	if err != nil {
-		return rep, err
+		return rep, nil, err
 	}
 	want := b.wantBin(ctx, ms)
 	for _, c := range slices.Sorted(maps.Keys(want)) {
 		cur, exists := have[c]
-		if err := b.setEntry(bin, want[c], cur, exists, &rep); err != nil {
-			return rep, err
+		if err := b.setEntry(bin, want[c], cur, exists, dry, &rep); err != nil {
+			return rep, nil, err
 		}
 	}
 	for _, e := range entries {
@@ -159,18 +166,18 @@ func (b *Bed) Reconcile(ctx context.Context) (BinReport, error) {
 			continue
 		}
 		rep.Removed = append(rep.Removed, e.Command)
-		if !b.dryRun {
+		if !dry {
 			if err := bin.Remove(e.Command); err != nil {
-				return rep, err
+				return rep, nil, err
 			}
 		}
 	}
-	return rep, nil
+	return rep, want, nil
 }
 
 // setEntry makes one entry match w. It keeps a file that the tool did not
 // write, and a link to a file that exists where w is a stub.
-func (b *Bed) setEntry(bin Bin, w, cur BinEntry, exists bool, rep *BinReport) error {
+func (b *Bed) setEntry(bin Bin, w, cur BinEntry, exists, dry bool, rep *BinReport) error {
 	switch {
 	case exists && !b.ours(cur):
 		return nil
@@ -179,14 +186,14 @@ func (b *Bed) setEntry(bin Bin, w, cur BinEntry, exists bool, rep *BinReport) er
 			return nil
 		}
 		rep.Linked = append(rep.Linked, w.Command)
-		if b.dryRun {
+		if dry {
 			return nil
 		}
 		return bin.Link(w.Command, w.Target)
 	case cur.Stub && cur.Tool == w.Tool, cur.Target != "" && fileExists(cur.Target):
 		return nil
 	}
-	if b.dryRun {
+	if dry {
 		rep.Stubbed = append(rep.Stubbed, w.Command)
 		return nil
 	}
@@ -207,7 +214,7 @@ func (b *Bed) wantBin(ctx context.Context, ms []*manager.Manager) map[string]Bin
 	if len(b.self) > 0 && commandName(b.self[0]) == SelfCommand {
 		want[SelfCommand] = BinEntry{Command: SelfCommand, Target: b.self[0]}
 	}
-	for _, d := range b.Set().Tools() {
+	for _, d := range b.linkOrder() {
 		cmds := b.binCommands(d)
 		if len(cmds) == 1 && cmds[0] == d.Name && len(b.env.FindAll(d.Name, b.home.Bin())) == 0 {
 			if bins := b.packageBins(ctx, ms, d.Name); len(bins) > 0 {
@@ -236,7 +243,7 @@ func (b *Bed) binTargets(ctx context.Context, ms []*manager.Manager, name string
 		}
 	}
 	e, ok := b.lock.Entry(name)
-	if !ok || (first != "" && b.copyMatches(ctx, ms, first, e)) {
+	if !ok || (first != "" && b.copyMatches(ctx, ms, name, first, e)) {
 		return onPath
 	}
 	dir := b.installDir(ctx, name, e)
@@ -252,11 +259,11 @@ func (b *Bed) binTargets(ctx context.Context, ms []*manager.Manager, name string
 	return targets
 }
 
-// copyMatches is true when the copy has the locked version, or when one of
-// the two versions is not known.
-func (b *Bed) copyMatches(ctx context.Context, ms []*manager.Manager, path string, e LockEntry) bool {
+// copyMatches is true when the version_match of the tool accepts the copy,
+// or when one of the two versions is not known.
+func (b *Bed) copyMatches(ctx context.Context, ms []*manager.Manager, name, path string, e LockEntry) bool {
 	pk, err := b.owner(ctx, ms, path)
-	return err == nil && (e.Version == "" || pk.Version == "" || versionMatches(pk.Version, e.Version))
+	return err == nil && (e.Version == "" || pk.Version == "" || b.accepts(name, e.Version, pk.Version))
 }
 
 // packageBins gives the commands of a package of that name on this
@@ -277,6 +284,16 @@ func (b *Bed) packageBins(ctx context.Context, ms []*manager.Manager, name strin
 		}
 	}
 	return nil
+}
+
+// linkOrder gives the declared tools in the order that they get a link:
+// the tool of the higher layer first, then by name.
+func (b *Bed) linkOrder() []Declared {
+	tools := b.Set().Tools()
+	slices.SortStableFunc(tools, func(x, y Declared) int {
+		return slices.Index(layerNames(), x.Layer) - slices.Index(layerNames(), y.Layer)
+	})
+	return tools
 }
 
 // binCommands gives the commands of a tool in <home>/bin: the bins of the

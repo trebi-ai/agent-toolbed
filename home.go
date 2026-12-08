@@ -42,6 +42,9 @@ func (h Home) Bin() string      { return filepath.Join(h.dir, "bin") }
 func (h Home) Backups() string  { return filepath.Join(h.dir, "backups") }
 func (h Home) Cache() string    { return filepath.Join(h.dir, "cache") }
 
+// Machine is the file of the facts of this machine only.
+func (h Home) Machine() string { return filepath.Join(h.dir, "cache", "machine.json") }
+
 // Ensure makes the home and its folders with mode 0700.
 func (h Home) Ensure() error {
 	for _, d := range []string{h.dir, h.Managers(), h.Layers(), h.Bin(), h.Backups(), h.Cache()} {

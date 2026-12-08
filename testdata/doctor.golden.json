@@ -1,0 +1,96 @@
+{
+  "findings": [
+    {
+      "area": "managers",
+      "subject": "manager file",
+      "text": "$TMP/toolbed/managers/broken.yaml: manager: invalid: yaml: line 1: did not find expected node content; the file is left out",
+      "fix": "edit or remove the file in $TMP/toolbed/managers",
+      "level": "problem"
+    },
+    {
+      "area": "managers",
+      "text": "1 found: brew",
+      "level": "ok"
+    },
+    {
+      "area": "links",
+      "subject": "himalaya",
+      "text": "no link",
+      "fix": "agent-toolbed doctor --fix",
+      "level": "problem",
+      "fixable": true
+    },
+    {
+      "area": "links",
+      "subject": "jq",
+      "text": "the link points to a missing file: $TMP/brew/bin/gone",
+      "fix": "agent-toolbed doctor --fix",
+      "level": "problem",
+      "fixable": true
+    },
+    {
+      "area": "links",
+      "subject": "gh",
+      "text": "no link and no stub",
+      "fix": "agent-toolbed doctor --fix",
+      "level": "problem",
+      "fixable": true
+    },
+    {
+      "area": "links",
+      "subject": "sling",
+      "text": "no link and no stub",
+      "fix": "agent-toolbed doctor --fix",
+      "level": "problem",
+      "fixable": true
+    },
+    {
+      "area": "links",
+      "text": "0 of 4 commands have a link or a stub",
+      "level": "ok"
+    },
+    {
+      "area": "versions",
+      "subject": "himalaya",
+      "text": "3.0.0 here, lock 1.2.0",
+      "fix": "agent-toolbed pin himalaya",
+      "level": "problem"
+    },
+    {
+      "area": "lock",
+      "subject": "gh",
+      "text": "no lock entry",
+      "fix": "agent-toolbed lock gh",
+      "level": "problem",
+      "fixable": true
+    },
+    {
+      "area": "lock",
+      "text": "3 tools locked for darwin-arm64",
+      "level": "ok"
+    },
+    {
+      "area": "collisions",
+      "text": "none",
+      "level": "ok"
+    },
+    {
+      "area": "state",
+      "subject": "~/.config/gh",
+      "text": "not on this machine; gh may not have run here",
+      "level": "note"
+    },
+    {
+      "area": "state",
+      "subject": "~/.sling",
+      "text": "present",
+      "level": "ok"
+    },
+    {
+      "area": "binary",
+      "text": "the lock was written by agent-toolbed 0.1.0, and this is agent-toolbed 1.0.0: two major versions read this home",
+      "fix": "use one major version of agent-toolbed on this machine",
+      "level": "note"
+    }
+  ]
+}

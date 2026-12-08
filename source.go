@@ -200,7 +200,7 @@ func (b *Bed) lockOne(ctx context.Context, c *lockCandidate, platforms []Platfor
 	switch {
 	case c.from != "":
 		e.Source = c.from
-	case c.copy.Manager != "" && (e.Source == "" || len(e.Assets) == 0):
+	case c.copy.Manager != "" && (e.Source == "" || !e.Source.UserSpace()):
 		if src, err := b.FindSource(ctx, c.copy); err == nil {
 			e.Source = src
 		}
