@@ -1,0 +1,129 @@
+package shell
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+const blockText = Begin + beginNote + "\nLINE\n" + End + "\n"
+
+func TestBlockApply(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name, in, want, orig string
+	}{
+		{"empty", "", blockText, ""},
+		{"no newline at the end", "a=1", "a=1\n" + strings.TrimSuffix(blockText, "\n"), "a=1"},
+		{"lines", "a=1\nb=2\n", "a=1\nb=2\n" + blockText, "a=1\nb=2\n"},
+		{"block in the middle", "a=1\n" + Begin + "\nOLD\n" + End + "\nb=2\n", "a=1\nb=2\n" + blockText, "a=1\nb=2\n"},
+		{"two blocks", Begin + "\nX\n" + End + "\na=1\n" + Begin + "\nY\n" + End + "\n", "a=1\n" + blockText, "a=1\n"},
+		{"crlf", "a=1\r\nb=2\r\n", "a=1\r\nb=2\r\n" + strings.ReplaceAll(blockText, "\n", "\r\n"), "a=1\r\nb=2\r\n"},
+	}
+	for _, tt := range tests {
+		got, changed := Apply([]byte(tt.in), "LINE\n")
+		if string(got) != tt.want || changed != (tt.in != tt.want) {
+			t.Errorf("%s: Apply =\n%q %v\nwant\n%q", tt.name, got, changed, tt.want)
+			continue
+		}
+		if again, changed := Apply(got, "LINE"); changed || string(again) != tt.want {
+			t.Errorf("%s: a second Apply changes the file: %q", tt.name, again)
+		}
+		if n, broken := Count(got); n != 1 || broken {
+			t.Errorf("%s: Count = %d %v", tt.name, n, broken)
+		}
+		if body, _ := Body(got); body != "LINE\n" {
+			t.Errorf("%s: Body = %q", tt.name, body)
+		}
+		if back, _ := Remove(got); string(back) != tt.orig {
+			t.Errorf("%s: Remove = %q; want %q", tt.name, back, tt.orig)
+		}
+	}
+}
+
+func TestBlockRemove(t *testing.T) {
+	t.Parallel()
+	in := "# >>> conda >>>\nc\n# <<< conda <<<\na=1\n" + Begin + "\nX\n" + End + "\nb=2 # " + End + "\n"
+	got, changed := Remove([]byte(in))
+	if !changed || string(got) != "# >>> conda >>>\nc\n# <<< conda <<<\na=1\nb=2 # "+End+"\n" {
+		t.Fatalf("Remove = %q", got)
+	}
+	broken := "a=1\n" + Begin + "\nX\nb=2\n"
+	if got, changed := Remove([]byte(broken)); changed || string(got) != broken {
+		t.Fatalf("Remove of a broken block = %q %v", got, changed)
+	}
+	if n, b := Count([]byte(broken)); n != 0 || !b {
+		t.Fatalf("Count = %d %v; want broken", n, b)
+	}
+	if got, changed := Apply([]byte(broken), "Y"); changed || string(got) != broken {
+		t.Fatalf("Apply of a broken file = %q", got)
+	}
+	nested := Begin + "\n" + Begin + "\nX\n" + End + "\n"
+	if n, b := Count([]byte(nested)); n != 1 || !b {
+		t.Fatalf("nested: Count = %d %v", n, b)
+	}
+}
+
+func TestEditorBackup(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	backups := filepath.Join(home, ".agent-toolbed", "backups")
+	at := time.Date(2026, 12, 7, 10, 14, 5, 0, time.UTC)
+	ed := NewEditor(backups, home, func() time.Time { return at })
+	rc := filepath.Join(home, ".bashrc")
+	if err := os.WriteFile(rc, []byte("a=1\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	apply := func(c []byte) ([]byte, bool, error) { out, ch := Apply(c, "LINE"); return out, ch, nil }
+	res, err := ed.Edit(rc, apply)
+	want := filepath.Join(backups, "2026-12-07T10-14-05", ".bashrc")
+	if err != nil || !res.Changed || res.Backup != want {
+		t.Fatalf("Edit = %+v, %v; want backup %s", res, err, want)
+	}
+	if b, _ := os.ReadFile(want); string(b) != "a=1\n" {
+		t.Fatalf("backup = %q", b)
+	}
+	if st, _ := os.Stat(want); st.Mode().Perm() != 0o600 {
+		t.Fatalf("backup mode %v", st.Mode())
+	}
+	if st, _ := os.Stat(rc); st.Mode().Perm() != 0o640 {
+		t.Fatalf("the file lost its mode: %v", st.Mode())
+	}
+	res, err = ed.Edit(rc, apply)
+	if err != nil || res.Changed || res.Backup != "" {
+		t.Fatalf("no change: %+v, %v", res, err)
+	}
+	if des, _ := os.ReadDir(filepath.Dir(want)); len(des) != 1 {
+		t.Fatalf("%d backups; want 1", len(des))
+	}
+
+	// A symlinked file: the real file changes, and the link stays.
+	real := filepath.Join(home, "dotfiles", "zshrc")
+	if err := os.MkdirAll(filepath.Dir(real), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(real, []byte("z=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(home, ".zshrc")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ed.Edit(link, apply); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Lstat(link); fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("the link became a file")
+	}
+	if b, _ := os.ReadFile(real); !strings.Contains(string(b), "LINE") {
+		t.Fatalf("real file = %q", b)
+	}
+
+	// A dry run writes nothing.
+	res, err = ed.DryRun().Edit(rc, func([]byte) ([]byte, bool, error) { return []byte("x"), true, nil })
+	if b, _ := os.ReadFile(rc); err != nil || !res.Changed || string(b) == "x" {
+		t.Fatalf("dry run: %+v %v %q", res, err, b)
+	}
+}
