@@ -27,7 +27,7 @@ func (a *app) envCommand() *cli.Command {
 		Name:  "env",
 		Usage: "Print the PATH line and the not-found hint for a shell. The tools folder goes last on PATH",
 		Flags: []cli.Flag{
-			&cli.StringFlag{Name: "shell", Usage: "bash, zsh or fish (default: the shell of $SHELL)"},
+			&cli.StringFlag{Name: "shell", Usage: "bash, zsh, fish or pwsh (default: the shell of $SHELL, on Windows pwsh)"},
 			&cli.BoolFlag{Name: "claude", Usage: "print only the export line for $CLAUDE_ENV_FILE"},
 			&cli.BoolFlag{Name: "strict", Usage: "PATH is only the tools and the system folders"},
 			&cli.StringFlag{Name: "needs", Usage: "only the tools of this needs file"},
@@ -43,7 +43,7 @@ func (a *app) envCommand() *cli.Command {
 				return err
 			}
 			strict, needs := cmd.Bool("strict"), cmd.String("needs")
-			o := shell.EnvOptions{Bin: home.Bin(), Self: a.self(cmd), Hint: !strict, Strict: strict}
+			o := shell.EnvOptions{Bin: home.Bin(), Self: a.self(cmd), Hint: !strict, Strict: strict, System: a.systemPath()}
 			b, err := a.open(ctx, cmd, false, needs)
 			switch {
 			case err != nil && needs != "":
@@ -73,7 +73,7 @@ func (a *app) execCommand() *cli.Command {
 		ArgsUsage:    "-- <command> [args...]",
 		StopOnNthArg: &stop,
 		Flags: []cli.Flag{
-			&cli.BoolFlag{Name: "strict", Usage: "PATH is only the tools and " + strings.Join(shell.SystemPath(), ":")},
+			&cli.BoolFlag{Name: "strict", Usage: "PATH is only the tools and the system folders (" + strings.Join(a.systemPath(), string(os.PathListSeparator)) + ")"},
 			&cli.StringFlag{Name: "needs", Usage: "only the tools of this needs file"},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -96,7 +96,7 @@ func (a *app) execCommand() *cli.Command {
 			}
 			path := appendPath(a.opts.Getenv("PATH"), dir)
 			if cmd.Bool("strict") {
-				path = strings.Join(append([]string{dir}, shell.SystemPath()...), string(os.PathListSeparator))
+				path = strings.Join(append([]string{dir}, a.systemPath()...), string(os.PathListSeparator))
 			}
 			prog, ok := lookPath(argv[0], path)
 			if !ok {
@@ -115,7 +115,8 @@ func (a *app) execCommand() *cli.Command {
 	}
 }
 
-// shellOf gives the shell of --shell, else of $SHELL, else bash.
+// shellOf gives the shell of --shell, else of $SHELL, else pwsh on
+// Windows, else bash.
 func (a *app) shellOf(cmd *cli.Command) (shell.Shell, error) {
 	if s := cmd.String("shell"); s != "" {
 		sh, err := shell.Parse(s)
@@ -124,7 +125,7 @@ func (a *app) shellOf(cmd *cli.Command) (shell.Shell, error) {
 		}
 		return sh, nil
 	}
-	if sh, ok := shell.FromEnv(a.opts.Getenv("SHELL")); ok {
+	if sh, ok := a.defaultShell(); ok {
 		return sh, nil
 	}
 	return shell.Bash, nil

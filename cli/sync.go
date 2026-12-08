@@ -99,12 +99,18 @@ func (a *app) syncCommand() *cli.Command {
 func (a *app) stubCommand() *cli.Command {
 	return &cli.Command{
 		Name:            "stub",
-		Usage:           "Install the tool of a command at its first call, then run it",
-		ArgsUsage:       "<command> -- [args...]",
+		Usage:           "Install the tool of a command at its first call, then run it. With --no-run, only install it",
+		ArgsUsage:       "[--no-run] <command> -- [args...]",
 		Hidden:          true,
 		SkipFlagParsing: true,
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			argv := cmd.Args().Slice()
+			// The shim of Windows runs the target itself, with the raw
+			// command line.
+			noRun := len(argv) > 0 && argv[0] == "--no-run"
+			if noRun {
+				argv = argv[1:]
+			}
 			if len(argv) == 0 || strings.HasPrefix(argv[0], "-") {
 				return usageError{errors.New("stub: want a command")}
 			}
@@ -125,6 +131,9 @@ func (a *app) stubCommand() *cli.Command {
 			}
 			if out.Exit != 0 {
 				return exitError{out.Exit}
+			}
+			if noRun {
+				return nil
 			}
 			code, err := a.opts.Exec(out.Path, append([]string{command}, rest...), nil)
 			if err != nil {

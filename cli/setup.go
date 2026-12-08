@@ -43,7 +43,7 @@ func (a *app) setupCommand() *cli.Command {
 		Name:  "setup",
 		Usage: "Find the managers, add the hooks and make the links. Safe to run again",
 		Flags: []cli.Flag{
-			&cli.StringSliceFlag{Name: "shell", Usage: "bash, zsh or fish; repeat or use commas (default: the shell of $SHELL)"},
+			&cli.StringSliceFlag{Name: "shell", Usage: shellUsage},
 			&cli.StringSliceFlag{Name: "harness", Usage: "claude, codex; add these hooks also when they are not tested yet"},
 			&cli.BoolFlag{Name: "no-hooks", Usage: "add no hook"},
 			&cli.BoolFlag{Name: "dry-run", Usage: "show the plan and change nothing"},
@@ -103,7 +103,7 @@ func (a *app) uninstallCommand() *cli.Command {
 					return a.out(cmd).Line("nothing removed")
 				}
 			}
-			ts, err := a.targets(cmd, a.editor(cmd, dry), pickAll)
+			ts, err := a.targets(cmd, a.editor(cmd, dry), pickAll, dry)
 			if err != nil {
 				return err
 			}
@@ -145,12 +145,16 @@ func (a *app) setupManagers(ctx context.Context, b *toolbed.Bed, run *setupRun) 
 
 // setupHooks adds the block of each shell, and the hook of each harness
 // that is on this machine and passed a live test. --harness also adds an
-// untested hook.
+// untested hook. On Windows it also puts the tools folder in the user
+// PATH.
 func (a *app) setupHooks(ctx context.Context, cmd *cli.Command, run *setupRun, dry bool) error {
 	ed := a.editor(cmd, dry)
+	if t := a.userPathTarget(cmd, dry); t != nil {
+		run.add(ctx, a, t, dry)
+	}
 	shells := splitList(cmd.StringSlice("shell"))
 	if len(shells) == 0 {
-		if sh, ok := shell.FromEnv(a.opts.Getenv("SHELL")); ok {
+		if sh, ok := a.defaultShell(); ok {
 			shells = []string{string(sh)}
 		} else {
 			run.note("Shell     · $SHELL names no known shell; run: %s hook add --shell bash", a.opts.Name)
@@ -161,7 +165,9 @@ func (a *app) setupHooks(ctx context.Context, cmd *cli.Command, run *setupRun, d
 		if err != nil {
 			return usageError{err}
 		}
-		run.add(ctx, a, a.shellTarget(cmd, sh, ed), dry)
+		for _, t := range a.shellTargets(cmd, sh, ed) {
+			run.add(ctx, a, t, dry)
+		}
 	}
 	asked := splitList(cmd.StringSlice("harness"))
 	for _, h := range harnesses() {
@@ -209,8 +215,11 @@ func (a *app) printSetup(cmd *cli.Command, run *setupRun) error {
 		if slices.ContainsFunc(run.view.Hooks, func(r hookRow) bool { return r.Target == "claude" && r.Error == "" }) {
 			lines = append(lines, fmt.Sprintf("Skills    ✓ the Claude hook names `%s skills`", a.opts.Name))
 		}
-		if run.view.DryRun {
+		switch {
+		case run.view.DryRun:
 			lines = append(lines, "dry run: nothing changed")
+		case a.goos() == "windows":
+			lines = append(lines, "Open a new terminal to use the tools.")
 		}
 		for _, l := range lines {
 			if err = p.Line("%s", l); err != nil {

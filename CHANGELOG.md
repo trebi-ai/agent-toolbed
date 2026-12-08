@@ -4,6 +4,15 @@
 
 - The commands `state ls`, `state pack`, and `state unpack` move the state folders of the tools to another machine. The file has mode 0600 and holds a manifest, the lock entries, and the needs names. Unpack merges, makes a backup of each changed file, keeps a newer file unless `--overwrite-newer` is given, refuses unsafe entries, and adds the missing lock entries. The new package `statepack` gives the plan, the pack, and the unpack to a product. The contract files `contract/state-manifest.v1.json` and `contract/state-plan.v1.json` show the manifest and the plan.
 - `Bed.LockText` and `Bed.MergeLock`: the lock text of some tools, and a merge that adds the missing entries and never changes an entry.
+- Windows: `setup` puts the tools folder last in the user PATH (`HKCU\Environment`) and adds a block to the profile of each PowerShell. `uninstall` restores both byte for byte. agent-toolbed never starts an admin process.
+- Windows: each command in `<home>\bin` is a hard link to the shim program `agent-toolbed-shim.exe` with a `<command>.shim` file. The shim runs the copy with the same command line, stdio, exit code, and Ctrl+C, in a job object. A `.cmd` or `.bat` copy gets a `.cmd` forwarder. The release zip has the shim.
+- Manager files for winget, scoop, and chocolatey. chocolatey needs an admin terminal, so `sync` prints its command and exits 127. The files of npm, cargo, go, uv, pipx, and mise read their Windows folders.
+- Manager files: `detect` takes `{file: PATH}`, `pins_version` takes `partial`, `list` takes `file`, and `parse.format` takes `winget-export`, `scoop-apps`, and `pipe`. Owner patterns on Windows have no case.
+- The shell `pwsh` for `env`, `hook`, and `setup`. `env --strict` and `exec --strict` on Windows use the folders of `%SystemRoot%`. The block for bash on Windows uses the Git Bash form of a path (`/c/Users/...`).
+- The pinned mise on Windows: the release zip is unpacked to `mise.exe`. A `windows-arm64` machine uses a `windows-amd64` build of the lock under emulation, with a note in `sync` and `ls`.
+- A system manager that pins the version (winget, chocolatey, scoop) installs the locked version.
+- `doctor` on Windows checks the user PATH, the shim, and the execution policy of Windows PowerShell.
+- The hidden command `stub --no-run <command>` installs the tool of a stub and does not run it. The shim uses it.
 - First version: the config, the repository file, the layers, and the lock, with edits that keep comments and blank lines.
 - Manager files for brew, apt, dnf, apk, pacman, nix, npm, pnpm, bun, uv, pipx, cargo, go, gem, mise, and nvm, with the owner lookup of a path.
 - The commands `add`, `remove`, `ls`, `which`, and `version`, as a library (`cli.Command`) and as the `agent-toolbed` binary.

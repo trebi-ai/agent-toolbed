@@ -13,6 +13,7 @@ import (
 	"github.com/urfave/cli/v3"
 
 	"github.com/trebi-ai/agent-toolbed/internal/fakebin"
+	"github.com/trebi-ai/agent-toolbed/internal/hook"
 )
 
 func TestMain(m *testing.M) { fakebin.Main(m) }
@@ -32,8 +33,12 @@ type machine struct {
 	// realExec runs the program of exec as a child.
 	realExec bool
 	tested   map[string]bool
-	// goos is the system of the login hints; empty is this system.
-	goos string
+	// loginGOOS is the system of the login hints; empty is this system.
+	loginGOOS string
+	// goos, docs and userPath make a Windows machine.
+	goos     string
+	docs     string
+	userPath hook.ValueStore
 }
 
 // slingLock is the mise.lock that the fake mise writes.
@@ -209,6 +214,7 @@ func TestSyncLockStubHint(t *testing.T) {
 		{[]string{"sync", "--locked"}, 0, "✓  jq 1.7.1  Homebrew  your copy\n", ""},
 		{[]string{"add", "sling", "--from", "github:slingdata-io/sling-cli"}, 0, "", ""},
 		{[]string{"stub", "sling", "--", "-v", "--json"}, 3, "", ""},
+		{[]string{"stub", "--no-run", "sling"}, 0, "", ""},
 		{[]string{"add", "nope", "--from", "aqua:x/nope"}, ExitNotFound, "", ""},
 		{[]string{"hint", "ffmpeg"}, ExitNotFound, "", "ffmpeg is not in your toolbed. Found: registry (none)\n  agent-toolbed add ffmpeg && agent-toolbed sync\n"},
 		{[]string{"stub", "nope"}, ExitNotFound, "", "agent-toolbed: nope is not on this machine: no version in the lock"},
@@ -282,7 +288,10 @@ func (m *machine) run(args ...string) (int, string, string) {
 		Home:          filepath.Join(m.root, "home"),
 		Stdin:         strings.NewReader(stdin),
 		harnessTested: m.tested,
-		loginGOOS:     m.goos,
+		loginGOOS:     m.loginGOOS,
+		goos:          m.goos,
+		docs:          m.docs,
+		userPath:      m.userPath,
 		Stdout:        &stdout,
 		Stderr:        &stderr,
 		Getenv:        func(k string) string { return m.env[k] },

@@ -28,6 +28,9 @@ const (
 	pickAll
 )
 
+// shellUsage is the help of --shell.
+const shellUsage = "bash, zsh, fish or pwsh; repeat or use commas (default: the shell of $SHELL, on Windows pwsh and the user PATH)"
+
 // harnesses gives the harnesses with a hook, in a fixed order.
 func harnesses() []string { return []string{"claude", "codex"} }
 
@@ -39,7 +42,7 @@ type hookRow struct {
 
 func (a *app) hookCommand() *cli.Command {
 	targets := []cli.Flag{
-		&cli.StringSliceFlag{Name: "shell", Usage: "bash, zsh or fish; repeat or use commas (default: the shell of $SHELL)"},
+		&cli.StringSliceFlag{Name: "shell", Usage: shellUsage},
 		&cli.StringSliceFlag{Name: "harness", Usage: "claude, codex; repeat or use commas"},
 	}
 	dry := &cli.BoolFlag{Name: "dry-run", Usage: "show the change and write nothing"}
@@ -76,7 +79,7 @@ func (a *app) hookAction(def pick, op func(hook.Target, context.Context) (hook.S
 				return err
 			}
 		}
-		ts, err := a.targets(cmd, a.editor(cmd, dry), def)
+		ts, err := a.targets(cmd, a.editor(cmd, dry), def, dry)
 		if err != nil {
 			return err
 		}
@@ -130,8 +133,8 @@ func (a *app) sessionCommand() *cli.Command {
 }
 
 // targets gives the targets of --shell and --harness. With neither, def
-// picks them.
-func (a *app) targets(cmd *cli.Command, ed *shell.Editor, def pick) ([]hook.Target, error) {
+// picks them, and on Windows the user PATH also.
+func (a *app) targets(cmd *cli.Command, ed *shell.Editor, def pick, dry bool) ([]hook.Target, error) {
 	var shells []shell.Shell
 	for _, s := range splitList(cmd.StringSlice("shell")) {
 		sh, err := shell.Parse(s)
@@ -146,21 +149,24 @@ func (a *app) targets(cmd *cli.Command, ed *shell.Editor, def pick) ([]hook.Targ
 			return nil, usageError{fmt.Errorf("unknown harness %q; want %s", h, strings.Join(harnesses(), ", "))}
 		}
 	}
+	var out []hook.Target
 	if len(shells) == 0 && len(names) == 0 {
 		switch def {
 		case pickAll:
 			shells, names = shell.All(), harnesses()
 		case pickShell:
-			sh, ok := shell.FromEnv(a.opts.Getenv("SHELL"))
+			sh, ok := a.defaultShell()
 			if !ok {
-				return nil, usageError{errors.New("$SHELL names no known shell; use --shell bash, zsh or fish")}
+				return nil, usageError{errors.New("$SHELL names no known shell; use --shell bash, zsh, fish or pwsh")}
 			}
 			shells = []shell.Shell{sh}
 		}
+		if t := a.userPathTarget(cmd, dry); t != nil {
+			out = append(out, t)
+		}
 	}
-	var out []hook.Target
 	for _, sh := range shells {
-		out = append(out, a.shellTarget(cmd, sh, ed))
+		out = append(out, a.shellTargets(cmd, sh, ed)...)
 	}
 	for _, h := range names {
 		t, _ := a.harnessTarget(cmd, h, ed)
@@ -239,10 +245,7 @@ func (a *app) printHooks(p printer, op string, rows []hookRow, dry bool) error {
 // hookText is the mark and the text of one target.
 func (a *app) hookText(op string, r hookRow, dry bool) (string, string) {
 	file := a.tilde(r.File)
-	entry := "block"
-	if r.Target == "claude" {
-		entry = "SessionStart hook"
-	}
+	entry := entryName(r.Target)
 	if r.Error != "" {
 		return "✗", file + ": " + r.Error + noteText(r.Note)
 	}
@@ -251,7 +254,7 @@ func (a *app) hookText(op string, r hookRow, dry bool) (string, string) {
 		would = "would be "
 	}
 	switch {
-	case op == "add" && r.Changed && entry == "block" && r.Target != "codex":
+	case op == "add" && r.Changed && r.Target != "claude" && r.Target != "codex":
 		return "✓", fmt.Sprintf("%s: %s %sadded at the end. Your copies stay first.", file, entry, would)
 	case op == "add" && r.Changed:
 		return "✓", fmt.Sprintf("%s: %s %sadded%s", file, entry, would, untestedText(r.State))
@@ -265,12 +268,25 @@ func (a *app) hookText(op string, r hookRow, dry bool) (string, string) {
 	return stateMark(r.State), fmt.Sprintf("%s: %s%s", file, r.State, noteText(r.Note))
 }
 
+// entryName is what a target adds to its file.
+func entryName(target string) string {
+	switch target {
+	case "claude":
+		return "SessionStart hook"
+	case "user-path":
+		return "tools folder"
+	}
+	return "block"
+}
+
 func targetLabel(target string) string {
 	switch target {
 	case "claude":
 		return "Claude"
 	case "codex":
 		return "Codex"
+	case "user-path":
+		return "PATH"
 	}
 	return "Shell"
 }
@@ -318,6 +334,12 @@ func (a *app) hookChecks(cmd *cli.Command) []toolbed.Check {
 	checks := []toolbed.Check{{Area: "shell", Run: func(ctx context.Context) ([]toolbed.Finding, error) {
 		return a.shellFindings(ctx, cmd, ed)
 	}}}
+	checks = append(checks, a.policyChecks()...)
+	if t := a.userPathTarget(cmd, false); t != nil {
+		checks = append(checks, toolbed.Check{Area: "path", Run: func(ctx context.Context) ([]toolbed.Finding, error) {
+			return a.userPathFindings(ctx, t)
+		}})
+	}
 	for _, h := range harnesses() {
 		t, dir := a.harnessTarget(cmd, h, ed)
 		checks = append(checks, toolbed.Check{Area: h, Run: func(ctx context.Context) ([]toolbed.Finding, error) {
@@ -333,37 +355,69 @@ func (a *app) hookChecks(cmd *cli.Command) []toolbed.Check {
 // shellFindings checks each shell file that has a block, and the file of
 // $SHELL.
 func (a *app) shellFindings(ctx context.Context, cmd *cli.Command, ed *shell.Editor) ([]toolbed.Finding, error) {
-	mine, _ := shell.FromEnv(a.opts.Getenv("SHELL"))
+	mine, _ := a.defaultShell()
 	var out []toolbed.Finding
 	for _, sh := range shell.All() {
-		t := a.shellTarget(cmd, sh, ed)
-		st, err := t.Status(ctx)
-		if err != nil {
-			return nil, err
-		}
-		f := toolbed.Finding{Subject: a.tilde(t.Path()), Level: toolbed.LevelProblem}
-		add := func(ctx context.Context) error { _, err := t.Add(ctx); return err }
-		switch st.State {
-		case hook.StateMissing:
-			if sh != mine {
-				continue
+		for _, t := range a.shellTargets(cmd, sh, ed) {
+			f, err := a.shellFinding(ctx, sh, mine, t)
+			if err != nil {
+				return nil, err
 			}
-			f.Level, f.Text, f.Fix = toolbed.LevelNote, "no agent-toolbed block: the tools folder is not on the PATH of your shell", a.opts.Name+" hook add"
-		case hook.StateInstalled:
-			f.Level, f.Text = toolbed.LevelOK, "one block"
-			out = append(out, a.profileFindings(sh)...)
-		case hook.StateBroken:
-			f.Text, f.Fix = "a block has no end marker", "fix the file by hand"
-		case hook.StateDuplicate:
-			f.Text, f.Fix = st.Note, a.opts.Name+" hook add --shell "+string(sh)
-			f = f.WithFix(add)
-		default:
-			f.Text, f.Fix = "the block runs another program", a.opts.Name+" hook add --shell "+string(sh)
-			f = f.WithFix(add)
+			out = append(out, f...)
 		}
-		out = append(out, f)
 	}
 	return out, nil
+}
+
+// shellFinding checks one shell file.
+func (a *app) shellFinding(ctx context.Context, sh, mine shell.Shell, t hook.Target) ([]toolbed.Finding, error) {
+	st, err := t.Status(ctx)
+	if err != nil {
+		return nil, err
+	}
+	f := toolbed.Finding{Subject: a.tilde(st.File), Level: toolbed.LevelProblem}
+	add := func(ctx context.Context) error { _, err := t.Add(ctx); return err }
+	var out []toolbed.Finding
+	switch st.State {
+	case hook.StateMissing:
+		if sh != mine {
+			return nil, nil
+		}
+		f.Level, f.Text, f.Fix = toolbed.LevelNote, "no agent-toolbed block: the tools folder is not on the PATH of your shell", a.opts.Name+" hook add"
+	case hook.StateInstalled:
+		f.Level, f.Text = toolbed.LevelOK, "one block"
+		out = a.profileFindings(sh)
+	case hook.StateBroken:
+		f.Text, f.Fix = "a block has no end marker", "fix the file by hand"
+	case hook.StateDuplicate:
+		f.Text, f.Fix = st.Note, a.opts.Name+" hook add --shell "+string(sh)
+		f = f.WithFix(add)
+	default:
+		f.Text, f.Fix = "the block runs another program", a.opts.Name+" hook add --shell "+string(sh)
+		f = f.WithFix(add)
+	}
+	return append(out, f), nil
+}
+
+// userPathFindings checks that the tools folder is the last entry of the
+// user PATH.
+func (a *app) userPathFindings(ctx context.Context, t hook.Target) ([]toolbed.Finding, error) {
+	st, err := t.Status(ctx)
+	if err != nil {
+		return nil, err
+	}
+	f := toolbed.Finding{Subject: st.File, Level: toolbed.LevelOK, Text: "the tools folder is the last entry"}
+	if st.State != hook.StateInstalled {
+		f.Level, f.Text, f.Fix = toolbed.LevelProblem, "the tools folder is not the last entry of the user PATH", a.opts.Name+" hook add"
+		f = f.WithFix(func(ctx context.Context) error {
+			if _, err := t.Remove(ctx); err != nil {
+				return err
+			}
+			_, err := t.Add(ctx)
+			return err
+		})
+	}
+	return []toolbed.Finding{f}, nil
 }
 
 // profileFindings gives a note when a login bash reads ~/.bash_profile,

@@ -2,7 +2,7 @@
 
 Instructions for humans and coding agents working in this repository.
 
-agent-toolbed is a public Go library and a binary. It is the ledger of the tools that the agents of one machine use: it records which tools they need, which manager installed each tool on this machine, and where another machine gets the same version. It is a ledger and a resolver, not a package manager: it does no dependency solving, it does not upgrade a manager of the user, and it never runs sudo.
+agent-toolbed is a public Go library and a binary. It is the ledger of the tools that the agents of one machine use: it records which tools they need, which manager installed each tool on this machine, and where another machine gets the same version. It is a ledger and a resolver, not a package manager: it does no dependency solving, it does not upgrade a manager of the user, it never runs sudo, and it never starts an admin process on Windows.
 
 This file is the design contract. When this file and the code disagree, check the code, then fix this file.
 
@@ -19,7 +19,7 @@ Prefer types that own behavior. Prefer fewer, denser files. Prefer explicit wiri
 - **Lock entry**: the version, the source, the commands, and the assets of one tool in `toolbed.lock`. It holds no local path and not the manager that installed the tool here. "Installed by" is always checked live.
 - **Source**: where any machine gets the exact version: `github:`, `aqua:`, `go:`, `cargo:`, `npm:`, `pypi:`, `conda:`, or `system`.
 - **Platform**: an os and an arch, for example `darwin-arm64`.
-- **Link** and **stub**: the files in `<home>/bin`. A link points to the one copy. A stub installs a declared tool at its first call. Links and stubs belong to this machine only.
+- **Link** and **stub**: the files in `<home>/bin`. A link points to the one copy. A stub installs a declared tool at its first call. Links and stubs belong to this machine only. On Windows a link is `<command>.exe`, a hard link to the shim program, plus the sidecar `<command>.shim` with the target; a stub is a sidecar with no target. A `.cmd` or `.bat` target gets a `.cmd` forwarder.
 
 ## Boundaries
 
@@ -39,10 +39,13 @@ cli/                 # the exported command tree; a product mounts it under its 
 statepack/           # pack and unpack of the state folders of the tools; the login table (embedded)
 contract/            # JSON fixtures of the state manifest and the state plan for products
 cmd/agent-toolbed/   # thin main
-internal/mise/       # the pinned mise release, its private config root, mise.lock
+cmd/agent-toolbed-shim/ # the shim program of <home>\bin on Windows
+contract/            # the sidecar format that the shim and agent-toolbed share
+internal/mise/       # the pinned mise release (a zip with mise.exe on Windows), its private config root, mise.lock
+internal/shimfile/   # the .shim sidecar: read and write
 internal/fakebin/    # test isolation, fake manager programs, and a fake mise
 internal/shell/      # shell text (env, not-found hook), the marked block, the file editor with backups
-internal/hook/       # hook targets: shell files, Claude Code settings, Codex config, the session hook
+internal/hook/       # hook targets: shell files, the Windows user PATH, Claude Code settings, Codex config, the session hook
 internal/skills/     # the embedded skill for agents and the skills output
 ```
 
@@ -54,7 +57,7 @@ Dependency direction is one way:
 cmd/agent-toolbed ──▶ cli ──▶ toolbed ──▶ manager
 ```
 
-- `manager`, `statepack`, `sessionlog`, and `internal/mise` import nothing from this repository. `cli` maps a config `state:` entry to a `statepack.Entry`. The root package uses `sessionlog` for `import`. The root package uses `internal/mise`.
+- `manager` imports only the leaf `internal/shimfile`, to follow a `.shim` file to its copy. `statepack`, `sessionlog`, `internal/mise`, and `internal/shimfile` import nothing from this repository. `cli` maps a config `state:` entry to a `statepack.Entry`. The root package uses `sessionlog` for `import`, and `internal/mise` and `internal/shimfile`.
 - `cli` uses only the exported API of the root package, `manager`, `statepack`, and `sessionlog`, plus `internal/shell`, `internal/hook`, and `internal/skills`.
 - `internal/shell` and `internal/skills` import nothing from this repository. `internal/hook` uses the root package and `internal/shell`. The root package never imports them.
 - Only the root package, `manager`, `statepack`, `sessionlog`, and `cli` are part of the public API. Put other code under `internal/`.
@@ -67,7 +70,8 @@ cmd/agent-toolbed ──▶ cli ──▶ toolbed ──▶ manager
 - Each read-change-write of the config or the lock holds the advisory lock `<home>/cache/write.lock`, and reads the files again under it.
 - Each file write goes through a temporary file and a rename. Files have mode 0600 and folders 0700.
 - Never change the PATH order of the user: the toolbed folder goes last.
-- Never run sudo. Never run an uninstall command of a manager.
+- Never run sudo, and never start an admin process on Windows. For a manager that needs root, print the command and exit 127. Never run an uninstall command of a manager.
+- On Windows, write the user PATH (`HKCU\Environment\Path`) only through `internal/hook`, with a backup of the old value. Never write the machine PATH. Tests use a fake of the registry value.
 - Each command takes `--json`, `--yes`, and `--config PATH`. Each command that writes takes `--dry-run`. In the read-only mode (`AGENT_TOOLBED_READ_ONLY` or `cli.Options.ReadOnly`), each command that writes fails.
 - Exit codes: 0 on success, 1 on an error, 2 on a usage error or on a question with no terminal and no `--yes`, 127 when a tool is not on this machine and nothing installed it.
 - Install only through the pinned mise (`internal/mise`) or a manager that needs no root. Never use the mise of the user PATH. Never put mise shims on PATH: a link in `<home>/bin` points to the install folder.
@@ -136,6 +140,7 @@ The library takes `Options.Logger`. When it is nil, the library uses `slog.Defau
 - A test never runs a real manager, a real mise, or a real harness, and never reaches the network. `fakebin.Main` sets a proxy that refuses each request; use a local `httptest` server for a download. `fakebin.Dir.Mise` makes a fake mise. The test with the build tag `live` downloads the real pinned mise; run it only by hand.
 - Fake manager programs come from `fakebin.New(t)` on a temporary PATH that the test gives in `Options.Path`. They are links to one script, because some systems check each new program file at its first run, which is slow.
 - The fake programs are sh scripts, so these tests skip on Windows. The other tests run there.
+- The shim tests start real child processes. They have the build tag `windows_shim`: `go test -tags windows_shim ./cmd/agent-toolbed-shim/`.
 - Golden files live in `testdata/`. Write them again with `go test -run <Test> -update`, then read the diff.
 - Run `go test -race ./...`.
 
@@ -159,7 +164,7 @@ See `.golangci.yaml`. It has the standard rules plus `bodyclose`, `errorlint`, `
 
 ## Releases
 
-A tag `vX.Y.Z` runs `.github/workflows/release.yml`. It builds the binary for darwin, linux, and windows (amd64 and arm64), uploads the archives, `SHA256SUMS`, and `install.sh`, and writes `Formula/agent-toolbed.rb` in `trebi-ai/homebrew-tap`.
+A tag `vX.Y.Z` runs `.github/workflows/release.yml`. It builds the binary for darwin, linux, and windows (amd64 and arm64), puts `agent-toolbed-shim.exe` in each Windows zip, uploads the archives, `SHA256SUMS`, and `install.sh`, and writes `Formula/agent-toolbed.rb` in `trebi-ai/homebrew-tap`.
 
 ## Prose
 

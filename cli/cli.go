@@ -17,6 +17,7 @@ import (
 	"golang.org/x/term"
 
 	toolbed "github.com/trebi-ai/agent-toolbed"
+	"github.com/trebi-ai/agent-toolbed/internal/hook"
 	"github.com/trebi-ai/agent-toolbed/internal/skills"
 )
 
@@ -58,6 +59,11 @@ type Options struct {
 	harnessTested map[string]bool
 	// loginGOOS replaces the system of the login hints in a test.
 	loginGOOS string
+	// goos, docs and userPath replace runtime.GOOS, the Documents folder
+	// and the registry value of the user PATH in a test.
+	goos     string
+	docs     string
+	userPath hook.ValueStore
 }
 
 // app holds the options for the actions of one command tree.

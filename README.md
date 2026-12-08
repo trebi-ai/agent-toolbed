@@ -2,7 +2,7 @@
 
 agent-toolbed keeps one ledger of the tools that the agents of a machine use. It records which tools your agents need, which manager installed each tool on this machine, and where any other machine gets the same version.
 
-It is a ledger and a resolver, not a package manager. It does no dependency solving, it does not upgrade your managers, and it never runs sudo. Homebrew, apt, npm, cargo, go, and the other managers keep their packages.
+It is a ledger and a resolver, not a package manager. It does no dependency solving, it does not upgrade your managers, it never runs sudo, and it never starts an admin process on Windows. Homebrew, apt, npm, cargo, go, and the other managers keep their packages.
 
 Status: early. This version reads the managers, keeps the config and the lock, tells where each command comes from, and installs the declared tools that a machine does not have.
 
@@ -23,6 +23,15 @@ Or use Go:
 ```bash
 go install github.com/trebi-ai/agent-toolbed/cmd/agent-toolbed@latest
 ```
+
+On Windows, unzip the release zip `agent-toolbed_<version>_windows_<arch>.zip` into one folder, for example `%LOCALAPPDATA%\Programs\agent-toolbed`. Keep `agent-toolbed-shim.exe` next to `agent-toolbed.exe`. With Go, install both:
+
+```powershell
+go install github.com/trebi-ai/agent-toolbed/cmd/agent-toolbed@latest
+go install github.com/trebi-ai/agent-toolbed/cmd/agent-toolbed-shim@latest
+```
+
+The Windows binaries have no signature. SmartScreen can stop the first start of a downloaded file: select More info, then Run anyway.
 
 Then run `agent-toolbed setup`. It finds the managers of this machine, adds a marked block to your shell file, and makes the links in `~/.agent-toolbed/bin`. Run it again at any time: a second run changes nothing.
 
@@ -195,6 +204,16 @@ new$ agent-toolbed state unpack tools-state.tgz && agent-toolbed sync --locked
 
 The package `statepack` gives the same plan, pack, and unpack to a product.
 
+## Windows
+
+`setup` on Windows does three things in place of the shell block:
+
+- It puts `%USERPROFILE%\.agent-toolbed\bin` last in the user PATH (`HKCU\Environment`). Each new program gets it, also a program that no shell starts. Open a new terminal after `setup`. It never changes the machine PATH and never asks for an admin.
+- It adds a marked block to the "current user, all hosts" profile of each PowerShell: `Documents\WindowsPowerShell\profile.ps1`, and `Documents\PowerShell\profile.ps1` when PowerShell 7 is there. `--shell bash` adds the block for Git Bash to `~/.bashrc`.
+- It makes `bin\<command>.exe` for each command. Windows links need an admin, so each `.exe` is a hard link to one small shim program, and `bin\<command>.shim` names the copy. The shim gives the arguments, stdin, stdout, the exit code, and Ctrl+C to the copy. When the shim stops, the copy stops. A `.cmd` or `.bat` copy gets a `.cmd` file in place of the shim.
+
+`doctor` checks the user PATH, the shim, and the profiles. When the execution policy of Windows PowerShell stops `profile.ps1`, it shows a note. The user PATH still has the tools. `uninstall` removes the user PATH entry and the blocks: the value and the files are the same as before, byte for byte.
+
 ## Home
 
 The home is `~/.agent-toolbed` (`%USERPROFILE%\.agent-toolbed` on Windows). `AGENT_TOOLBED_HOME` and `--home` change it.
@@ -211,7 +230,7 @@ cache/         # downloads, views, and the write lock
 
 ## Managers
 
-agent-toolbed reads the managers through YAML manager files: brew, apt (dpkg), dnf (rpm), apk, pacman, nix (read only), npm, pnpm, bun, uv, pipx, cargo, go, gem, mise, and nvm. Put your own file in `~/.agent-toolbed/managers/`. A file with the same name replaces the built-in file.
+agent-toolbed reads the managers through YAML manager files: brew, apt (dpkg), dnf (rpm), apk, pacman, nix (read only), npm, pnpm, bun, uv, pipx, cargo, go, gem, mise, and nvm, and on Windows winget, scoop, and chocolatey. Put your own file in `~/.agent-toolbed/managers/`. A file with the same name replaces the built-in file.
 
 ```yaml
 name: brew

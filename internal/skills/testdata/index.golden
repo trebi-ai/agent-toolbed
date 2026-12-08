@@ -7,7 +7,7 @@ Find, add and check the tools of this machine. Use when a command is not found, 
 Sub-files:
 - CONFIG.md (2.3 KB): toolbed.yaml and the repository file
 - IMPORT.md (3.7 KB): Import tools from session logs
-- MANAGERS.md (1.8 KB): Managers and manager files
+- MANAGERS.md (3.1 KB): Managers and manager files
 - MISSING.md (2.0 KB): A missing tool
 - MOVE.md (3.2 KB): Move tools and state
 - VERSIONS.md (2.1 KB): Version mismatches and pin

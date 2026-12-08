@@ -41,12 +41,20 @@ jobs:
         env:
           GOOS: windows
         run: go vet ./...
+      - name: go build (windows arm64)
+        if: matrix.name == 'linux'
+        env:
+          GOOS: windows
+          GOARCH: arm64
+        run: go build ./...
       - name: go test
         env:
           CGO_ENABLED: "1"
         run: go test -race ./...
 
   # The fake manager programs are sh scripts, so those tests skip here.
+  # The shim tests start real child processes, so a build tag keeps them
+  # out of the other jobs.
   test-windows:
     name: test (windows)
     runs-on: windows-latest
@@ -56,10 +64,13 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          cache: true
       - name: go vet
         run: go vet ./...
       - name: go test
         run: go test ./...
+      - name: go test (shim)
+        run: go test -tags windows_shim ./cmd/agent-toolbed-shim/
 
   lint:
     runs-on: [self-hosted, Linux, X64]

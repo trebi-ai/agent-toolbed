@@ -205,7 +205,7 @@ func TestStatePlanContract(t *testing.T) {
 func stateMachine(t *testing.T) (*machine, string) {
 	t.Helper()
 	m := newMachine(t)
-	m.goos = "darwin"
+	m.loginGOOS = "darwin"
 	m.bin.Program("security", "exit 0")
 	user := m.env["HOME"]
 	files := map[string]string{

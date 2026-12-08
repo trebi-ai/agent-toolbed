@@ -52,7 +52,10 @@ jobs:
               -o "$work/$exe" ./cmd/agent-toolbed
             cp LICENSE README.md "$work/"
             if [[ "$os" == windows ]]; then
-              (cd "$work" && python3 -m zipfile -c "$GITHUB_WORKSPACE/dist/$name.zip" "$exe" LICENSE README.md)
+              # setup copies the shim into bin from the folder of agent-toolbed.exe.
+              GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags "-s -w" \
+                -o "$work/agent-toolbed-shim.exe" ./cmd/agent-toolbed-shim
+              (cd "$work" && python3 -m zipfile -c "$GITHUB_WORKSPACE/dist/$name.zip" "$exe" agent-toolbed-shim.exe LICENSE README.md)
             else
               tar -czf "dist/$name.tar.gz" -C "$work" "$exe" LICENSE README.md
             fi
