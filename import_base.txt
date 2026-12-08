@@ -1,0 +1,14 @@
+# Packages that most machines have. Import asks once for them.
+git
+python
+python@*
+go
+coreutils
+bash
+make
+curl
+perl
+openssl@*
+gnu-sed
+grep
+findutils

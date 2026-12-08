@@ -91,6 +91,8 @@ type Bed struct {
 	msOnce sync.Once
 	ms     []*manager.Manager
 	msErr  error
+	// miseMu lets one source search at a time download the pinned mise.
+	miseMu sync.Mutex
 }
 
 // editable is a file that Add and Remove edit: the config or the
@@ -112,6 +114,11 @@ type AddOptions struct {
 	// NoInstall only records the tool. Without it, Add installs a tool
 	// that has no copy here, unless auto_install is false.
 	NoInstall bool
+	// RepoRoot is the repository whose repository file gets the name with
+	// ProjectFile. Empty is the repository of WorkDir.
+	RepoRoot string
+	// DryRun writes nothing, as Options.DryRun.
+	DryRun bool
 }
 
 // RemoveOptions configures Remove.
@@ -289,12 +296,13 @@ func (b *Bed) Add(ctx context.Context, name string, o AddOptions) (Change, error
 	}
 	var ch Change
 	found := false
-	err := b.change(ctx, o.ProjectFile, func(f editable) error {
+	dry := b.dryRun || o.DryRun
+	err := b.change(ctx, o.ProjectFile, o.RepoRoot, dry, func(f editable) error {
 		var err error
 		ch.File = f.Path()
 		ch.Before, _ = f.Bytes() // Bytes never fails
-		if o.ProjectFile {
-			ch.Changed, err = b.repo.Add(name)
+		if rf, ok := f.(*RepoFile); ok {
+			ch.Changed, err = rf.Add(name)
 		} else {
 			ch.Changed, err = b.cfg.Add(name, ToolSpec{From: o.From, State: o.State})
 		}
@@ -305,7 +313,7 @@ func (b *Bed) Add(ctx context.Context, name string, o AddOptions) (Change, error
 		found, err = b.lockCopy(ctx, name, o, &ch)
 		return err
 	})
-	if err != nil || b.dryRun {
+	if err != nil || dry {
 		return ch, err
 	}
 	if !found && !o.NoInstall && b.autoInstall() {
@@ -327,7 +335,7 @@ func (b *Bed) Remove(ctx context.Context, name string, o RemoveOptions) (Change,
 		return Change{}, err
 	}
 	var ch Change
-	err := b.change(ctx, o.ProjectFile, func(f editable) error {
+	err := b.change(ctx, o.ProjectFile, "", b.dryRun, func(f editable) error {
 		var err error
 		hint := b.notHere(name, o.ProjectFile)
 		ch.File = f.Path()
@@ -672,23 +680,23 @@ func (b *Bed) copyByPackage(ctx context.Context, ms []*manager.Manager, name str
 
 // change runs one read-change-write of the target file and the lock under
 // the write lock. The files are read again under the lock, so a second
-// writer loses nothing.
-func (b *Bed) change(ctx context.Context, projectFile bool, fn func(f editable) error) error {
-	if !b.dryRun {
+// writer loses nothing. repoRoot names another repository for projectFile.
+func (b *Bed) change(ctx context.Context, projectFile bool, repoRoot string, dry bool, fn func(f editable) error) error {
+	if !dry {
 		unlock, err := b.beginWrite(ctx)
 		if err != nil {
 			return err
 		}
 		defer unlock()
 	}
-	f, err := b.target(projectFile)
+	f, err := b.target(projectFile, repoRoot)
 	if err != nil {
 		return err
 	}
 	if err := fn(f); err != nil {
 		return err
 	}
-	if b.dryRun {
+	if dry {
 		return nil
 	}
 	if err := f.Save(); err != nil {
@@ -717,9 +725,12 @@ func (b *Bed) reload() error {
 }
 
 // target is the file that a change edits.
-func (b *Bed) target(projectFile bool) (editable, error) {
+func (b *Bed) target(projectFile bool, repoRoot string) (editable, error) {
 	if !projectFile {
 		return b.cfg, nil
+	}
+	if repoRoot != "" {
+		return LoadRepoFile(filepath.Join(repoRoot, RepoFileName))
 	}
 	if b.repoPath == "" {
 		return nil, ErrNoRepository

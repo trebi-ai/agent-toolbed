@@ -1,0 +1,129 @@
+{
+  "version": 1,
+  "scan": {
+    "since": "2026-11-01T00:00:00Z",
+    "used_by": [
+      "claude",
+      "codex"
+    ],
+    "from": [
+      "brew"
+    ],
+    "roots": [
+      {
+        "label": "claude",
+        "kind": "claude",
+        "path": "/Users/u/.claude/projects"
+      },
+      {
+        "label": "codex",
+        "kind": "codex",
+        "path": "/Users/u/.codex/sessions"
+      }
+    ],
+    "files": 11,
+    "sessions": 11,
+    "calls": 11,
+    "bad_lines": 0,
+    "no_time": []
+  },
+  "min_sessions": 3,
+  "min_projects": 3,
+  "candidates": [
+    {
+      "name": "gh",
+      "manager": "brew",
+      "version": "1.0.0",
+      "commands": {
+        "gh": 11
+      },
+      "sessions": 11,
+      "projects": [
+        {
+          "root": "/Users/u/src/a",
+          "kind": "repo",
+          "name": "a",
+          "remote": "",
+          "sessions": 4
+        },
+        {
+          "root": "/Users/u/src/b",
+          "kind": "repo",
+          "name": "b",
+          "remote": "",
+          "sessions": 3
+        },
+        {
+          "root": "/Users/u/src/c",
+          "kind": "repo",
+          "name": "c",
+          "remote": "",
+          "sessions": 3
+        }
+      ],
+      "outside_sessions": 1,
+      "used_by": {
+        "claude": 10,
+        "codex": 1
+      },
+      "origins": {
+        "cli": 10,
+        "codex-tui": 1
+      },
+      "group": "yours",
+      "target": "tools",
+      "selected": true,
+      "declared": "",
+      "source": "aqua:x/gh",
+      "exact": true,
+      "warnings": []
+    },
+    {
+      "name": "jq",
+      "manager": "brew",
+      "version": "1.0.0",
+      "commands": {
+        "jq": 9
+      },
+      "sessions": 9,
+      "projects": [
+        {
+          "root": "/Users/u/src/a",
+          "kind": "repo",
+          "name": "a",
+          "remote": "",
+          "sessions": 3
+        },
+        {
+          "root": "/Users/u/src/b",
+          "kind": "repo",
+          "name": "b",
+          "remote": "",
+          "sessions": 3
+        },
+        {
+          "root": "/Users/u/src/c",
+          "kind": "repo",
+          "name": "c",
+          "remote": "",
+          "sessions": 3
+        }
+      ],
+      "outside_sessions": 0,
+      "used_by": {
+        "claude": 9
+      },
+      "origins": {
+        "cli": 9
+      },
+      "group": "yours",
+      "target": "tools",
+      "selected": true,
+      "declared": "",
+      "source": "aqua:x/jq",
+      "exact": true,
+      "warnings": []
+    }
+  ],
+  "next": "agent-toolbed import --from brew --select gh,jq --yes"
+}

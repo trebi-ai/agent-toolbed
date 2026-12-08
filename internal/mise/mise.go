@@ -156,6 +156,14 @@ func (m *Mise) WithEnv(env []string, log *slog.Logger) *Mise {
 	return &c
 }
 
+// WithRoot gives a copy that uses another private config root, so two
+// calls can lock at the same time.
+func (m *Mise) WithRoot(root string) *Mise {
+	c := *m
+	c.root = root
+	return &c
+}
+
 // Path is the mise program.
 func (m *Mise) Path() string { return m.path }
 

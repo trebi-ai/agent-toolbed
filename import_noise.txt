@@ -1,0 +1,13 @@
+# Command names that match a package by chance.
+import
+display
+digest
+pp
+prune
+transform
+speed
+redirect
+analyze
+play
+rec
+assistant

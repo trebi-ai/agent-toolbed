@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "tools": [
+    "ripgrep"
+  ],
+  "project_files": [
+    {
+      "path": "/Users/u/src/a/.agent-toolbed.yaml",
+      "added": [
+        "jq"
+      ]
+    },
+    {
+      "path": "/Users/u/src/b/.agent-toolbed.yaml",
+      "added": [
+        "jq"
+      ]
+    }
+  ],
+  "locked": [
+    "jq",
+    "ripgrep"
+  ],
+  "skipped": [
+    {
+      "name": "ripgrep",
+      "reason": "not_repository: /Users/u/ws/x is not a repository; added to tools:"
+    }
+  ],
+  "dry_run": false
+}

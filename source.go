@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/trebi-ai/agent-toolbed/internal/mise"
 	"github.com/trebi-ai/agent-toolbed/manager"
@@ -40,6 +42,9 @@ type lockCandidate struct {
 	had   bool
 	copy  manager.Package
 }
+
+// miseDownloadTimeout bounds the download of the pinned mise.
+const miseDownloadTimeout = 5 * time.Minute
 
 // githubURL finds owner/repo in a GitHub URL.
 var githubURL = regexp.MustCompile(`^https?://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?(?:/|$)`)
@@ -141,11 +146,21 @@ func (b *Bed) FindSource(ctx context.Context, p manager.Package) (Source, error)
 // exactSource tries the GitHub URLs of a package, then the registry.
 func (b *Bed) exactSource(ctx context.Context, m *manager.Manager, p manager.Package) (Source, bool) {
 	cands := githubSources(ctx, m, p.Name)
-	mi, err := b.mise(ctx, true)
+	mi, err := b.sourceMise(ctx)
 	if err != nil {
 		b.log.Debug("no mise for the source search", "err", err)
 		return "", false
 	}
+	// A private root per search lets searches run in parallel.
+	if err := os.MkdirAll(b.home.Cache(), 0o700); err != nil {
+		return "", false
+	}
+	root, err := os.MkdirTemp(b.home.Cache(), "source-search-")
+	if err != nil {
+		return "", false
+	}
+	defer os.RemoveAll(root) //nolint:errcheck // a temporary folder
+	mi = mi.WithRoot(root)
 	if reg, err := mi.Registry(ctx, p.Name); err == nil {
 		for _, r := range reg {
 			if strings.HasPrefix(r, "aqua:") || strings.HasPrefix(r, "github:") {
@@ -165,6 +180,17 @@ func (b *Bed) exactSource(ctx context.Context, m *manager.Manager, p manager.Pac
 		}
 	}
 	return "", false
+}
+
+// sourceMise gives the pinned mise for a source search. One caller at a
+// time downloads it, and a caller that stops does not stop the download,
+// so parallel searches with short timeouts still get it.
+func (b *Bed) sourceMise(ctx context.Context) (*mise.Mise, error) {
+	b.miseMu.Lock()
+	defer b.miseMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), miseDownloadTimeout)
+	defer cancel()
+	return b.mise(ctx, true)
 }
 
 // candidate gathers the facts of one tool: the lock entry and the copy.
