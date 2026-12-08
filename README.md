@@ -4,7 +4,7 @@ agent-toolbed keeps one ledger of the tools that the agents of a machine use. It
 
 It is a ledger and a resolver, not a package manager. It does no dependency solving, it does not upgrade your managers, and it never runs sudo. Homebrew, apt, npm, cargo, go, and the other managers keep their packages.
 
-Status: early. This version reads the managers, keeps the config and the lock, and tells where each command comes from. Install and sync come next.
+Status: early. This version reads the managers, keeps the config and the lock, tells where each command comes from, and installs the declared tools that a machine does not have.
 
 ## Install
 
@@ -71,6 +71,39 @@ tools:
 
 Layers, first wins: your file, then a product layer (only the product writes it; also `~/.agent-toolbed/layers/*.yaml`), then the repository file, then a needs file.
 
+## Install the declared tools
+
+`sync` makes a machine match the lock. For each declared tool, in this order:
+
+1. A copy is on this machine at the locked version: agent-toolbed uses it.
+2. The lock has an exact source (`github:`, `aqua:`, `go:`, `cargo:`, `npm:`, `pypi:`) and a download for this platform: agent-toolbed installs that version in your user space through mise and checks the sha256.
+3. The lock says `source: system`: a system manager installs the tool. Homebrew installs with no root, but it gives its current version, so `sync` says "close version". For apt, dnf, apk, and pacman, `sync` prints the `sudo` command and exits 127. agent-toolbed never runs sudo.
+4. No source for this platform: `sync` prints the `add --from` command and exits 127.
+
+agent-toolbed does not bundle mise. When it must install a tool, it downloads one pinned mise release into `cache/mise/` and checks its sha256. It never uses the mise of your PATH, and it keeps your global mise tools out. The installs go to the default mise data folder, so your own mise sees them too.
+
+`lock` finds the source of each tool and writes the download and the sha256 of each platform: the `from:` of the config, then the source of the manager of your copy (cargo, npm, go, and others), then a GitHub URL of the Homebrew formula or the mise registry, else `system`. A raw `github:` source that no registry lists gives a warning.
+
+```text
+$ agent-toolbed sync --locked
+✓  sling 1.6.8     github release  exact
+✓  gh 2.102.0      aqua            exact
+✓  jq 1.7.1        Homebrew        your copy
+!  imagemagick     apt             run: sudo apt-get install -y imagemagick
+bin: 3 linked · 0 stubbed · 0 removed
+```
+
+## Missing tools
+
+`~/.agent-toolbed/bin` holds a link for each command of a declared tool, and a stub for a command that is not on this machine yet. The first call of a stub installs the tool, prints one line on stderr, and runs it. Then a link replaces the stub. `auto_install: false` in the config turns this off: the stub prints the `sync` command and exits 127.
+
+```text
+$ jq .name package.json
+agent-toolbed: installing jq 1.7.1 from aqua (jqlang/jq) · sha256 ✓ · 1.1 MB
+```
+
+A command that no layer declares never installs. `agent-toolbed hint <cmd>` tells where the managers of this machine have it and exits 127. A shell hook can call it when a command is not found.
+
 ## Home
 
 The home is `~/.agent-toolbed` (`%USERPROFILE%\.agent-toolbed` on Windows). `AGENT_TOOLBED_HOME` and `--home` change it.
@@ -103,6 +136,9 @@ list:
   cmd: brew info --json=v2 --installed
   parse: {format: json, items: formulae, name: name, version: installed.0.version}
 bins: {path: "{prefix}/Cellar/{name}/{version}/bin/*"}
+search:
+  cmd: brew info --json=v2 {name}
+  parse: {format: json, items: formulae, name: name, version: versions.stable, urls: [urls.stable.url, homepage]}
 install: brew install {name}
 ```
 
@@ -116,9 +152,11 @@ Each command takes `--json`, `--yes`, and `--config PATH`. Each command that wri
 | `remove <tool>` | Removes the entry. Never uninstalls your copy. | `--project-file` |
 | `ls [tool...]` | Tool, version, installed by, source, state. | `--needs FILE` |
 | `which <cmd>` | Tells where a command comes from and why. | |
+| `lock [tool...]` | Finds the source of each tool and locks the download of each platform. | `--platform` |
+| `sync [tool...]` | Installs the declared tools that this machine does not have, and makes the links and stubs. | `--locked` `--needs FILE` |
 | `version` | Prints the build. | |
 
-Planned: `setup`, `uninstall`, `import`, `sync`, `pin`, `lock`, `doctor`, `env`, `exec`, `hook`, `skills`, `state`, `audit`, and `export container`.
+Planned: `setup`, `uninstall`, `import`, `pin`, `doctor`, `env`, `exec`, `hook`, `skills`, `state`, `audit`, and `export container`.
 
 ```text
 $ agent-toolbed which jq
@@ -126,7 +164,7 @@ jq → /opt/homebrew/bin/jq 1.7.1 (Homebrew jq, the one copy)
   declared as jq in toolbed.yaml (yours) · no source
 ```
 
-Exit codes: 0 on success, 1 on an error, 2 on a usage error or on a question with no terminal and no `--yes`.
+Exit codes: 0 on success, 1 on an error, 2 on a usage error or on a question with no terminal and no `--yes`, and 127 when a tool is not on this machine and nothing installed it (it needs root, or it has no source).
 
 `AGENT_TOOLBED_READ_ONLY=1` makes each command that writes fail. Use it for an agent that must not change the ledger.
 

@@ -36,7 +36,8 @@ manager/             # manager files: format, Registry, Manager, owner lookup, p
 manager/builtin/     # the built-in manager files (embedded)
 cli/                 # the exported command tree; a product mounts it under its own binary
 cmd/agent-toolbed/   # thin main
-internal/fakebin/    # test isolation and fake manager programs
+internal/mise/       # the pinned mise release, its private config root, mise.lock
+internal/fakebin/    # test isolation, fake manager programs, and a fake mise
 ```
 
 The root package is named `toolbed`, not `agenttoolbed`, so a call site reads `toolbed.Open`. The import path still names the module.
@@ -47,7 +48,7 @@ Dependency direction is one way:
 cmd/agent-toolbed ──▶ cli ──▶ toolbed ──▶ manager
 ```
 
-- `manager` imports nothing from this repository.
+- `manager` and `internal/mise` import nothing from this repository. The root package uses `internal/mise`.
 - `cli` uses only the exported API of the root package and of `manager`.
 - Only the root package, `manager`, and `cli` are part of the public API. Put other code under `internal/`.
 
@@ -61,7 +62,9 @@ cmd/agent-toolbed ──▶ cli ──▶ toolbed ──▶ manager
 - Never change the PATH order of the user: the toolbed folder goes last.
 - Never run sudo. Never run an uninstall command of a manager.
 - Each command takes `--json`, `--yes`, and `--config PATH`. Each command that writes takes `--dry-run`. In the read-only mode (`AGENT_TOOLBED_READ_ONLY` or `cli.Options.ReadOnly`), each command that writes fails.
-- Exit codes: 0 on success, 1 on an error, 2 on a usage error or on a question with no terminal and no `--yes`.
+- Exit codes: 0 on success, 1 on an error, 2 on a usage error or on a question with no terminal and no `--yes`, 127 when a tool is not on this machine and nothing installed it.
+- Install only through the pinned mise (`internal/mise`) or a manager that needs no root. Never use the mise of the user PATH. Never put mise shims on PATH: a link in `<home>/bin` points to the install folder.
+- `<home>/bin/agent-toolbed` belongs to the binary or to a product. Reconcile never removes it, and never touches a file that it did not write.
 
 ## Public API
 
@@ -119,7 +122,8 @@ The library takes `Options.Logger`. When it is nil, the library uses `slog.Defau
 
 - Table-driven tests next to the code that they cover. Use `t.Parallel()` when the test has no shared mutable state.
 - Each test package has `func TestMain(m *testing.M) { fakebin.Main(m) }`. It sets a temporary `HOME` and `AGENT_TOOLBED_HOME` and an empty `PATH`.
-- A test never runs a real manager or a real harness. Fake manager programs come from `fakebin.New(t)` on a temporary PATH that the test gives in `Options.Path`. They are links to one script, because some systems check each new program file at its first run, which is slow.
+- A test never runs a real manager, a real mise, or a real harness, and never reaches the network. `fakebin.Main` sets a proxy that refuses each request; use a local `httptest` server for a download. `fakebin.Dir.Mise` makes a fake mise. The test with the build tag `live` downloads the real pinned mise; run it only by hand.
+- Fake manager programs come from `fakebin.New(t)` on a temporary PATH that the test gives in `Options.Path`. They are links to one script, because some systems check each new program file at its first run, which is slow.
 - The fake programs are sh scripts, so these tests skip on Windows. The other tests run there.
 - Golden files live in `testdata/`. Write them again with `go test -run <Test> -update`, then read the diff.
 - Run `go test -race ./...`.
