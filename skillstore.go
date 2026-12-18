@@ -103,6 +103,33 @@ func (s SkillStore) Replace(name, src string) error {
 	return s.replace(name, src, false)
 }
 
+// Remove moves the store copy to backup when backup is not empty, else
+// deletes it.
+func (s SkillStore) Remove(name, backup string) error {
+	if err := checkSkillName(name); err != nil {
+		return err
+	}
+	p := s.Path(name)
+	if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("stat %s: %w", p, err)
+	}
+	if backup == "" {
+		if err := os.RemoveAll(p); err != nil {
+			return fmt.Errorf("remove %s: %w", p, err)
+		}
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(backup), 0o700); err != nil {
+		return fmt.Errorf("make %s: %w", filepath.Dir(backup), err)
+	}
+	if err := os.Rename(p, backup); err != nil {
+		return fmt.Errorf("move %s to %s: %w", p, backup, err)
+	}
+	return nil
+}
+
 // replaceLocal copies a skill from a local harness folder. A symlink to a
 // file outside that folder is copied as a regular file.
 func (s SkillStore) replaceLocal(name, src string) error {
@@ -131,33 +158,6 @@ func (s SkillStore) replace(name, src string, allowExternal bool) error {
 	if err := replaceDir(dest, tmp); err != nil {
 		_ = os.RemoveAll(tmp) // the replace error wins
 		return err
-	}
-	return nil
-}
-
-// Remove moves the store copy to backup when backup is not empty, else
-// deletes it.
-func (s SkillStore) Remove(name, backup string) error {
-	if err := checkSkillName(name); err != nil {
-		return err
-	}
-	p := s.Path(name)
-	if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) {
-		return nil
-	} else if err != nil {
-		return fmt.Errorf("stat %s: %w", p, err)
-	}
-	if backup == "" {
-		if err := os.RemoveAll(p); err != nil {
-			return fmt.Errorf("remove %s: %w", p, err)
-		}
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(backup), 0o700); err != nil {
-		return fmt.Errorf("make %s: %w", filepath.Dir(backup), err)
-	}
-	if err := os.Rename(p, backup); err != nil {
-		return fmt.Errorf("move %s to %s: %w", p, backup, err)
 	}
 	return nil
 }
@@ -524,58 +524,69 @@ func copySkillTree(src, dst string, allowExternal bool) error {
 		if err != nil {
 			return fmt.Errorf("copy %s: %w", p, err)
 		}
-		switch {
-		case fi.Mode()&os.ModeSymlink != 0:
-			link, err := os.Readlink(p)
-			if err != nil {
-				return fmt.Errorf("copy %s: %w", p, err)
-			}
-			if err := checkLinkInside(src, p, link); err != nil {
-				if !allowExternal {
-					return err
-				}
-				targetPath := link
-				if !filepath.IsAbs(targetPath) {
-					targetPath = filepath.Join(filepath.Dir(p), targetPath)
-				}
-				tfi, starErr := os.Stat(targetPath)
-				if starErr != nil {
-					return fmt.Errorf("copy %s: %w", p, starErr)
-				}
-				if !tfi.Mode().IsRegular() {
-					return err
-				}
-				mode := os.FileMode(0o600)
-				if tfi.Mode().Perm()&0o111 != 0 {
-					mode = 0o700
-				}
-				if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-					return fmt.Errorf("copy %s: %w", p, err)
-				}
-				return copySkillFile(p, target, mode)
-			}
-			if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-				return fmt.Errorf("copy %s: %w", p, err)
-			}
-			if err := os.Symlink(link, target); err != nil {
-				return fmt.Errorf("copy %s: %w", p, err)
-			}
-			return nil
-		case fi.IsDir():
-			if err := os.MkdirAll(target, 0o700); err != nil {
-				return fmt.Errorf("copy %s: %w", p, err)
-			}
-			return nil
-		case fi.Mode().IsRegular():
-			mode := os.FileMode(0o600)
-			if fi.Mode().Perm()&0o111 != 0 {
-				mode = 0o700
-			}
-			return copySkillFile(p, target, mode)
-		default:
-			return fmt.Errorf("copy %s: unsupported file type %v", p, fi.Mode().Type())
-		}
+		return copySkillEntry(src, p, target, fi, allowExternal)
 	})
+}
+
+func copySkillEntry(src, p, target string, fi os.FileInfo, allowExternal bool) error {
+	switch {
+	case fi.Mode()&os.ModeSymlink != 0:
+		return copySkillSymlink(src, p, target, allowExternal)
+	case fi.IsDir():
+		if err := os.MkdirAll(target, 0o700); err != nil {
+			return fmt.Errorf("copy %s: %w", p, err)
+		}
+		return nil
+	case fi.Mode().IsRegular():
+		return copySkillFile(p, target, skillMode(fi.Mode()))
+	default:
+		return fmt.Errorf("copy %s: unsupported file type %v", p, fi.Mode().Type())
+	}
+}
+
+func skillMode(mode os.FileMode) os.FileMode {
+	if mode.Perm()&0o111 != 0 {
+		return 0o700
+	}
+	return 0o600
+}
+
+func copySkillSymlink(src, p, target string, allowExternal bool) error {
+	link, err := os.Readlink(p)
+	if err != nil {
+		return fmt.Errorf("copy %s: %w", p, err)
+	}
+	if err := checkLinkInside(src, p, link); err != nil {
+		if !allowExternal {
+			return err
+		}
+		return copyExternalSkillLink(p, target, link, err)
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		return fmt.Errorf("copy %s: %w", p, err)
+	}
+	if err := os.Symlink(link, target); err != nil {
+		return fmt.Errorf("copy %s: %w", p, err)
+	}
+	return nil
+}
+
+func copyExternalSkillLink(p, target, link string, outside error) error {
+	targetPath := link
+	if !filepath.IsAbs(targetPath) {
+		targetPath = filepath.Join(filepath.Dir(p), targetPath)
+	}
+	tfi, err := os.Stat(targetPath)
+	if err != nil {
+		return fmt.Errorf("copy %s: %w", p, err)
+	}
+	if !tfi.Mode().IsRegular() {
+		return outside
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		return fmt.Errorf("copy %s: %w", p, err)
+	}
+	return copySkillFile(p, target, skillMode(tfi.Mode()))
 }
 
 func checkLinkInside(root, linkPath, target string) error {

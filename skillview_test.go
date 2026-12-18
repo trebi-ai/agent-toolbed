@@ -400,31 +400,6 @@ func TestDoctorSkills(t *testing.T) {
 	})
 }
 
-func writeStoreSkill(t *testing.T, m *fakeMachine, name, text string) string {
-	t.Helper()
-	dir := filepath.Join(m.home, "skills", name)
-	m.write(filepath.Join(dir, "SKILL.md"), text)
-	return dir
-}
-
-func hasSkillProblem(rep Report, subject, text string) bool {
-	for _, f := range rep.Findings {
-		if f.Area == "skills" && f.Level == LevelProblem && f.Subject == subject && strings.Contains(f.Text, text) {
-			return true
-		}
-	}
-	return false
-}
-
-func hasSkillNote(rep Report, subject, text string) bool {
-	for _, f := range rep.Findings {
-		if f.Area == "skills" && f.Level == LevelNote && f.Subject == subject && strings.Contains(f.Text, text) {
-			return true
-		}
-	}
-	return false
-}
-
 func TestSkillListSkipsHarnessesWithoutSkillFolder(t *testing.T) {
 	t.Parallel()
 	m := newFakeMachine(t)
@@ -455,4 +430,29 @@ func TestSkillListSkipsHarnessesWithoutSkillFolder(t *testing.T) {
 		return
 	}
 	t.Fatal("report row missing")
+}
+
+func writeStoreSkill(t *testing.T, m *fakeMachine, name, text string) string {
+	t.Helper()
+	dir := filepath.Join(m.home, "skills", name)
+	m.write(filepath.Join(dir, "SKILL.md"), text)
+	return dir
+}
+
+func hasSkillProblem(rep Report, subject, text string) bool {
+	for _, f := range rep.Findings {
+		if f.Area == "skills" && f.Level == LevelProblem && f.Subject == subject && strings.Contains(f.Text, text) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasSkillNote(rep Report, subject, text string) bool {
+	for _, f := range rep.Findings {
+		if f.Area == "skills" && f.Level == LevelNote && f.Subject == subject && strings.Contains(f.Text, text) {
+			return true
+		}
+	}
+	return false
 }

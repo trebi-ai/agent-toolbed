@@ -143,24 +143,33 @@ func (b *Bed) wantBin(ctx context.Context, ms []*manager.Manager) map[string]Bin
 	return b.wantBinTools(ctx, ms, b.linkOrder(), true)
 }
 
+// selfBinTarget gives the file that the self link points to. When the
+// program runs through that link, the link path is only an argv, so the
+// target is the file the link resolves to.
+func (b *Bed) selfBinTarget() string {
+	target := b.self[0]
+	if filepath.Clean(target) != filepath.Clean(filepath.Join(b.home.Bin(), SelfCommand)) {
+		return target
+	}
+	if real, err := filepath.EvalSymlinks(target); err == nil {
+		return real
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return target
+	}
+	if real, err := filepath.EvalSymlinks(exe); err == nil {
+		return real
+	}
+	return exe
+}
+
 // wantBinTools gives the entry that each command of tools needs. withSelf
 // adds the link of the program itself.
 func (b *Bed) wantBinTools(ctx context.Context, ms []*manager.Manager, tools []Declared, withSelf bool) map[string]BinEntry {
 	want := map[string]BinEntry{}
 	if withSelf && len(b.self) > 0 && commandName(b.self[0]) == SelfCommand {
-		target := b.self[0]
-		if filepath.Clean(target) == filepath.Clean(filepath.Join(b.home.Bin(), SelfCommand)) {
-			if real, err := filepath.EvalSymlinks(target); err == nil {
-				target = real
-			} else if exe, err := os.Executable(); err == nil {
-				if real, err := filepath.EvalSymlinks(exe); err == nil {
-					target = real
-				} else {
-					target = exe
-				}
-			}
-		}
-		want[SelfCommand] = BinEntry{Command: SelfCommand, Target: target}
+		want[SelfCommand] = BinEntry{Command: SelfCommand, Target: b.selfBinTarget()}
 	}
 	for _, d := range tools {
 		if !d.Spec.HasCommands(d.Name) {
