@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -47,12 +48,12 @@ func TestOpenStoreFileBackend(t *testing.T) {
 		t.Fatalf("Load = %+v, want %+v", got, want)
 	}
 	record := filepath.Join(dir, "oauth", keyHash(key)+".json")
-	if st, err := os.Stat(record); err != nil || st.Mode().Perm() != 0o600 {
+	if st, err := os.Stat(record); err != nil || (runtime.GOOS != "windows" && st.Mode().Perm() != 0o600) {
 		t.Fatalf("record %s: %v %v", record, st, err)
 	}
 	for _, d := range []string{dir, filepath.Join(dir, "oauth")} {
 		st, err := os.Stat(d)
-		if err != nil || !st.IsDir() || st.Mode().Perm() != 0o700 {
+		if err != nil || !st.IsDir() || (runtime.GOOS != "windows" && st.Mode().Perm() != 0o700) {
 			t.Fatalf("folder %s: %v %v", d, st, err)
 		}
 	}
@@ -251,11 +252,14 @@ func TestOpenStoreBackendGone(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	data := fmt.Sprintf(`{"version":1,"backend":"keychain","service":"toolbed %s"}`, dir)
-	if err := os.WriteFile(filepath.Join(dir, "store.json"), []byte(data), 0o600); err != nil {
+	data, err := json.Marshal(storeMeta{Version: 1, Backend: BackendKeychain, Service: "toolbed " + dir})
+	if err != nil {
 		t.Fatal(err)
 	}
-	_, err := OpenStore(dir, StoreOptions{})
+	if err := os.WriteFile(filepath.Join(dir, "store.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = OpenStore(dir, StoreOptions{})
 	if !errors.Is(err, ErrBackend) {
 		t.Fatalf("err = %v, want ErrBackend", err)
 	}

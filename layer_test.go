@@ -66,11 +66,11 @@ func TestFillSpecSkills(t *testing.T) {
 	}}
 	set := Merge(yours, product)
 	got, _ := set.Lookup("x")
-	if !reflect.DeepEqual(got.Spec.Skills, yoursSkills) || got.Base != "/home/u/.toolbed" {
+	if !reflect.DeepEqual(got.Spec.Skills, yoursSkills) || got.Base != filepath.Clean("/home/u/.toolbed") {
 		t.Fatalf("x = %+v, base %q", got.Spec.Skills, got.Base)
 	}
 	got, _ = set.Lookup("y")
-	if !reflect.DeepEqual(got.Spec.Skills, productSkills) || got.Base != "/home/u/.toolbed/layers" {
+	if !reflect.DeepEqual(got.Spec.Skills, productSkills) || got.Base != filepath.Clean("/home/u/.toolbed/layers") {
 		t.Fatalf("y = %+v, base %q", got.Spec.Skills, got.Base)
 	}
 }
