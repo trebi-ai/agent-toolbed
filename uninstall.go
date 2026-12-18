@@ -7,8 +7,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/trebi-ai/agent-toolbed/harness"
+	"github.com/trebi-ai/agent-toolbed/internal/fileedit"
 )
 
 // UninstallOptions configures Uninstall. Purge also removes the home,
@@ -51,12 +54,127 @@ func (b *Bed) Uninstall(ctx context.Context, o UninstallOptions) (UninstallRepor
 	if err := b.removeHooks(ctx, dry, &rep); err != nil {
 		return rep, err
 	}
+	if err := b.removePlacedSkills(ctx, dry, &rep); err != nil {
+		return rep, err
+	}
 	if o.Purge {
 		purged, err := b.purge(dry)
+		purged.Removed = append(append([]string{}, rep.Removed...), purged.Removed...)
+		purged.Kept = append(append([]string{}, rep.Kept...), purged.Kept...)
 		purged.Hooks = rep.Hooks
 		return purged, err
 	}
 	return b.uninstallLinks(dry, rep)
+}
+
+// removePlacedSkills removes each owned skill link and each exclude block
+// that the placed record lists.
+func (b *Bed) removePlacedSkills(ctx context.Context, dry bool, rep *UninstallReport) error {
+	p, save, err := b.openPlaced(ctx, dry)
+	if err != nil {
+		return err
+	}
+	store := b.home.Skills()
+	for _, rec := range slices.Clone(p.Skills) {
+		removed, err := removePlacedSkill(rec, store, dry, rep)
+		if err != nil {
+			_ = save() // release the lock
+			return err
+		}
+		if removed {
+			p.DropSkill(rec.Link)
+		}
+	}
+	blk := fileedit.Block{Name: "skills"}
+	editor := fileedit.NewEditor(b.home.Backups(), b.env.Home, nil)
+	for _, ex := range slices.Clone(p.Excludes) {
+		if err := removeExcludeBlock(editor, blk, ex, dry); err != nil {
+			_ = save() // release the lock
+			return err
+		}
+		rep.Removed = append(rep.Removed, ex.File)
+		p.DropExclude(ex.Repo)
+	}
+	return save()
+}
+
+// removePlacedSkill removes one owned link or copy and says whether it
+// removed it.
+func removePlacedSkill(rec harness.PlacedSkill, store string, dry bool, rep *UninstallReport) (bool, error) {
+	if rec.Copy {
+		return removeSkillCopy(rec, dry, rep)
+	}
+	return removeSkillLink(rec, store, dry, rep)
+}
+
+func removeSkillCopy(rec harness.PlacedSkill, dry bool, rep *UninstallReport) (bool, error) {
+	st, err := os.Lstat(rec.Link)
+	if err != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
+		return false, nil
+	}
+	h1, err1 := SkillHash(os.DirFS(rec.Link))
+	h2, err2 := SkillHash(os.DirFS(rec.Target))
+	if err1 != nil || err2 != nil || h1 != h2 {
+		return false, nil
+	}
+	if !dry {
+		if err := os.RemoveAll(rec.Link); err != nil {
+			return false, err
+		}
+	}
+	rep.Removed = append(rep.Removed, rec.Link)
+	return true, nil
+}
+
+func removeSkillLink(rec harness.PlacedSkill, store string, dry bool, rep *UninstallReport) (bool, error) {
+	t, ok := readLinkTarget(rec.Link)
+	if !ok || !samePath(t, rec.Target) {
+		return false, nil
+	}
+	allowed := pathUnder(t, store) || (rec.Project != "" && pathUnder(t, rec.Project))
+	if !allowed {
+		return false, nil
+	}
+	if !dry {
+		if err := os.Remove(rec.Link); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return false, err
+		}
+	}
+	rep.Removed = append(rep.Removed, rec.Link)
+	return true, nil
+}
+
+func removeExcludeBlock(editor *fileedit.Editor, blk fileedit.Block, ex harness.PlacedExclude, dry bool) error {
+	if dry {
+		return nil
+	}
+	_, err := editor.Edit(ex.File, func(c []byte) ([]byte, bool, error) {
+		out, changed := blk.Remove(c)
+		return out, changed, nil
+	})
+	return err
+}
+
+func readLinkTarget(link string) (string, bool) {
+	t, err := os.Readlink(link)
+	if err != nil {
+		return "", false
+	}
+	if !filepath.IsAbs(t) {
+		t = filepath.Join(filepath.Dir(link), t)
+	}
+	return filepath.Clean(t), true
+}
+
+func pathUnder(path, root string) bool {
+	if root == "" {
+		return false
+	}
+	rel, err := filepath.Rel(absPathFor(root), absPathFor(path))
+	if err != nil || filepath.IsAbs(rel) || rel == "." {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // removeHooks removes every hook and records its status.

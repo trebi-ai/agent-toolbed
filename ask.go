@@ -33,6 +33,8 @@ const (
 	AskImport QuestionKind = "import"
 	// AskImportBase asks to add the base tools.
 	AskImportBase QuestionKind = "import_base"
+	// AskTrustRepo asks to trust the skills of a repository.
+	AskTrustRepo QuestionKind = "trust_repo"
 )
 
 // Question is one question for a person. Subject is the tool, skill, file,

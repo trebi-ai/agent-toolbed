@@ -15,6 +15,12 @@ type Facts struct {
 	userHome string
 	goos     string
 	getenv   func(string) string
+
+	// fakeFolders, fakeInstalled, and fakeDedup replace the vendor facts in
+	// tests. A nil map reads the real value.
+	fakeFolders   []SkillFolder
+	fakeInstalled map[ID]bool
+	fakeDedup     map[ID]bool
 }
 
 // SkillFolder is one folder where a harness reads skills. Own is the harness
@@ -63,6 +69,9 @@ func (f Facts) ConfigDir(id ID) string {
 
 // Installed is true when the config folder of id exists.
 func (f Facts) Installed(id ID) bool {
+	if f.fakeInstalled != nil {
+		return f.fakeInstalled[id]
+	}
 	dir := f.ConfigDir(id)
 	if dir == "" {
 		return false
@@ -93,6 +102,9 @@ func (f Facts) ProjectSkillFolders(root string) []SkillFolder { return f.skillFo
 // Dedups is true when id shows a skill name one time when two folders that it
 // reads hold that name.
 func (f Facts) Dedups(id ID) bool {
+	if f.fakeDedup != nil {
+		return f.fakeDedup[id]
+	}
 	h, ok := id.wire()
 	return ok && agentwire.SkillDedup(h)
 }
@@ -125,6 +137,18 @@ func (f Facts) MCPFile(id ID) (MCPFile, bool) {
 // skillFolders unions the skill folders of all known harnesses. Project
 // selects the folders below root.
 func (f Facts) skillFolders(root string, project bool) []SkillFolder {
+	if f.fakeFolders != nil {
+		var out []SkillFolder
+		for _, sf := range f.fakeFolders {
+			if sf.Project != project {
+				continue
+			}
+			sf.Readers = slices.Clone(sf.Readers)
+			sf.Vendor = slices.Clone(sf.Vendor)
+			out = append(out, sf)
+		}
+		return out
+	}
 	var out []SkillFolder
 	index := map[string]int{}
 	for _, id := range IDs() {

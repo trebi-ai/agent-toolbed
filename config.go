@@ -253,32 +253,11 @@ func (c *Config) SetSkill(tool string, s SkillSpec) (bool, error) {
 // after it stays as a declared name. It gives false when the part is not
 // there.
 func (c *Config) RemoveSkill(tool string) (bool, error) {
-	top := c.file.top()
-	ti := keyIndex(top, "tools")
-	if ti < 0 {
-		return false, nil
+	changed, err := c.file.removeSkill(tool)
+	if err != nil || !changed {
+		return false, err
 	}
-	tools := top.Content[ti+1]
-	if tools.Kind != yaml.MappingNode {
-		return false, nil
-	}
-	i := keyIndex(tools, tool)
-	if i < 0 {
-		return false, nil
-	}
-	entry := tools.Content[i+1]
-	if entry.Kind != yaml.MappingNode {
-		return false, nil
-	}
-	si := keyIndex(entry, "skills")
-	if si < 0 {
-		return false, nil
-	}
-	entry.Content = slices.Delete(entry.Content, si, si+2)
-	if len(entry.Content) == 0 {
-		tools.Content[i+1] = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null"}
-	}
-	return true, c.edit(func() error { return c.file.setEntry(tools, i) })
+	return true, c.edit(func() error { return nil })
 }
 
 // HasCommands is true when the entry gives commands of its own.

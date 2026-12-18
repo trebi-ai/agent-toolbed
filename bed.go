@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/trebi-ai/agent-toolbed/harness"
+	"github.com/trebi-ai/agent-toolbed/internal/fileedit"
 	"github.com/trebi-ai/agent-toolbed/internal/filelock"
 	"github.com/trebi-ai/agent-toolbed/manager"
 )
@@ -153,6 +155,8 @@ type AddOptions struct {
 // RemoveOptions configures Remove.
 type RemoveOptions struct {
 	ProjectFile bool
+	// Skills removes only the skill part and keeps the commands.
+	Skills bool
 }
 
 // Change is what Add or Remove changed, or would change with DryRun.
@@ -272,7 +276,14 @@ func Open(_ context.Context, o Options) (*Bed, error) {
 			return nil, err
 		}
 		for _, n := range rf.Needs {
-			b.needs.Tools[n] = ToolSpec{}
+			if _, ok := b.needs.Tools[n]; !ok {
+				b.needs.Tools[n] = ToolSpec{}
+			}
+		}
+		for name, spec := range rf.Tools {
+			if cur, ok := b.needs.Tools[name]; !ok || cur.Skills == nil {
+				b.needs.Tools[name] = spec
+			}
 		}
 		b.needs.Path = cmp.Or(b.needs.Path, p)
 	}
@@ -302,26 +313,7 @@ func (b *Bed) Facts() harness.Facts {
 // record and releases the lock. A dry run gives a save function that only
 // releases the lock.
 func (b *Bed) Placed(ctx context.Context) (*harness.Placed, func() error, error) {
-	l, err := filelock.Acquire(ctx, filepath.Join(b.home.Cache(), "write.lock"))
-	if err != nil {
-		return nil, nil, err
-	}
-	p, err := harness.LoadPlaced(b.home.Placed())
-	if err != nil {
-		_ = l.Release() // the load error wins
-		return nil, nil, err
-	}
-	if b.dryRun {
-		return p, func() error {
-			_ = l.Release() // a dry run changes nothing
-			return nil
-		}, nil
-	}
-	return p, func() error {
-		saveErr := p.Save()
-		_ = l.Release() // nothing to report after the save
-		return saveErr
-	}, nil
+	return b.openPlaced(ctx, b.dryRun)
 }
 
 // Managers gives the managers that this machine has. It runs the detect
@@ -403,37 +395,26 @@ func (b *Bed) Remove(ctx context.Context, name string, o RemoveOptions) (Change,
 	if err := b.writable(); err != nil {
 		return Change{}, err
 	}
+	d, _ := b.Set().Lookup(name)
+	oldEntry, hadEntry := b.lock.Entry(name)
 	var ch Change
 	err := b.change(ctx, o.ProjectFile, "", b.dryRun, func(f editable) error {
-		var err error
-		hint := b.notHere(name, o.ProjectFile)
-		ch.File = f.Path()
-		ch.Before, _ = f.Bytes() // Bytes never fails
-		if o.ProjectFile {
-			ch.Changed, err = b.repo.Remove(name)
-		} else {
-			ch.Changed, err = b.cfg.Remove(name)
-		}
-		if err != nil {
-			return err
-		}
-		if !ch.Changed {
-			return hint
-		}
-		ch.After, _ = f.Bytes() // Bytes never fails
-		if _, still := Merge(b.allLayers()...).Lookup(name); !still {
-			if e, ok := b.lock.Entry(name); ok {
-				b.lock.Delete(name)
-				ch.Lock = append(ch.Lock, LockChange{Tool: name, From: e.Version})
-			}
-		}
-		return nil
+		return b.editRemove(f, name, o, oldEntry, hadEntry, &ch)
 	})
 	if err != nil || b.dryRun {
 		return ch, err
 	}
+	if ch.Changed {
+		if err := b.removeStoredSkills(name, d, oldEntry, o.Skills); err != nil {
+			return ch, err
+		}
+	}
 	rep, err := b.Reconcile(ctx)
 	ch.Bin = &rep
+	if err == nil && ch.Changed {
+		var srep SyncReport
+		err = b.placeSkills(ctx, b.Set(), SyncOptions{}, &srep)
+	}
 	return ch, err
 }
 
@@ -663,6 +644,9 @@ func (b *Bed) allLayers() []Layer {
 		tools := map[string]ToolSpec{}
 		for _, n := range b.repo.Needs {
 			tools[n] = ToolSpec{}
+		}
+		for name, spec := range b.repo.Tools {
+			tools[name] = spec
 		}
 		out = append(out, Layer{Name: LayerRepo, Label: RepoFileName, Path: b.repo.Path(), Tools: tools})
 	}
@@ -1044,4 +1028,126 @@ func commandName(path string) string {
 func exists(p string) bool {
 	_, err := os.Lstat(p)
 	return err == nil
+}
+
+// editRemove changes the file and the lock for Remove.
+func (b *Bed) editRemove(f editable, name string, o RemoveOptions, oldEntry LockEntry, hadEntry bool, ch *Change) error {
+	hint := b.notHere(name, o.ProjectFile)
+	ch.File = f.Path()
+	ch.Before, _ = f.Bytes() // Bytes never fails
+	changed, err := b.removePart(f, name, o)
+	if err != nil {
+		return err
+	}
+	ch.Changed = changed
+	if !changed {
+		return hint
+	}
+	ch.After, _ = f.Bytes() // Bytes never fails
+	if o.Skills {
+		clearLockSkills(b.lock, name, oldEntry, hadEntry)
+		return nil
+	}
+	b.dropLockIfUnused(name, ch)
+	return nil
+}
+
+func (b *Bed) removePart(f editable, name string, o RemoveOptions) (bool, error) {
+	if o.Skills {
+		if rf, ok := f.(*RepoFile); ok {
+			return rf.RemoveSkill(name)
+		}
+		return b.cfg.RemoveSkill(name)
+	}
+	if o.ProjectFile {
+		return b.repo.Remove(name)
+	}
+	return b.cfg.Remove(name)
+}
+
+func clearLockSkills(lock *Lock, name string, oldEntry LockEntry, hadEntry bool) {
+	if !hadEntry || len(oldEntry.Skills) == 0 {
+		return
+	}
+	e := oldEntry
+	e.Skills = nil
+	lock.Set(name, e)
+}
+
+func (b *Bed) dropLockIfUnused(name string, ch *Change) {
+	if _, still := Merge(b.allLayers()...).Lookup(name); still {
+		return
+	}
+	if e, ok := b.lock.Entry(name); ok {
+		b.lock.Delete(name)
+		ch.Lock = append(ch.Lock, LockChange{Tool: name, From: e.Version})
+	}
+}
+
+// removeStoredSkills removes the store copies when the tool leaves the
+// layers or loses its skill part.
+func (b *Bed) removeStoredSkills(name string, d Declared, oldEntry LockEntry, skillsOnly bool) error {
+	if skillsOnly {
+		return b.removeToolSkills(name, d, oldEntry, true)
+	}
+	if _, still := b.lock.Entry(name); still {
+		return nil
+	}
+	return b.removeToolSkills(name, d, oldEntry, false)
+}
+
+// openPlaced opens the record under the write lock. With dry true the save
+// func only releases the lock. It gives a save func that saves and releases.
+func (b *Bed) openPlaced(ctx context.Context, dry bool) (*harness.Placed, func() error, error) {
+	l, err := filelock.Acquire(ctx, filepath.Join(b.home.Cache(), "write.lock"))
+	if err != nil {
+		return nil, nil, err
+	}
+	p, err := harness.LoadPlaced(b.home.Placed())
+	if err != nil {
+		_ = l.Release() // the load error wins
+		return nil, nil, err
+	}
+	if dry {
+		return p, func() error {
+			_ = l.Release() // a dry run changes nothing
+			return nil
+		}, nil
+	}
+	return p, func() error {
+		saveErr := p.Save()
+		_ = l.Release() // nothing to report after the save
+		return saveErr
+	}, nil
+}
+
+// removeToolSkills moves an own skill copy to the backups, or deletes the
+// store copy of a source. With skillsOnly it does this for the skills part
+// of a tool that still has commands.
+func (b *Bed) removeToolSkills(name string, d Declared, e LockEntry, skillsOnly bool) error {
+	store := b.SkillStore()
+	names := slices.Sorted(maps.Keys(e.Skills))
+	if len(names) == 0 && d.Spec.Skills != nil && d.Spec.Skills.Kind() == SkillOwn {
+		names = []string{name}
+	}
+	own := d.Spec.Skills != nil && d.Spec.Skills.Kind() == SkillOwn
+	for _, n := range names {
+		if !store.Has(n) {
+			continue
+		}
+		if own {
+			dest := filepath.Join(b.home.Backups(), time.Now().Format(fileedit.BackupStamp), "skills", name)
+			if _, err := os.Lstat(dest); err == nil {
+				dest = filepath.Join(dest, n)
+			}
+			if err := store.Remove(n, dest); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := store.Remove(n, ""); err != nil {
+			return err
+		}
+	}
+	return nil
 }

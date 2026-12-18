@@ -31,6 +31,7 @@ type PlacedSkill struct {
 	Tool    string `json:"tool"`
 	Skill   string `json:"skill"`
 	Project string `json:"project,omitempty"`
+	Copy    bool   `json:"copy,omitempty"`
 }
 
 // PlacedMCP is one MCP entry that the tool wrote into a harness config.

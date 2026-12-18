@@ -71,8 +71,8 @@ cmd/toolbed ──▶ cli ──▶ toolbed ──▶ manager
 
 ## Rules for files and the machine
 
-- Write no file outside the home, except the repository file (`--project-file`), the shell files, the harness configs of the hook commands, the state folders that `state unpack` writes, and the file of `state pack -o`. Make a backup in `<home>/backups/<time>/` before each change of a shell file, a harness config, or a file of a state folder.
-- No local path goes into the config or the lock. A path differs between machines. An `include:` path can be a `~/` path, a relative path, `set:<name>`, or an absolute path. An absolute path gives a doctor note.
+- Write no file outside the home, except the repository file (`--project-file`), the shell files, the harness configs of the hook commands, the state folders that `state unpack` writes, and the file of `state pack -o`. toolbed also writes links in the skill folders of the harnesses and of the repository of the work folder, and the marked block of `.git/info/exclude` with a backup. It changes and removes only the links that `cache/placed.json` lists. Make a backup in `<home>/backups/<time>/` before each change of a shell file, a harness config, an exclude file, or a file of a state folder.
+- No local path goes into the config or the lock. A path differs between machines. The exceptions are a `local:` skill source with `~/` in the yours layer, an absolute path in a product layer, and a `./` path in a repository file. An `include:` path can be a `~/` path, a relative path, `set:<name>`, or an absolute path. An absolute path gives a doctor note.
 - `add`, `remove`, and `import` edit the text of the YAML file by entry, so the comments, the blank lines, and the order of the user stay.
 - Each read-change-write of the config or the lock holds the advisory lock `<home>/cache/write.lock`, and reads the files again under it.
 - `<home>/cache/placed.json` records each entry that toolbed writes outside its home. A link whose target is in `<home>/skills` is owned even with no record.

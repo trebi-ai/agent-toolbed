@@ -8,10 +8,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/trebi-ai/agent-toolbed/harness"
 
 	"github.com/trebi-ai/agent-toolbed/internal/fakebin"
 )
@@ -568,6 +571,369 @@ func TestSyncSkillClash(t *testing.T) {
 	}
 }
 
+func TestSyncPlacesSkills(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	installHarnesses(t, m, harness.Claude, harness.Codex, harness.OpenCode, harness.OMP)
+	writeLocalSkill(t, m, "humanizer", "# Humanizer\n")
+	m.write(filepath.Join(m.home, "toolbed.yaml"), localSkillConfig(""))
+	rep, err := m.open(Options{}).Sync(t.Context(), SyncOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := filepath.Join(m.home, "skills", "humanizer")
+	claudeLink := filepath.Join(m.user, ".claude", "skills", "humanizer")
+	codexLink := filepath.Join(m.user, ".codex", "skills", "humanizer")
+	if got := readLink(t, claudeLink); got != store {
+		t.Fatalf("claude link = %q, want %q", got, store)
+	}
+	if got := readLink(t, codexLink); got != store {
+		t.Fatalf("codex link = %q, want %q", got, store)
+	}
+	if _, err := os.Lstat(filepath.Join(m.user, ".agents", "skills", "humanizer")); !os.IsNotExist(err) {
+		t.Fatalf("the shared agents folder has the skill: %v", err)
+	}
+	p, err := harness.LoadPlaced(filepath.Join(m.home, "cache", "placed.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Skills) != 2 {
+		t.Fatalf("placed = %+v", p.Skills)
+	}
+	for _, link := range []string{claudeLink, codexLink} {
+		if _, ok := p.Skill(link); !ok {
+			t.Fatalf("placed misses %s: %+v", link, p.Skills)
+		}
+	}
+	if r := findSkillResult(t, rep, "humanizer"); len(r.Links) != 2 {
+		t.Fatalf("result links = %+v", r.Links)
+	}
+}
+
+func TestSyncSkillYoursWins(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	installHarnesses(t, m, harness.Claude, harness.Codex, harness.OpenCode, harness.OMP)
+	writeLocalSkill(t, m, "humanizer", "# Humanizer\n")
+	mine := filepath.Join(m.user, ".claude", "skills", "humanizer")
+	m.write(filepath.Join(mine, "SKILL.md"), "# Mine\n")
+	m.write(filepath.Join(m.home, "toolbed.yaml"), localSkillConfig(""))
+	rep, err := m.open(Options{}).Sync(t.Context(), SyncOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Lstat(mine); err != nil || st.Mode()&os.ModeSymlink != 0 {
+		t.Fatalf("the user folder changed: %v %v", st, err)
+	}
+	if got := readFile(t, filepath.Join(mine, "SKILL.md")); got != "# Mine\n" {
+		t.Fatalf("the user folder = %q", got)
+	}
+	if _, err := os.Lstat(filepath.Join(m.user, ".claude", "skills", "humanizer", "SKILL.md")); err != nil {
+		t.Fatal(err)
+	}
+	codexLink := filepath.Join(m.user, ".codex", "skills", "humanizer")
+	if got := readLink(t, codexLink); got != filepath.Join(m.home, "skills", "humanizer") {
+		t.Fatalf("codex link = %q", got)
+	}
+	found := false
+	for _, n := range rep.SkillNotes {
+		if n.Kind == harness.NoteYours && n.Skill == "humanizer" && slices.Contains(n.Harnesses, harness.Claude) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("notes = %+v", rep.SkillNotes)
+	}
+}
+
+func TestSyncSkillVariant(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	installHarnesses(t, m, harness.Claude, harness.Codex, harness.OpenCode, harness.OMP)
+	writeLocalSkill(t, m, "humanizer", "# Humanizer\n")
+	variantDir := filepath.Join(m.home, "skills", "humanizer@codex")
+	m.write(filepath.Join(variantDir, "SKILL.md"), "# Variant\n")
+	m.write(filepath.Join(m.home, "toolbed.yaml"), localSkillConfig("      for: {codex: \"humanizer@codex\"}\n"))
+	if _, err := m.open(Options{}).Sync(t.Context(), SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := readLink(t, filepath.Join(m.user, ".claude", "skills", "humanizer")), filepath.Join(m.home, "skills", "humanizer"); got != want {
+		t.Fatalf("claude link = %q, want %q", got, want)
+	}
+	if got, want := readLink(t, filepath.Join(m.user, ".codex", "skills", "humanizer")), variantDir; got != want {
+		t.Fatalf("codex link = %q, want %q", got, want)
+	}
+}
+
+func TestSyncSkillHarnessesFilter(t *testing.T) {
+	t.Parallel()
+	t.Run("harnesses of the spec", func(t *testing.T) {
+		t.Parallel()
+		m := newFakeMachine(t)
+		installHarnesses(t, m, harness.Claude, harness.Codex, harness.Grok)
+		writeLocalSkill(t, m, "humanizer", "# Humanizer\n")
+		m.write(filepath.Join(m.home, "toolbed.yaml"),
+			"version: 1\ntools:\n  humanizer:\n    skills:\n      from: \"local:~/notes/skills/humanizer\"\n      harnesses: [grok]\n")
+		if _, err := m.open(Options{}).Sync(t.Context(), SyncOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(filepath.Join(m.user, ".grok", "skills", "humanizer")); err != nil {
+			t.Fatalf("grok link: %v", err)
+		}
+		for _, p := range []string{
+			filepath.Join(m.user, ".claude", "skills", "humanizer"),
+			filepath.Join(m.user, ".codex", "skills", "humanizer"),
+		} {
+			if _, err := os.Lstat(p); !os.IsNotExist(err) {
+				t.Fatalf("%s exists: %v", p, err)
+			}
+		}
+	})
+	t.Run("sync option", func(t *testing.T) {
+		t.Parallel()
+		m := newFakeMachine(t)
+		installHarnesses(t, m, harness.Claude, harness.Codex)
+		writeLocalSkill(t, m, "humanizer", "# Humanizer\n")
+		m.write(filepath.Join(m.home, "toolbed.yaml"), localSkillConfig(""))
+		if _, err := m.open(Options{}).Sync(t.Context(), SyncOptions{Harnesses: []harness.ID{harness.Codex}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(filepath.Join(m.user, ".codex", "skills", "humanizer")); err != nil {
+			t.Fatalf("codex link: %v", err)
+		}
+		if _, err := os.Lstat(filepath.Join(m.user, ".claude", "skills", "humanizer")); !os.IsNotExist(err) {
+			t.Fatalf("claude link exists: %v", err)
+		}
+	})
+}
+
+func TestSyncSkillMovesWhenHarnessAdded(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	installHarnesses(t, m, harness.Claude)
+	writeLocalSkill(t, m, "humanizer", "# Humanizer\n")
+	m.write(filepath.Join(m.home, "toolbed.yaml"),
+		"version: 1\ntools:\n  humanizer:\n    skills:\n      from: \"local:~/notes/skills/humanizer\"\n      harnesses: [claude]\n")
+	if _, err := m.open(Options{}).Sync(t.Context(), SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(m.user, ".claude", "skills", "humanizer")
+	if _, err := os.Lstat(link); err != nil {
+		t.Fatalf("the first link: %v", err)
+	}
+	installHarnesses(t, m, harness.OpenCode)
+	rep, err := m.open(Options{}).Sync(t.Context(), SyncOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(link); !os.IsNotExist(err) {
+		t.Fatalf("the old owned link stays: %v", err)
+	}
+	found := false
+	for _, n := range rep.SkillNotes {
+		if n.Kind == harness.NoteNoCover && slices.Contains(n.Harnesses, harness.Claude) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("notes = %+v", rep.SkillNotes)
+	}
+}
+
+func TestSyncProjectSkillTrustAsk(t *testing.T) {
+	t.Parallel()
+	m, r := projectMachine(t)
+	asker := &noAsker{}
+	if _, err := m.open(Options{WorkDir: r, Asker: asker}).Sync(t.Context(), SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if asker.q.Kind != AskTrustRepo {
+		t.Fatalf("question = %+v, want AskTrustRepo", asker.q)
+	}
+	link := filepath.Join(r, ".claude", "skills", "notes")
+	if _, err := os.Lstat(link); !os.IsNotExist(err) {
+		t.Fatalf("a refused trust made a link: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(m.home, "trust.json")); !os.IsNotExist(err) {
+		t.Fatalf("a refused trust wrote trust.json: %v", err)
+	}
+	rep, err := m.open(Options{WorkDir: r, Asker: &noAsker{}}).Sync(t.Context(), SyncOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantNote := "this repository asks for 1 skills. Run: toolbed trust"
+	found := false
+	for _, n := range rep.SkillNotes {
+		if n.Text == wantNote {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("notes = %+v, want %q", rep.SkillNotes, wantNote)
+	}
+	if _, err := m.open(Options{WorkDir: r, Asker: yesAsker{}}).Sync(t.Context(), SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, folder := range []string{".claude", ".agents"} {
+		l := filepath.Join(r, folder, "skills", "notes")
+		if got, want := readLink(t, l), filepath.Join(r, "skills", "notes"); got != want {
+			t.Fatalf("%s link = %q, want %q", folder, got, want)
+		}
+	}
+	tr, err := LoadTrust(filepath.Join(m.home, "trust.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !tr.Allows(r, "notes", "local:./skills/notes") {
+		t.Fatal("the trust record misses the skill")
+	}
+	exclude := readFile(t, filepath.Join(r, ".git", "info", "exclude"))
+	for _, want := range []string{"# >>> toolbed skills >>>", "/.claude/skills/notes", "/.agents/skills/notes"} {
+		if !strings.Contains(exclude, want) {
+			t.Fatalf("exclude = %q, want %q", exclude, want)
+		}
+	}
+	placed, err := harness.LoadPlaced(filepath.Join(m.home, "cache", "placed.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(placed.Excludes) != 1 || placed.Excludes[0].File != filepath.Join(r, ".git", "info", "exclude") {
+		t.Fatalf("placed excludes = %+v", placed.Excludes)
+	}
+}
+
+func TestSyncProjectSkillNoTerminal(t *testing.T) {
+	t.Parallel()
+	m, r := projectMachine(t)
+	rep, err := m.open(Options{WorkDir: r}).Sync(t.Context(), SyncOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(r, ".claude", "skills", "notes")); !os.IsNotExist(err) {
+		t.Fatalf("a link exists without a terminal: %v", err)
+	}
+	if len(rep.SkillNotes) == 0 {
+		t.Fatal("no note for the untrusted repository")
+	}
+}
+
+func TestSyncProjectSkillNewSourceAsksAgain(t *testing.T) {
+	t.Parallel()
+	m, r := projectMachine(t)
+	m.write(filepath.Join(r, "b", "notes", "SKILL.md"), "# Notes 2\n")
+	if _, err := m.open(Options{WorkDir: r, Asker: yesAsker{}}).Sync(t.Context(), SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(r, ".claude", "skills", "notes")); err != nil {
+		t.Fatal(err)
+	}
+	m.write(filepath.Join(r, RepoFileName), `tools:
+  notes:
+    skills: {from: "local:./b/notes"}
+`)
+	asker := &noAsker{}
+	if _, err := m.open(Options{WorkDir: r, Asker: asker}).Sync(t.Context(), SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if asker.q.Kind != AskTrustRepo {
+		t.Fatalf("question = %+v, want AskTrustRepo", asker.q)
+	}
+	if _, err := os.Lstat(filepath.Join(r, ".claude", "skills", "notes")); !os.IsNotExist(err) {
+		t.Fatalf("the old link stays after a new source is refused: %v", err)
+	}
+	if _, err := m.open(Options{WorkDir: r, Asker: yesAsker{}}).Sync(t.Context(), SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := readLink(t, filepath.Join(r, ".claude", "skills", "notes")), filepath.Join(r, "b", "notes"); got != want {
+		t.Fatalf("link = %q, want %q", got, want)
+	}
+}
+
+func TestExcludeWorktree(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	installHarnesses(t, m, harness.Claude)
+	mainGit := filepath.Join(m.user, "main", ".git")
+	wtGit := filepath.Join(mainGit, "worktrees", "wt")
+	m.write(filepath.Join(wtGit, "commondir"), "../..\n")
+	root := filepath.Join(m.user, "src", "wt")
+	m.write(filepath.Join(root, ".git"), "gitdir: "+wtGit+"\n")
+	m.write(filepath.Join(root, RepoFileName), `tools:
+  notes:
+    skills: {from: "local:./skills/notes"}
+`)
+	m.write(filepath.Join(root, "skills", "notes", "SKILL.md"), "# Notes\n")
+	if _, err := m.open(Options{WorkDir: root, Asker: yesAsker{}}).Sync(t.Context(), SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	exclude := filepath.Join(mainGit, "info", "exclude")
+	text := readFile(t, exclude)
+	if !strings.Contains(text, "/.claude/skills/notes") {
+		t.Fatalf("worktree exclude = %q", text)
+	}
+	placed, err := harness.LoadPlaced(filepath.Join(m.home, "cache", "placed.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(placed.Excludes) != 1 || placed.Excludes[0].File != exclude || placed.Excludes[0].Repo != root {
+		t.Fatalf("placed excludes = %+v", placed.Excludes)
+	}
+}
+
+func TestSkillsNoRealHome(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	installHarnesses(t, m, harness.Claude, harness.Codex)
+	writeLocalSkill(t, m, "user-skill", "# User\n")
+	m.write(filepath.Join(m.home, "toolbed.yaml"),
+		"version: 1\ntools:\n  user-tool:\n    skills:\n      from: \"local:~/notes/skills/user-skill\"\n")
+	r := m.repo()
+	m.write(filepath.Join(r, RepoFileName), `tools:
+  repo-tool:
+    skills: {from: "local:./skills/repo-skill"}
+`)
+	m.write(filepath.Join(r, "skills", "repo-skill", "SKILL.md"), "# Repo\n")
+	rep, err := m.open(Options{WorkDir: r, Asker: yesAsker{}}).Sync(t.Context(), SyncOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inside := func(p string) bool {
+		rel, err := filepath.Rel(m.root, p)
+		return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	}
+	for _, r := range rep.Skills {
+		for _, l := range r.Links {
+			if !inside(l.Link) || !inside(l.Target) {
+				t.Errorf("result link outside the temp folders: %+v", l)
+			}
+		}
+	}
+	if len(rep.SkillNotes) > 0 {
+		for _, n := range rep.SkillNotes {
+			if n.Path != "" && !inside(n.Path) {
+				t.Errorf("note path outside the temp folders: %+v", n)
+			}
+		}
+	}
+	placed, err := harness.LoadPlaced(filepath.Join(m.home, "cache", "placed.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(placed.Skills) == 0 {
+		t.Fatal("no placed skill links")
+	}
+	for _, s := range placed.Skills {
+		if !inside(s.Link) || !inside(s.Target) || (s.Project != "" && !inside(s.Project)) {
+			t.Errorf("placed skill outside the temp folders: %+v", s)
+		}
+	}
+	for _, e := range placed.Excludes {
+		if !inside(e.Repo) || !inside(e.File) {
+			t.Errorf("placed exclude outside the temp folders: %+v", e)
+		}
+	}
+}
+
 func newSkillMachine(t *testing.T) (*fakeMachine, *fakebin.Dir) {
 	t.Helper()
 	m := newFakeMachine(t)
@@ -642,4 +1008,69 @@ func equalMap(a, b map[string]string) bool {
 		}
 	}
 	return true
+}
+
+func installHarnesses(t *testing.T, m *fakeMachine, ids ...harness.ID) {
+	t.Helper()
+	dirs := map[harness.ID]string{
+		harness.Claude:   filepath.Join(m.user, ".claude"),
+		harness.Codex:    filepath.Join(m.user, ".codex"),
+		harness.OpenCode: filepath.Join(m.user, ".config", "opencode"),
+		harness.OMP:      filepath.Join(m.user, ".omp", "agent"),
+		harness.Grok:     filepath.Join(m.user, ".grok"),
+		harness.Pi:       filepath.Join(m.user, ".pi", "agent"),
+		harness.Cursor:   filepath.Join(m.user, ".cursor"),
+	}
+	for _, id := range ids {
+		d, ok := dirs[id]
+		if !ok {
+			t.Fatalf("no folder for %s", id)
+		}
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func localSkillConfig(extra string) string {
+	return "version: 1\ntools:\n  humanizer:\n    skills:\n      from: \"local:~/notes/skills/humanizer\"\n" + extra
+}
+
+func writeLocalSkill(t *testing.T, m *fakeMachine, name, text string) string {
+	t.Helper()
+	dir := filepath.Join(m.user, "notes", "skills", name)
+	m.write(filepath.Join(dir, "SKILL.md"), text)
+	return dir
+}
+
+func readLink(t *testing.T, p string) string {
+	t.Helper()
+	st, err := os.Lstat(p)
+	if err != nil {
+		t.Fatalf("lstat %s: %v", p, err)
+	}
+	if st.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("%s is not a symlink", p)
+	}
+	target, err := os.Readlink(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(p), target)
+	}
+	return filepath.Clean(target)
+}
+
+func projectMachine(t *testing.T) (*fakeMachine, string) {
+	t.Helper()
+	m := newFakeMachine(t)
+	installHarnesses(t, m, harness.Claude, harness.Codex)
+	r := m.repo()
+	m.write(filepath.Join(r, RepoFileName), `tools:
+  notes:
+    skills: {from: "local:./skills/notes"}
+`)
+	m.write(filepath.Join(r, "skills", "notes", "SKILL.md"), "# Notes\n")
+	return m, r
 }

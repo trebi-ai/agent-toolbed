@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -225,4 +226,35 @@ func writeFileMode(path string, data []byte, mode os.FileMode) error {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil
+}
+
+// removeSkill removes the skills part of a tool entry in the tools mapping.
+// It gives false when the part is not there.
+func (f *yamlFile) removeSkill(tool string) (bool, error) {
+	top := f.top()
+	ti := keyIndex(top, "tools")
+	if ti < 0 {
+		return false, nil
+	}
+	tools := top.Content[ti+1]
+	if tools.Kind != yaml.MappingNode {
+		return false, nil
+	}
+	i := keyIndex(tools, tool)
+	if i < 0 {
+		return false, nil
+	}
+	entry := tools.Content[i+1]
+	if entry.Kind != yaml.MappingNode {
+		return false, nil
+	}
+	si := keyIndex(entry, "skills")
+	if si < 0 {
+		return false, nil
+	}
+	entry.Content = slices.Delete(entry.Content, si, si+2)
+	if len(entry.Content) == 0 {
+		tools.Content[i+1] = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null"}
+	}
+	return true, f.setEntry(tools, i)
 }

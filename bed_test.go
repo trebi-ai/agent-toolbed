@@ -440,6 +440,91 @@ func TestNeedsNamesInConfig(t *testing.T) {
 	}
 }
 
+func TestRemoveToolSkillLinks(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	installHarnesses(t, m, harness.Claude, harness.Codex)
+	m.write(filepath.Join(m.home, "toolbed.yaml"), "version: 1\ntools:\n  report-style:\n    skills: own\n")
+	m.write(filepath.Join(m.home, "skills", "report-style", "SKILL.md"), "# Own\n")
+	if _, err := m.open(Options{}).Sync(t.Context(), SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	claudeLink := filepath.Join(m.user, ".claude", "skills", "report-style")
+	codexLink := filepath.Join(m.user, ".codex", "skills", "report-style")
+	if _, err := os.Lstat(claudeLink); err != nil {
+		t.Fatal(err)
+	}
+	userDir := filepath.Join(m.user, ".agents", "skills", "report-style")
+	m.write(filepath.Join(userDir, "SKILL.md"), "# User\n")
+	ch, err := m.open(Options{}).Remove(t.Context(), "report-style", RemoveOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ch.Changed {
+		t.Fatal("Remove changed nothing")
+	}
+	for _, p := range []string{claudeLink, codexLink} {
+		if _, err := os.Lstat(p); !os.IsNotExist(err) {
+			t.Fatalf("the link %s stays: %v", p, err)
+		}
+	}
+	if got := readFile(t, filepath.Join(userDir, "SKILL.md")); got != "# User\n" {
+		t.Fatalf("the user entry = %q", got)
+	}
+	backups, err := filepath.Glob(filepath.Join(m.home, "backups", "*", "skills", "report-style", "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(backups) != 1 {
+		t.Fatalf("own copy backups = %v", backups)
+	}
+	if _, err := os.Lstat(filepath.Join(m.home, "skills", "report-style")); !os.IsNotExist(err) {
+		t.Fatalf("the own store copy stays: %v", err)
+	}
+}
+
+func TestRemoveSkillsOnly(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	installHarnesses(t, m, harness.Claude)
+	m.write(filepath.Join(m.home, "toolbed.yaml"), `version: 1
+tools:
+  jq:
+    from: system
+    skills: {from: "local:~/notes/skills/notes"}
+`)
+	m.write(filepath.Join(m.home, "toolbed.lock"), "version: 1\ntools:\n  jq:\n    version: 1.7.1\n    bins: [jq]\n")
+	m.write(filepath.Join(m.user, "notes", "skills", "notes", "SKILL.md"), "# Notes\n")
+	if _, err := m.open(Options{}).Sync(t.Context(), SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(m.user, ".claude", "skills", "notes")
+	if _, err := os.Lstat(link); err != nil {
+		t.Fatal(err)
+	}
+	ch, err := m.open(Options{}).Remove(t.Context(), "jq", RemoveOptions{Skills: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ch.Changed {
+		t.Fatal("Remove Skills changed nothing")
+	}
+	text := readFile(t, filepath.Join(m.home, "toolbed.yaml"))
+	if !strings.Contains(text, "jq:") || !strings.Contains(text, "from: system") || strings.Contains(text, "skills:") {
+		t.Fatalf("config after Remove --skills:\n%s", text)
+	}
+	if _, err := os.Lstat(link); !os.IsNotExist(err) {
+		t.Fatalf("the skill link stays: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(m.home, "skills", "notes")); !os.IsNotExist(err) {
+		t.Fatalf("the store copy stays: %v", err)
+	}
+	d, ok := m.open(Options{}).Set().Lookup("jq")
+	if !ok || d.Spec.Skills != nil || d.Spec.From != "system" {
+		t.Fatalf("jq after Remove --skills = %+v, %v", d, ok)
+	}
+}
+
 func newFakeMachine(t *testing.T) *fakeMachine {
 	t.Helper()
 	root := t.TempDir()

@@ -32,6 +32,8 @@ const (
 	EventWarn     EventKind = "warn"
 	// EventSkillChanged is a new hash of an own or local skill copy.
 	EventSkillChanged EventKind = "skill_changed"
+	// EventSkillPlaced is a change of the skill links of a harness.
+	EventSkillPlaced EventKind = "skill_placed"
 )
 
 // Event is one line of progress from a Bed command. Command is the name of

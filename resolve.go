@@ -68,11 +68,12 @@ type Result struct {
 
 // SyncReport is the outcome of Sync.
 type SyncReport struct {
-	Results     []Result      `json:"results"`
-	LockChanged bool          `json:"lock_changed"`
-	Warnings    []string      `json:"warnings,omitempty"`
-	Bin         BinReport     `json:"bin"`
-	Skills      []SkillResult `json:"skills,omitempty"`
+	Results     []Result            `json:"results"`
+	LockChanged bool                `json:"lock_changed"`
+	Warnings    []string            `json:"warnings,omitempty"`
+	Bin         BinReport           `json:"bin"`
+	Skills      []SkillResult       `json:"skills,omitempty"`
+	SkillNotes  []harness.SkillNote `json:"skill_notes,omitempty"`
 }
 
 const (
