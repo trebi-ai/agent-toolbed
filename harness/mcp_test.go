@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -48,7 +49,13 @@ func TestMCPApplyClaude(t *testing.T) {
 	if err := placed.Save(); err != nil {
 		t.Fatal(err)
 	}
-	placedBytes := strings.ReplaceAll(readTestFile(t, placed.Path()), home, "$HOME")
+	quoted, err := json.Marshal(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	escapedHome := string(quoted[1 : len(quoted)-1])
+	placedBytes := strings.ReplaceAll(readTestFile(t, placed.Path()), escapedHome, "$HOME")
+	placedBytes = strings.ReplaceAll(placedBytes, `\\.claude.json`, "/.claude.json")
 	golden(t, filepath.Join("mcp", "claude.placed.json"), []byte(placedBytes))
 	ps, err = cfg.Apply(t.Context(), mcpTestWant())
 	if err != nil {
