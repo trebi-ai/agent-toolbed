@@ -43,6 +43,10 @@ const (
 	AskOpenBrowser QuestionKind = "open_browser"
 	// AskAppSecret asks for the client secret of an own app.
 	AskAppSecret QuestionKind = "app_secret"
+	// AskAllowSet asks before a set is added.
+	AskAllowSet QuestionKind = "allow_set"
+	// AskReplaceSet asks before a set replaces another folder of the same name.
+	AskReplaceSet QuestionKind = "replace_set"
 )
 
 // Question is one question for a person. Subject is the tool, skill, file,

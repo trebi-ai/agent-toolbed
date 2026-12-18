@@ -192,8 +192,11 @@ func drySkillResults(d Declared, e LockEntry) []SkillResult {
 }
 
 func followReason(k SkillKind) string {
-	if k == SkillOwn {
+	switch k {
+	case SkillOwn:
 		return "the own copy changed"
+	case SkillSet:
+		return "the set copy changed"
 	}
 	return "the local folder changed"
 }
@@ -217,7 +220,7 @@ func (b *Bed) applySkill(ctx context.Context, d Declared, e *LockEntry, f fetche
 		res, changed = b.skillNew(e, f, res)
 	case old.SHA256 == f.hash:
 		res, changed = b.skillSame(e, f, kind, old, res)
-	case kind == SkillOwn || kind == SkillLocal:
+	case kind == SkillOwn || kind == SkillLocal || kind == SkillSet:
 		res, changed = b.skillFollow(e, f, res)
 	default:
 		res = b.skillChanged(ctx, d, e, f, old, res, st)

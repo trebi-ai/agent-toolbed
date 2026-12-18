@@ -50,6 +50,8 @@ var commandMethods = map[string]string{
 	"which skill":  "WhichSkill",
 	"diff":         "SkillDiff",
 	"trust":        "TrustRepo",
+	"add <set>":    "AddSet",
+	"remove set:":  "RemoveSet",
 }
 
 func TestCommandParity(t *testing.T) {
@@ -96,10 +98,17 @@ func TestCommandParity(t *testing.T) {
 		}
 	}
 	walk("", root.Commands)
-	for path := range commandMethods {
-		if !seen[path] {
-			t.Errorf("commandMethods has %q, which is no command", path)
+	for path, method := range commandMethods {
+		if seen[path] {
+			continue
 		}
+		if path == "add <set>" || path == "remove set:" {
+			if _, ok := bedType.MethodByName(method); !ok {
+				t.Errorf("%s: Bed has no method %s", path, method)
+			}
+			continue
+		}
+		t.Errorf("commandMethods has %q, which is no command", path)
 	}
 }
 

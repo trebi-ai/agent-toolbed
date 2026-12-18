@@ -17,6 +17,7 @@ Before you use `toolbed`, run the command for the task and follow its output. Do
 | Managers and manager files | `toolbed skills toolbed/MANAGERS.md` |
 | A missing tool | `toolbed skills toolbed/MISSING.md` |
 | Move tools and state | `toolbed skills toolbed/MOVE.md` |
+| Send and receive a set of tools | `toolbed skills toolbed/SETS.md` |
 | Skills | `toolbed skills toolbed/SKILLS.md` |
 | Version mismatches and pin | `toolbed skills toolbed/VERSIONS.md` |
 

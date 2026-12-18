@@ -36,6 +36,10 @@ const (
 	EventSkillPlaced EventKind = "skill_placed"
 	// EventSetExport is a set written by export.
 	EventSetExport EventKind = "set_export"
+	// EventSetAdd is a set added by add.
+	EventSetAdd EventKind = "set_add"
+	// EventSetRemove is a set removed by remove.
+	EventSetRemove EventKind = "set_remove"
 	// EventLoginStart is a started login of a tool.
 	EventLoginStart EventKind = "login_start"
 	// EventLoginDone is a finished login of a tool.

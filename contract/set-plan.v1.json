@@ -1,0 +1,49 @@
+{
+  "name": "web-researcher",
+  "origin": "a file",
+  "sha256": "sha256:5c1e9a5c1e9a5c1e9a5c1e9a5c1e9a5c1e9a5c1e9a5c1e9a5c1e9a5c1e9a5c1e",
+  "tools": [
+    {
+      "name": "gh",
+      "have": true,
+      "version": "2.102.0",
+      "source": "github:cli/cli"
+    },
+    {
+      "name": "jq",
+      "have": true,
+      "version": "1.7.1",
+      "source": "github:jqlang/jq"
+    },
+    {
+      "name": "playwright-mcp",
+      "have": false,
+      "version": "0.0.41",
+      "source": "npm:@playwright/mcp",
+      "action": "install"
+    }
+  ],
+  "skills": [
+    {
+      "tool": "report-style",
+      "name": "report-style",
+      "travel": "copy",
+      "copy": {
+        "name": "report-style",
+        "files": 3,
+        "bytes": 14336
+      }
+    },
+    {
+      "tool": "playwright-mcp",
+      "name": "playwright-mcp",
+      "travel": "command"
+    }
+  ],
+  "mcp": [
+    "playwright-mcp"
+  ],
+  "logins": [
+    "playwright-mcp"
+  ]
+}

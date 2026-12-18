@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -161,7 +162,7 @@ func TestAddDirLinkOutside(t *testing.T) {
 	}
 }
 
-func spTestReadTar(t *testing.T, data []byte) []spTestEntry {
+func spTestReadTar(t *testing.T, data []byte) []spTestEntry { //nolint:funcorder // test helper
 	t.Helper()
 	gz, err := gzip.NewReader(bytes.NewReader(data))
 	if err != nil {
@@ -184,6 +185,178 @@ func spTestReadTar(t *testing.T, data []byte) []spTestEntry {
 		}
 		out = append(out, spTestEntry{hdr: *hdr, data: b})
 	}
+}
+
+func TestOpenRoundTrip(t *testing.T) {
+	t.Parallel()
+	cfg := []byte("version: 1\ntools:\n")
+	lock := []byte("version: 1\ntools:\n")
+	src := spTestDir(t, map[string]string{"SKILL.md": "# S\n", "run.sh": "#!/bin/sh\n"},
+		map[string]os.FileMode{"run.sh": 0o755})
+	var buf bytes.Buffer
+	w := NewWriter(&buf)
+	if err := w.AddFile(ConfigName, cfg, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.AddFile(LockName, lock, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.AddDir("report-style", src); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(Manifest{Name: "demo"}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := Open(bytes.NewReader(buf.Bytes()), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Manifest.Name != "demo" || !bytes.Equal(a.Config, cfg) || !bytes.Equal(a.Lock, lock) {
+		t.Fatalf("archive = %+v", a)
+	}
+	if got := a.Skills(); !slices.Equal(got, []string{"report-style"}) {
+		t.Fatalf("Skills = %q", got)
+	}
+	dir := filepath.Join(t.TempDir(), "sets", "demo")
+	if err := a.Unpack(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir + ".partial"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("partial stays: %v", err)
+	}
+	if got := string(spTestReadFile(t, filepath.Join(dir, ConfigName))); got != string(cfg) {
+		t.Fatalf("config = %q", got)
+	}
+	run := filepath.Join(dir, "skills", "report-style", "run.sh")
+	if runtime.GOOS != "windows" {
+		st, err := os.Stat(run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Mode().Perm() != 0o755 {
+			t.Fatalf("run.sh mode = %o", st.Mode().Perm())
+		}
+	}
+}
+
+func TestOpenBadHash(t *testing.T) {
+	t.Parallel()
+	data := spTestTar(t, []spTestEntry{
+		{hdr: tar.Header{Name: ManifestName}, data: spTestManifest(t, map[string]string{
+			ConfigName: hashBytes([]byte("version: 1\ntools:\n")),
+		})},
+		{hdr: tar.Header{Name: ConfigName, Typeflag: tar.TypeReg, Mode: 0o644}, data: []byte("version: 1\ntools:\nX")},
+	})
+	_, err := Open(bytes.NewReader(data), 0)
+	if !errors.Is(err, ErrHash) || !strings.Contains(err.Error(), ConfigName) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestOpenUnsafe(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		entry spTestEntry
+	}{
+		{"absolute", spTestEntry{hdr: tar.Header{Name: "/etc/x", Typeflag: tar.TypeReg}, data: []byte("x")}},
+		{"parent", spTestEntry{hdr: tar.Header{Name: "../x", Typeflag: tar.TypeReg}, data: []byte("x")}},
+		{"link", spTestEntry{hdr: tar.Header{Name: SkillsDir + "s/link", Typeflag: tar.TypeSymlink, Linkname: "/"}, data: nil}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			files := map[string]string{ConfigName: hashBytes([]byte("version: 1\ntools:\n"))}
+			switch tt.name {
+			case "absolute":
+				files["/etc/x"] = hashBytes([]byte("x"))
+			case "parent":
+				files["../x"] = hashBytes([]byte("x"))
+			case "link":
+				files[SkillsDir+"s/link"] = hashBytes([]byte("/"))
+			}
+			data := spTestTar(t, []spTestEntry{
+				{hdr: tar.Header{Name: ManifestName}, data: spTestManifest(t, files)},
+				{hdr: tar.Header{Name: ConfigName, Typeflag: tar.TypeReg}, data: []byte("version: 1\ntools:\n")},
+				tt.entry,
+			})
+			if _, err := Open(bytes.NewReader(data), 0); !errors.Is(err, ErrUnsafePath) {
+				t.Fatalf("err = %v, want ErrUnsafePath", err)
+			}
+		})
+	}
+}
+
+func TestOpenYAMLSet(t *testing.T) {
+	t.Parallel()
+	text := "version: 1\ntools:\n  jq:\n    from: github:jqlang/jq\nlock:\n  version: 1\n  tools:\n    jq:\n      version: 1.7.1\n"
+	a, err := Open(strings.NewReader(text), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(a.Config), "lock:") || !strings.Contains(string(a.Config), "jq:") ||
+		!strings.Contains(string(a.Lock), "1.7.1") || len(a.Skills()) != 0 {
+		t.Fatalf("config = %s\nlock = %s", a.Config, a.Lock)
+	}
+	if _, err := Open(strings.NewReader("version: 1\ntools:\n"), 0); !errors.Is(err, ErrNotSet) {
+		t.Fatalf("no lock key err = %v", err)
+	}
+}
+
+func TestOpenTooLarge(t *testing.T) {
+	t.Parallel()
+	if _, err := Open(strings.NewReader("version: 1\nlock:\n  version: 1\n"), 8); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("err = %v, want ErrTooLarge", err)
+	}
+}
+
+func spTestManifest(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	data, err := json.Marshal(Manifest{Format: Format, Name: "demo", Files: files})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func spTestTar(t *testing.T, entries []spTestEntry) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for _, e := range entries {
+		hdr := e.hdr
+		if hdr.Typeflag == 0 {
+			hdr.Typeflag = tar.TypeReg
+		}
+		if hdr.Typeflag == tar.TypeReg {
+			hdr.Size = int64(len(e.data))
+		}
+		if err := tw.WriteHeader(&hdr); err != nil {
+			t.Fatal(err)
+		}
+		if len(e.data) > 0 {
+			if _, err := tw.Write(e.data); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func spTestReadFile(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }
 
 func spTestDir(t *testing.T, files map[string]string, modes map[string]os.FileMode) string {

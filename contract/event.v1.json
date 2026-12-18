@@ -60,5 +60,17 @@
     "part": "login",
     "text": "logged in",
     "at": "2026-12-18T00:00:08Z"
+  },
+  {
+    "kind": "set_add",
+    "command": "add",
+    "text": "set web-researcher: 3 tools",
+    "at": "2026-12-18T00:00:09Z"
+  },
+  {
+    "kind": "set_remove",
+    "command": "remove",
+    "text": "set web-researcher",
+    "at": "2026-12-18T00:00:10Z"
   }
 ]

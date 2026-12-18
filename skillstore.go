@@ -266,6 +266,8 @@ func (b *Bed) fetchSkills(ctx context.Context, d Declared, e LockEntry) ([]fetch
 		return b.fetchOwnSkill(d, clean)
 	case SkillLocal:
 		return b.fetchLocalSkill(d, clean)
+	case SkillSet:
+		return b.fetchSetSkill(d, clean)
 	}
 	return nil, cleanup, fmt.Errorf("%w: skills: unknown source", ErrInvalid)
 }
@@ -388,6 +390,25 @@ func (b *Bed) fetchLocalSkill(d Declared, clean func()) ([]fetchedSkill, func(),
 		return nil, clean, fmt.Errorf("skill source %s: %w", p, err)
 	}
 	skills, err := scanSkillDir(p, filepath.Base(p), "")
+	if err != nil {
+		return nil, clean, err
+	}
+	return skills, clean, nil
+}
+
+func (b *Bed) fetchSetSkill(d Declared, clean func()) ([]fetchedSkill, func(), error) {
+	name, ok := strings.CutPrefix(string(d.Spec.Skills.From), "set:")
+	if !ok || !setName.MatchString(name) {
+		return nil, clean, fmt.Errorf("%w: skills: from: %s", ErrInvalid, d.Spec.Skills.From)
+	}
+	if d.Base == "" {
+		return nil, clean, fmt.Errorf("skill source %s: no config folder", d.Spec.Skills.From)
+	}
+	p := filepath.Join(d.Base, "skills", name)
+	if _, err := os.Stat(p); err != nil {
+		return nil, clean, fmt.Errorf("skill source %s: %w", p, err)
+	}
+	skills, err := scanSkillDir(p, name, "")
 	if err != nil {
 		return nil, clean, err
 	}

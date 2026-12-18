@@ -40,7 +40,7 @@ type SkillSource string
 var ErrSkillSource = errors.New("toolbed: the source gave no skill")
 
 // ParseSkillSource reads own, github:<owner>/<repo>[/<path>][@<ref>],
-// or local:<path>.
+// local:<path>, or set:<name>.
 func ParseSkillSource(s string) (SkillSource, error) {
 	if s == string(SkillOwn) {
 		return SkillSource(s), nil
