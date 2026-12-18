@@ -100,3 +100,24 @@ func TestLoadKeepsGoodUserFiles(t *testing.T) {
 		t.Fatalf("registry %v, err %v", r, err)
 	}
 }
+
+func TestReservedHarnessesName(t *testing.T) {
+	t.Parallel()
+	data := []byte("name: harnesses\nplatforms: [linux]\nkind: system\ndetect: x\n")
+	if _, err := ParseFile(data); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("ParseFile err = %v, want ErrInvalid", err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "harnesses.yaml"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Load(nil, dir)
+	if err == nil || !strings.Contains(err.Error(), "harnesses.yaml") || r == nil {
+		t.Fatalf("Load = %v, %v", r, err)
+	}
+	for _, f := range r.Files() {
+		if f.Name == "harnesses" {
+			t.Fatal("the reserved manager file was loaded")
+		}
+	}
+}

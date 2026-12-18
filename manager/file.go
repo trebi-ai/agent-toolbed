@@ -163,6 +163,9 @@ func ParseFile(data []byte) (File, error) {
 	if err := dec.Decode(&f); err != nil {
 		return File{}, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
+	if f.Name == "harnesses" {
+		return File{}, fmt.Errorf("%w: %s: name %q is reserved", ErrInvalid, f.Name, f.Name)
+	}
 	if err := f.check(); err != nil {
 		return File{}, fmt.Errorf("%w: %s: %w", ErrInvalid, f.Name, err)
 	}

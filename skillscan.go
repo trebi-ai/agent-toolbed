@@ -88,6 +88,8 @@ type SkillGroup struct {
 type ScanOptions struct {
 	// Project adds the project skill folders of the repository of WorkDir.
 	Project bool
+	// Record writes the entry kinds to the machine state.
+	Record bool
 }
 
 // SkillScan is the result of ScanSkills.
@@ -130,7 +132,7 @@ type namedEntry struct {
 // ScanSkills reads each skill folder of each installed harness and groups
 // the entries by name. It follows links and one-line stubs, hashes the
 // content, and changes no file.
-func (b *Bed) ScanSkills(ctx context.Context, o ScanOptions) (SkillScan, error) {
+func (b *Bed) ScanSkills(ctx context.Context, o ScanOptions) (SkillScan, error) { //nolint:gocyclo // one branch per folder and record option
 	if err := ctx.Err(); err != nil {
 		return SkillScan{}, err
 	}
@@ -171,7 +173,41 @@ func (b *Bed) ScanSkills(ctx context.Context, o ScanOptions) (SkillScan, error) 
 	for _, g := range scan.Groups {
 		scan.Counts[g.Kind]++
 	}
+	if o.Record && !b.dryRun {
+		if err := b.recordSkillEntries(ctx, scanEntryKinds(scan)); err != nil {
+			return SkillScan{}, err
+		}
+	}
 	return scan, nil
+}
+
+// scanEntryKinds maps each entry path to its kind.
+func scanEntryKinds(scan SkillScan) map[string]string {
+	out := map[string]string{}
+	for _, g := range scan.Groups {
+		for _, e := range g.Entries {
+			out[e.Path] = string(e.Kind)
+		}
+	}
+	return out
+}
+
+// recordSkillEntries saves the skill entries to the machine state.
+func (b *Bed) recordSkillEntries(ctx context.Context, entries map[string]string) error {
+	if err := b.writable(); err != nil {
+		return err
+	}
+	unlock, err := b.beginWrite(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	st, err := loadMachine(b.home.Machine())
+	if err != nil {
+		return err
+	}
+	st.setSkillEntries(entries)
+	return st.save()
 }
 
 // newScanState reads the facts, the placed links, and the product folders.

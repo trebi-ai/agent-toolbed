@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trebi-ai/agent-toolbed/harness"
 	"github.com/trebi-ai/agent-toolbed/internal/fakebin"
 	"github.com/trebi-ai/agent-toolbed/mcpauth"
 )
@@ -233,7 +234,7 @@ tools:
 }
 
 // problems gives "<area> <subject>" of each problem.
-func problems(r Report) []string {
+func problems(r Report) []string { //nolint:funcorder // test helper before the tests
 	var out []string
 	for _, f := range r.Findings {
 		if f.Level == LevelProblem {
@@ -241,4 +242,65 @@ func problems(r Report) []string {
 		}
 	}
 	return out
+}
+
+func TestDoctorUnmanagedSkills(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	installHarnesses(t, m, harness.Claude, harness.Codex)
+	writeSkillAt(t, m.user, ".claude/skills", "solo", "# Solo\n")
+	b := m.open(Options{})
+	if _, err := b.ImportSkills(t.Context(), ImportSkillsOptions{Select: []string{"solo"},
+		Decisions: map[string]SkillDecision{"solo": {Choice: ChoiceOnly}}}); err != nil {
+		t.Fatal(err)
+	}
+	newSkill := filepath.Join(m.user, ".claude", "skills", "newbie")
+	m.write(filepath.Join(newSkill, "SKILL.md"), "# New\n")
+	vendor := filepath.Join(m.user, ".claude", "skills", "synced")
+	m.write(filepath.Join(vendor, "SKILL.md"), "# Vendor\n")
+	rep, err := m.open(Options{}).Doctor(t.Context(), DoctorOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	notes := 0
+	for _, f := range rep.Findings {
+		if f.Area != "skills" || f.Level != LevelNote || !strings.Contains(f.Text, "new skill folder") {
+			continue
+		}
+		notes++
+		if strings.Contains(f.Text, vendor) || strings.Contains(f.Text, "synced") {
+			t.Fatalf("a vendor folder gave a note: %+v", f)
+		}
+		if !strings.Contains(f.Text, newSkill) || !strings.Contains(f.Text, "import --from harnesses") {
+			t.Fatalf("note = %+v", f)
+		}
+	}
+	if notes != 1 {
+		t.Fatalf("notes = %d, findings = %+v", notes, rep.Findings)
+	}
+}
+
+func TestDoctorUnmanagedFast(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	installHarnesses(t, m, harness.Claude)
+	file := filepath.Join(m.user, ".claude", "skills", "locked", "SKILL.md")
+	m.write(file, "# Locked\n")
+	if err := os.Chmod(file, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(file, 0o600) })
+	rep, err := m.open(Options{}).Doctor(t.Context(), DoctorOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, f := range rep.Findings {
+		if f.Area == "skills" && f.Level == LevelNote && strings.Contains(f.Text, "skill folders are not managed") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no unmanaged count note: %+v", rep.Findings)
+	}
 }

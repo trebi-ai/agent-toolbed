@@ -55,6 +55,12 @@ const (
 	AskAllowSet QuestionKind = "allow_set"
 	// AskReplaceSet asks before a set replaces another folder of the same name.
 	AskReplaceSet QuestionKind = "replace_set"
+	// AskSkillConflict asks which content of a conflicting skill to keep.
+	AskSkillConflict QuestionKind = "skill_conflict"
+	// AskOneHarness asks what to do with a skill in one harness only.
+	AskOneHarness QuestionKind = "one_harness"
+	// AskApplyPlan asks before an import changes the skill folders.
+	AskApplyPlan QuestionKind = "apply_plan"
 )
 
 // Question is one question for a person. Subject is the tool, skill, file,

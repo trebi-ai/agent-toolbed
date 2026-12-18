@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"github.com/urfave/cli/v3"
 
 	toolbed "github.com/trebi-ai/agent-toolbed"
+	"github.com/trebi-ai/agent-toolbed/harness"
 	"github.com/trebi-ai/agent-toolbed/sessionlog"
 )
 
@@ -43,6 +45,9 @@ func (a *app) importDo(ctx context.Context, cmd *cli.Command) error {
 	if err := args(cmd, 0, "no arguments"); err != nil {
 		return err
 	}
+	if cmd.String("from") == "harnesses" {
+		return a.importHarnessesDo(ctx, cmd)
+	}
 	spec, err := a.importSpec(cmd, time.Now())
 	if err != nil {
 		return usageError{err}
@@ -68,6 +73,127 @@ func (a *app) importDo(ctx context.Context, cmd *cli.Command) error {
 		return p.JSON(res)
 	}
 	return a.printImport(p, res)
+}
+
+// importHarnessesDo adopts the skills of the harness folders.
+func (a *app) importHarnessesDo(ctx context.Context, cmd *cli.Command) error {
+	if err := a.writer(cmd); err != nil {
+		return err
+	}
+	dry := cmd.Bool("dry-run")
+	b, err := a.open(ctx, cmd, dry)
+	if err != nil {
+		return err
+	}
+	var sel []string
+	if s := cmd.String("select"); s != "" {
+		sel = splitList([]string{s})
+	}
+	rep, err := b.ImportSkills(ctx, toolbed.ImportSkillsOptions{Select: sel, DryRun: dry})
+	if err != nil {
+		if errors.Is(err, toolbed.ErrNeedsAnswer) {
+			return answerError{"no terminal: run again with --yes"}
+		}
+		return err
+	}
+	p := a.out(cmd)
+	if p.json {
+		return p.JSON(rep)
+	}
+	return a.printSkillImport(p, rep, dry)
+}
+
+// printSkillImport writes the plan and the result of a skill import.
+func (a *app) printSkillImport(p printer, rep toolbed.SkillImportReport, dry bool) error {
+	if len(rep.Steps) == 0 {
+		if err := p.Line("nothing to import"); err != nil {
+			return err
+		}
+		if dry {
+			return p.Line("dry run: nothing written")
+		}
+		return nil
+	}
+	if err := p.Line("plan"); err != nil {
+		return err
+	}
+	for _, s := range rep.Steps {
+		if err := p.Line("  %s", skillImportStepText(s)); err != nil {
+			return err
+		}
+	}
+	if dry {
+		return p.Line("dry run: nothing written")
+	}
+	if rep.Backup != "" {
+		if err := p.Line("backup → %s", a.tilde(rep.Backup)); err != nil {
+			return err
+		}
+	}
+	for _, n := range rep.Notes {
+		if err := p.Line("! %s", n); err != nil {
+			return err
+		}
+	}
+	if rep.Stamp != "" {
+		return p.Line("✓ undo with: %s skills undo %s", a.opts.Name, rep.Stamp)
+	}
+	return nil
+}
+
+// skillImportStepText gives one line of an import step.
+func skillImportStepText(s toolbed.SkillImportStep) string { //nolint:gocyclo // one branch per action
+	switch s.Action {
+	case toolbed.ImportOwn, toolbed.ImportVariant:
+		line := "+ " + s.Name + ": own"
+		if s.Spec != nil && len(s.Spec.For) > 0 {
+			var parts []string
+			for _, h := range harness.IDs() {
+				if v, ok := s.Spec.For[h]; ok {
+					parts = append(parts, string(h)+": "+v)
+				}
+			}
+			line += ", " + strings.Join(parts, ", ")
+		} else if s.Spec != nil && len(s.Spec.Harnesses) > 0 {
+			var hs []string
+			for _, h := range s.Spec.Harnesses {
+				hs = append(hs, string(h))
+			}
+			line += ", " + strings.Join(hs, ", ") + " only"
+		}
+		if s.Note != "" {
+			line += " (" + s.Note + ")"
+		}
+		return line
+	case toolbed.ImportCommand:
+		cmd := ""
+		if s.Spec != nil {
+			cmd = strings.Join(s.Spec.Command, " ")
+		}
+		return fmt.Sprintf("+ %s: command source `%s` (%s)", s.Name, cmd, s.Note)
+	case toolbed.ImportLocal:
+		from := ""
+		if s.Spec != nil {
+			from = string(s.Spec.From)
+		}
+		line := "+ " + s.Name + ": " + from
+		if s.Spec != nil && len(s.Spec.Harnesses) > 0 {
+			var hs []string
+			for _, h := range s.Spec.Harnesses {
+				hs = append(hs, string(h))
+			}
+			line += ", " + strings.Join(hs, ", ") + " only"
+		}
+		return line
+	case toolbed.ImportRemoveBroken:
+		return "- " + s.Name + ": remove broken link"
+	case toolbed.ImportAdopt:
+		return "= " + s.Name + ": adopt product link"
+	case toolbed.ImportLeave:
+		return "= " + s.Name + ": " + cmp.Or(s.Note, "left unmanaged")
+	default:
+		return "+ " + s.Name
+	}
 }
 
 // importJSONPlan prints the plan of an import and writes nothing.

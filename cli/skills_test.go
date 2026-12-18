@@ -196,14 +196,14 @@ func TestSkillsLsAll(t *testing.T) {
 		t.Fatalf("loose row count = %d, all = %+v", counts["loose"], all)
 	}
 }
-func mkdirTest(t *testing.T, dir string) {
+func mkdirTest(t *testing.T, dir string) { //nolint:funcorder // test helper before the tests
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func golden(t *testing.T, path string, got []byte, update bool) {
+func golden(t *testing.T, path string, got []byte, update bool) { //nolint:funcorder // test helper before the tests
 	t.Helper()
 	if update {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -222,7 +222,7 @@ func golden(t *testing.T, path string, got []byte, update bool) {
 	}
 }
 
-func scanFixture(t *testing.T, m *machine) {
+func scanFixture(t *testing.T, m *machine) { //nolint:funcorder // test helper before the tests
 	t.Helper()
 	user := m.env["HOME"]
 	fixed := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
@@ -249,5 +249,58 @@ func scanFixture(t *testing.T, m *machine) {
 	mkdirTest(t, empty)
 	if err := os.Chtimes(empty, fixed, fixed); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSkillsUndoList(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	harnessSkillsFixture(t, m)
+	code, out, errOut := m.run("import", "--from", "harnesses", "--select", "shared", "--yes", "--json")
+	if code != 0 {
+		t.Fatalf("import code %d: %s", code, errOut)
+	}
+	var rep toolbed.SkillImportReport
+	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut = m.run("skills", "undo")
+	if code != ExitUsage || !strings.Contains(errOut, "name a stamp") {
+		t.Fatalf("code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if !strings.Contains(out, rep.Stamp) {
+		t.Fatalf("list = %q, want stamp %s", out, rep.Stamp)
+	}
+}
+
+func TestSkillsUndo(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	harnessSkillsFixture(t, m)
+	user := m.env["HOME"]
+	code, out, errOut := m.run("import", "--from", "harnesses", "--select", "shared", "--yes", "--json")
+	if code != 0 {
+		t.Fatalf("import code %d: %s", code, errOut)
+	}
+	var rep toolbed.SkillImportReport
+	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut = m.run("skills", "undo", rep.Stamp)
+	if code != 0 || !strings.Contains(out, "put back from the backup") {
+		t.Fatalf("undo code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	for _, folder := range []string{".claude/skills/shared", ".codex/skills/shared"} {
+		p := filepath.Join(user, filepath.FromSlash(folder))
+		st, err := os.Lstat(p)
+		if err != nil || st.Mode()&os.ModeSymlink != 0 {
+			t.Fatalf("%s after undo: %v, %v", p, st, err)
+		}
+		if got := readTestFile(t, filepath.Join(p, "SKILL.md")); got != "# Shared\n" {
+			t.Fatalf("%s = %q", p, got)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(m.root, "home", "toolbed.yaml")); err == nil {
+		t.Fatal("undo left the config")
 	}
 }

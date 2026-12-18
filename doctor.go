@@ -111,6 +111,7 @@ func (b *Bed) Doctor(ctx context.Context, o DoctorOptions) (Report, error) {
 		{"versions", func(ctx context.Context) ([]Finding, error) { return b.checkVersions(ctx, dry) }},
 		{"lock", b.checkLock},
 		{"skills", b.checkSkills},
+		{"skills", b.checkUnmanagedSkills},
 		{"Includes", b.checkIncludes},
 		{"collisions", func(ctx context.Context) ([]Finding, error) { return b.checkCollisions(ctx, dir) }},
 		{"state", b.checkState},
@@ -146,6 +147,88 @@ func (b *Bed) Doctor(ctx context.Context, o DoctorOptions) (Report, error) {
 		}
 	}
 	return rep, ctx.Err()
+}
+
+// checkUnmanagedSkills lists the children of each harness skill folder that
+// the last record does not know. It reads no skill file.
+func (b *Bed) checkUnmanagedSkills(ctx context.Context) ([]Finding, error) {
+	_ = ctx
+	st, err := loadMachine(b.home.Machine())
+	if err != nil {
+		return nil, err
+	}
+	placed, err := harness.LoadPlaced(b.home.Placed())
+	if err != nil {
+		return nil, err
+	}
+	installed := map[harness.ID]bool{}
+	for _, id := range b.Facts().InstalledIDs() {
+		installed[id] = true
+	}
+	store := b.home.Skills()
+	var out []Finding
+	var unknown []string
+	for _, folder := range b.Facts().SkillFolders() {
+		if folder.VendorOnly || !folderHasInstalled(folder, installed) {
+			continue
+		}
+		found, note := unmanagedInFolder(folder, placed, st, store)
+		if note != nil {
+			out = append(out, *note)
+		}
+		unknown = append(unknown, found...)
+	}
+	if st.SkillEntries == nil {
+		if len(unknown) > 0 {
+			out = append(out, Finding{Level: LevelNote,
+				Text: fmt.Sprintf("%d skill folders are not managed. Run: %s import --from harnesses", len(unknown), b.name)})
+		}
+		return out, nil
+	}
+	for _, path := range unknown {
+		out = append(out, Finding{Subject: path, Level: LevelNote,
+			Text: fmt.Sprintf("new skill folder %s is not managed. Run: %s import --from harnesses", path, b.name)})
+	}
+	return out, nil
+}
+
+// unmanagedInFolder lists the children of one skill folder that the record
+// does not know.
+func unmanagedInFolder(folder harness.SkillFolder, placed *harness.Placed, st *machineState, store string) ([]string, *Finding) {
+	children, err := os.ReadDir(folder.Path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, &Finding{Subject: folder.Path, Level: LevelNote,
+			Text: fmt.Sprintf("cannot read skill folder %s: %v", folder.Path, err)}
+	}
+	var unknown []string
+	for _, child := range children {
+		name := child.Name()
+		if slices.Contains(folder.Vendor, name) {
+			continue
+		}
+		path := filepath.Join(folder.Path, name)
+		if _, ok := placed.Skill(path); ok || placed.OwnsLink(path, store) {
+			continue
+		}
+		if _, ok := st.SkillEntries[path]; ok {
+			continue
+		}
+		unknown = append(unknown, path)
+	}
+	return unknown, nil
+}
+
+// folderHasInstalled is true when an installed harness reads the folder.
+func folderHasInstalled(folder harness.SkillFolder, installed map[harness.ID]bool) bool {
+	for _, id := range folder.Readers {
+		if installed[id] {
+			return true
+		}
+	}
+	return false
 }
 
 // checkHooks checks the shell files, the user PATH of Windows, and the

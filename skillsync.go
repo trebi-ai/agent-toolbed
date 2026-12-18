@@ -346,7 +346,7 @@ func (b *Bed) userSkillWants(set Set) []harness.SkillWant {
 			if variantVals[name] || !store.Has(name) {
 				continue
 			}
-			w := harness.SkillWant{Name: name, Tool: d.Name, Target: store.Path(name), Harnesses: spec.Harnesses}
+			w := harness.SkillWant{Name: name, Tool: d.Name, Target: b.userSkillTarget(d, *spec, name), Harnesses: spec.Harnesses}
 			for _, h := range slices.Sorted(maps.Keys(spec.For)) {
 				val := spec.For[h]
 				base, _, _ := strings.Cut(val, "@")
@@ -362,6 +362,33 @@ func (b *Bed) userSkillWants(set Set) []harness.SkillWant {
 		}
 	}
 	return out
+}
+
+// userSkillTarget gives the link target of one skill. A product layer local
+// skill links to its own folder, so an existing product link is adopted.
+func (b *Bed) userSkillTarget(d Declared, spec SkillSpec, name string) string {
+	if slices.Contains(d.Layers, LayerProduct) && spec.Kind() == SkillLocal {
+		if dir, ok := b.localSkillTarget(spec, d.Base, name); ok {
+			return dir
+		}
+	}
+	return b.SkillStore().Path(name)
+}
+
+// localSkillTarget gives the folder of one skill of a local source.
+func (b *Bed) localSkillTarget(spec SkillSpec, base, name string) (string, bool) {
+	dir, ok := spec.From.Local(b.env.Home, base)
+	if !ok {
+		return "", false
+	}
+	if _, err := os.Stat(filepath.Join(dir, "SKILL.md")); err == nil {
+		return dir, true
+	}
+	sub := filepath.Join(dir, name)
+	if _, err := os.Stat(filepath.Join(sub, "SKILL.md")); err == nil {
+		return sub, true
+	}
+	return "", false
 }
 
 // projectSkillWants gives one want for each skill of the repository file

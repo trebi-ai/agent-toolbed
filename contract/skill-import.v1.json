@@ -1,0 +1,44 @@
+{
+  "stamp": "20261218-101500",
+  "steps": [
+    {
+      "name": "shared",
+      "action": "own",
+      "spec": {
+        "from": "own"
+      },
+      "replaces": [
+        "/Users/u/.claude/skills/shared",
+        "/Users/u/.agents/skills/shared"
+      ]
+    },
+    {
+      "name": "remote",
+      "action": "command",
+      "spec": {
+        "command": [
+          "remote",
+          "skills",
+          "--setup",
+          "{dir}"
+        ]
+      },
+      "replaces": [
+        "/Users/u/.claude/skills/remote"
+      ],
+      "note": "same pointer text"
+    },
+    {
+      "name": "gone",
+      "action": "remove_broken",
+      "replaces": [
+        "/Users/u/.claude/skills/gone"
+      ]
+    }
+  ],
+  "config": {
+    "file": "/Users/u/.toolbed/toolbed.yaml",
+    "changed": true
+  },
+  "backup": "/Users/u/.toolbed/backups/20261218-101500/skills"
+}

@@ -125,7 +125,15 @@ tools:
 
 `sync` places each skill in the smallest set of skill folders of the installed harnesses and records each link in `cache/placed.json`. A variant (`for:`) goes into a folder that only its harness reads, and an entry of the user always wins. Use `skills --setup` for the pointer form; toolbed never uses `--export` at sync.
 
-`toolbed skills scan [--project]` reads each skill folder of each installed harness and changes no file. It follows links and one-line stubs, hashes the content, finds pointer skills, and groups each name as `same`, `conflict`, `one_harness`, `product`, `broken`, `not_skill`, `vendor`, or `managed`. `--json` gives the `SkillScan` shape. `toolbed skills ls --all` adds the groups that toolbed does not manage.
+`toolbed skills scan [--project]` reads each skill folder of each installed harness and changes no file. It follows links and one-line stubs, hashes the content, finds pointer skills, and groups each name as `same`, `conflict`, `one_harness`, `product`, `broken`, `not_skill`, `vendor`, or `managed`. `--json` gives the `SkillScan` shape. `toolbed skills ls --all` adds the groups that toolbed does not manage. `--record` writes the entry kinds to the machine state, so `doctor` stops listing the present entries.
+
+### Clean up skill folders
+
+`toolbed import --from harnesses` adopts the entries that `skills scan` finds. It keeps one copy of each `same` skill in the store, turns a pointer skill into a `command` source when the CLI gives the setup skill, keeps a link to a folder outside the harness folders as a `local` source, and asks one time about each conflict and each skill of one harness. It shows a plan and asks before it changes anything. Then it backs up each replaced entry to `<home>/backups/<time>/skills/`, writes the entries and the lock hashes, copies each skill to the store, removes the replaced entries and broken links, and runs `sync` to make the links.
+
+`toolbed skills undo <stamp>` puts the replaced entries back from a backup and removes the links that the import made. `toolbed skills undo` lists the stamps. It restores the config and the lock only when they did not change after the import. If another file took the place of a saved entry, or the config changed, undo skips that part and says why.
+
+toolbed never touches a harness-owned entry, a product skill folder, or an entry of the user that the user leaves unmanaged. A product layer keeps its own entries; toolbed only adopts a product link when the product layer declares the same `local:` folder.
 
 A repository can ask for skills in `.toolbed.yaml`. `sync` asks once before it links a repository skill, records the consent in `trust.json`, and writes the marked block to `.git/info/exclude` so the links stay out of `git status`. `toolbed trust` trusts the repository without a question, and `toolbed trust --revoke` removes the trust.
 
@@ -415,12 +423,13 @@ Each command takes `--json`, `--yes`, and `--config PATH`. Each command that wri
 | `state ls [tool...]` | Lists the state folders, their sizes, the skipped paths, and the logins that a folder copy does not move. | `--needs FILE` |
 | `state pack [tool...]` | Packs the state folders into one file with mode 0600. The file holds logins and secrets. | `-o FILE` `--needs FILE` |
 | `state unpack <file>` | Unpacks a state file into the same folders. A changed file goes to a backup first. Adds the missing lock entries. | `--overwrite-newer` |
-| `import` | Reads the session logs of Claude Code, Codex, omp, and OpenCode, finds the tools that the agents ran, and adds the tools that you select. Never installs. | `--from` `--used-since` `--used-by` `--min-sessions` `--project-file` `--select` `--log-root` |
+| `import` | Reads the session logs of Claude Code, Codex, omp, and OpenCode, finds the tools that the agents ran, and adds the tools that you select. Never installs. `--from harnesses` adopts the skill folders instead. | `--from` `--used-since` `--used-by` `--min-sessions` `--project-file` `--select` `--log-root` |
 | `export [tool...]` | Makes a set of the tools, the lock, and the skills that only this machine has. A set holds no logins, tokens, state, or binaries. | `--from FILE` `-o FILE\|-` `--yaml` `--name NAME` `--dry-run` |
 | `add <set file or URL>` | Shows the set, asks one time, unpacks it under `sets/`, adds one include, merges the lock, and runs a sync. | `--name NAME` `--dry-run` |
 | `remove set:<name>` | Removes the include, the set folder after a backup, the skill links, and the tool lock entries. Never uninstalls a copy or deletes a login. | |
 | `skills [ref]` | Prints the skill for agents. `--setup` writes pointer skills and `--export` writes the full text. | `--setup DIR` `--export DIR` |
-| `skills scan` | Groups the skill entries of the installed harness folders without changing a file. | `--project` |
+| `skills scan` | Groups the skill entries of the installed harness folders without changing a file. | `--project` `--record` |
+| `skills undo [stamp]` | Puts back the skill folders before an import from its backup. Lists the backups with no stamp. | `--dry-run` |
 | `version` | Prints the build. | |
 
 Planned: `audit` and `export container`.

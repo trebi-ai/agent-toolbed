@@ -66,7 +66,7 @@ func (a *terminalAsker) Choose(_ context.Context, q toolbed.Question, options []
 	a.printDetail(q.Detail)
 	opts := make([]huh.Option[string], len(options))
 	for i, o := range options {
-		opts[i] = huh.NewOption(o.Label, o.Key).Selected(o.Selected)
+		opts[i] = huh.NewOption(fmt.Sprintf("%d) %s", i+1, o.Label), o.Key).Selected(o.Selected)
 	}
 	if len(opts) == 0 {
 		return []string{}, nil

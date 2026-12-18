@@ -34,13 +34,14 @@ type skillSeen struct {
 // tool, and Skills the fresh hash of each skill at the last sync. The file
 // is safe to delete: the next call makes it again.
 type machineState struct {
-	Version int                  `json:"version"`
-	Links   map[string]linkStamp `json:"links"`
-	Seen    map[string]time.Time `json:"seen"`
-	Kept    map[string]string    `json:"kept"`
-	Skills  map[string]skillSeen `json:"skills,omitempty"`
-	path    string
-	dirty   bool
+	Version      int                  `json:"version"`
+	Links        map[string]linkStamp `json:"links"`
+	Seen         map[string]time.Time `json:"seen"`
+	Kept         map[string]string    `json:"kept"`
+	Skills       map[string]skillSeen `json:"skills,omitempty"`
+	SkillEntries map[string]string    `json:"skill_entries,omitempty"`
+	path         string
+	dirty        bool
 }
 
 // loadMachine reads the machine state. A missing file or a file that does
@@ -81,6 +82,31 @@ func (m *machineState) seeSkill(skill string, s skillSeen) {
 	}
 	m.Skills[skill] = s
 	m.dirty = true
+}
+
+// setSkillEntries records the skill folder entries of the last scan, import,
+// or undo.
+func (m *machineState) setSkillEntries(entries map[string]string) {
+	if entries == nil {
+		entries = map[string]string{}
+	}
+	if mapsEqual(entries, m.SkillEntries) {
+		return
+	}
+	m.SkillEntries = entries
+	m.dirty = true
+}
+
+func mapsEqual(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if b[k] != v {
+			return false
+		}
+	}
+	return true
 }
 
 // save writes the state when it changed.

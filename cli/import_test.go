@@ -119,7 +119,7 @@ func TestParseLogRootKinds(t *testing.T) {
 
 // importMachine is a machine with Homebrew jq and gh, and Claude logs where
 // gh and jq ran in three repositories and rg (no manager) ran too.
-func importMachine(t *testing.T) *machine {
+func importMachine(t *testing.T) *machine { //nolint:funcorder // test helper before the tests
 	t.Helper()
 	m := newMachine(t)
 	prefix := filepath.Join(m.root, "brew")
@@ -147,4 +147,76 @@ func importMachine(t *testing.T) *machine {
 		}
 	}
 	return m
+}
+
+func harnessSkillsFixture(t *testing.T, m *machine) { //nolint:funcorder // test helper before the tests
+	t.Helper()
+	user := m.env["HOME"]
+	for _, folder := range []string{".claude/skills", ".codex/skills", ".grok/skills"} {
+		mkdirTest(t, filepath.Join(user, filepath.FromSlash(folder)))
+	}
+	writeTestFile(t, filepath.Join(user, ".claude", "skills", "shared", "SKILL.md"), "# Shared\n")
+	writeTestFile(t, filepath.Join(user, ".codex", "skills", "shared", "SKILL.md"), "# Shared\n")
+	writeTestFile(t, filepath.Join(user, ".grok", "skills", "solo", "SKILL.md"), "# Solo\n")
+}
+
+func TestImportFromHarnessesText(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	harnessSkillsFixture(t, m)
+	code, out, errOut := m.run("import", "--from", "harnesses", "--yes", "--dry-run")
+	if code != 0 {
+		t.Fatalf("code %d: %s", code, errOut)
+	}
+	golden(t, filepath.Join("testdata", "import-harnesses.golden"), []byte(out), *updateSkills)
+}
+
+func TestImportFromHarnessesNoTerminal(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	harnessSkillsFixture(t, m)
+	code, _, errOut := m.run("import", "--from", "harnesses")
+	if code != ExitUsage || !strings.Contains(errOut, "no terminal") || !strings.Contains(errOut, "--yes") {
+		t.Fatalf("code %d, stderr %q", code, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(m.root, "home", "toolbed.yaml")); err == nil {
+		t.Fatal("import wrote the config with no answer")
+	}
+}
+
+func TestImportFromHarnessesYes(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	harnessSkillsFixture(t, m)
+	code, out, errOut := m.run("import", "--from", "harnesses", "--select", "shared", "--yes")
+	if code != 0 {
+		t.Fatalf("code %d: %s", code, errOut)
+	}
+	if !strings.Contains(out, "undo with: toolbed skills undo ") {
+		t.Fatalf("output = %q", out)
+	}
+	cfg := readTestFile(t, filepath.Join(m.root, "home", "toolbed.yaml"))
+	if !strings.Contains(cfg, "shared:\n    skills: own") {
+		t.Fatalf("config =\n%s", cfg)
+	}
+	store := filepath.Join(m.root, "home", "skills", "shared")
+	if got := readTestFile(t, filepath.Join(store, "SKILL.md")); got != "# Shared\n" {
+		t.Fatalf("store = %q", got)
+	}
+	user := m.env["HOME"]
+	if got := readLinkTarget(t, filepath.Join(user, ".claude", "skills", "shared")); got != store {
+		t.Fatalf("claude link = %q", got)
+	}
+}
+
+func readLinkTarget(t *testing.T, link string) string {
+	t.Helper()
+	target, err := os.Readlink(link)
+	if err != nil {
+		t.Fatalf("readlink %s: %v", link, err)
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(link), target)
+	}
+	return filepath.Clean(target)
 }

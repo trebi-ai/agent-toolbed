@@ -197,6 +197,7 @@ type SkillProbe struct {
 	Setup    bool            `json:"setup"`
 	Skills   []string        `json:"skills,omitempty"`
 	Index    json.RawMessage `json:"index,omitempty"`
+	hashes   map[string]string
 }
 
 // LockChange is one lock entry that changed. An empty From is a new entry;
@@ -492,6 +493,7 @@ func (b *Bed) ProbeSkills(ctx context.Context, command string) (SkillProbe, erro
 		if len(skills) > 0 {
 			out.Setup = true
 			out.Skills = skills
+			out.hashes = probeSkillHashes(dir, skills)
 		}
 	}
 	return out, nil
@@ -1652,4 +1654,15 @@ func (b *Bed) fillListStatus(ctx context.Context, d Declared, row *Row, ms []*ma
 	}
 	b.fillCopy(ctx, ms, row, b.commands(d))
 	b.markMismatch(row, st, pins)
+}
+
+// probeSkillHashes hashes the skills that a setup probe wrote.
+func probeSkillHashes(dir string, skills []string) map[string]string {
+	out := map[string]string{}
+	for _, name := range skills {
+		if hash, err := SkillHash(os.DirFS(filepath.Join(dir, name))); err == nil {
+			out[name] = hash
+		}
+	}
+	return out
 }

@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 
+	"time"
+
 	"github.com/urfave/cli/v3"
 
 	toolbed "github.com/trebi-ai/agent-toolbed"
@@ -66,16 +68,22 @@ func (a *app) skillsScanCommand() *cli.Command {
 		ArgsUsage: "[--project]",
 		Flags: []cli.Flag{
 			&cli.BoolFlag{Name: "project", Usage: "add the skills of the repository of the work folder"},
+			&cli.BoolFlag{Name: "record", Usage: "record the entry kinds in the machine state"},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			if err := args(cmd, 0, "no arguments"); err != nil {
 				return err
 			}
+			if cmd.Bool("record") {
+				if err := a.writer(cmd); err != nil {
+					return err
+				}
+			}
 			b, err := a.open(ctx, cmd, false)
 			if err != nil {
 				return err
 			}
-			scan, err := b.ScanSkills(ctx, toolbed.ScanOptions{Project: cmd.Bool("project")})
+			scan, err := b.ScanSkills(ctx, toolbed.ScanOptions{Project: cmd.Bool("project"), Record: cmd.Bool("record")})
 			if err != nil {
 				return err
 			}
@@ -84,6 +92,83 @@ func (a *app) skillsScanCommand() *cli.Command {
 				return p.JSON(scan)
 			}
 			return a.printSkillScan(p, scan)
+		},
+	}
+}
+
+func (a *app) skillsUndoList(ctx context.Context, cmd *cli.Command) error {
+	b, err := a.open(ctx, cmd, false)
+	if err != nil {
+		return err
+	}
+	backups, err := b.SkillBackups(ctx)
+	if err != nil {
+		return err
+	}
+	p := a.out(cmd)
+	if p.json {
+		if err := p.JSON(backups); err != nil {
+			return err
+		}
+	} else {
+		for _, bk := range backups {
+			if err := p.Line("%s  %s", bk.Stamp, bk.At.Format(time.RFC3339)); err != nil {
+				return err
+			}
+		}
+	}
+	return usageError{errors.New("name a stamp")}
+}
+
+func (a *app) skillsUndoCommand() *cli.Command { //nolint:gocyclo // one branch per flag and result
+	return &cli.Command{
+		Name:      "undo",
+		Usage:     "Put back the skill folders before an import",
+		ArgsUsage: "<stamp>",
+		Flags: []cli.Flag{
+			&cli.BoolFlag{Name: "dry-run", Usage: "show what would change and write nothing"},
+		},
+		Action: func(ctx context.Context, cmd *cli.Command) error {
+			if cmd.Args().Len() > 1 {
+				return usageError{errors.New("undo: want at most one stamp")}
+			}
+			if cmd.Args().Len() == 0 {
+				return a.skillsUndoList(ctx, cmd)
+			}
+			if err := a.writer(cmd); err != nil {
+				return err
+			}
+			dry := cmd.Bool("dry-run")
+			b, err := a.open(ctx, cmd, dry)
+			if err != nil {
+				return err
+			}
+			rep, err := b.UndoSkills(ctx, cmd.Args().First(), toolbed.UndoOptions{DryRun: dry})
+			if err != nil {
+				return err
+			}
+			p := a.out(cmd)
+			if p.json {
+				return p.JSON(rep)
+			}
+			if err := p.Line("✓ %d links removed · %d folders put back from the backup",
+				len(rep.Removed), len(rep.Restored)); err != nil {
+				return err
+			}
+			for _, s := range rep.Skipped {
+				if err := p.Line("skipped %s", s); err != nil {
+					return err
+				}
+			}
+			if rep.Config {
+				if err := p.Line("restored config"); err != nil {
+					return err
+				}
+			}
+			if dry {
+				return p.Line("dry run: nothing written")
+			}
+			return nil
 		},
 	}
 }
