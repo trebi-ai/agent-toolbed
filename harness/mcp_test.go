@@ -394,15 +394,6 @@ func TestReadMCP(t *testing.T) {
 	}
 }
 
-func readTestFile(t *testing.T, p string) string {
-	t.Helper()
-	data, err := os.ReadFile(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(data)
-}
-
 func TestMCPApplyURLServerStaysPlaced(t *testing.T) {
 	t.Parallel()
 	url := "https://mcp.linear.app/mcp"
@@ -422,7 +413,7 @@ func TestMCPApplyURLServerStaysPlaced(t *testing.T) {
 			if err := placed.Save(); err != nil {
 				t.Fatal(err)
 			}
-			cfg, _, placed = mcpTestConfig(t, home, id)
+			cfg, _, _ = mcpTestConfig(t, home, id)
 			ps, err = cfg.Status(t.Context(), want)
 			if err != nil {
 				t.Fatal(err)
@@ -439,6 +430,15 @@ func TestMCPApplyURLServerStaysPlaced(t *testing.T) {
 			}
 		})
 	}
+}
+
+func readTestFile(t *testing.T, p string) string {
+	t.Helper()
+	data, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
 }
 
 func mcpTestConfig(t *testing.T, home string, id ID) (*MCPConfig, *MCPFile, *Placed) {
