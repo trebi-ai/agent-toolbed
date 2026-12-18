@@ -298,6 +298,43 @@ func TestSkillsNameRealCommands(t *testing.T) {
 			}
 		}
 	}
+	dir := t.TempDir()
+	if _, err := agentdoc.Setup(dir, "toolbed"); err != nil {
+		t.Fatal(err)
+	}
+	all, err := agentdoc.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range all {
+		ptr := readTestFile(t, filepath.Join(dir, s.Name, "SKILL.md"))
+		for _, line := range strings.Split(ptr, "\n") {
+			if !strings.HasPrefix(line, "| ") || strings.HasPrefix(line, "| Task") || strings.HasPrefix(line, "|---") {
+				continue
+			}
+			parts := strings.Split(line, "`")
+			if len(parts) < 3 {
+				t.Errorf("%s: pointer row has no command: %s", s.Name, line)
+				continue
+			}
+			fields := strings.Fields(parts[1])
+			if len(fields) < 2 || fields[0] != "toolbed" || fields[1] != "skills" {
+				t.Errorf("%s: pointer command = %q", s.Name, parts[1])
+				continue
+			}
+			ref := strings.Join(fields[2:], " ")
+			var b bytes.Buffer
+			if ref == "" {
+				if err := agentdoc.Print(&b, "toolbed", "", nil); err != nil {
+					t.Errorf("%s: pointer row %q: %v", s.Name, parts[1], err)
+				}
+				continue
+			}
+			if err := agentdoc.Print(&b, "toolbed", "", []string{ref}); err != nil {
+				t.Errorf("%s: pointer row %q: %v", s.Name, parts[1], err)
+			}
+		}
+	}
 }
 
 func TestSkillsWriteNothing(t *testing.T) {

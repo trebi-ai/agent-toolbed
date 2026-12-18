@@ -178,7 +178,7 @@ Before each change of a shell file or an agent config, toolbed copies the file t
 
 `env` prints the lines of the block for your shell. `exec -- <cmd>` runs a command with the tools last on PATH. With `--strict`, PATH is only the tools and the system folders. With `--needs FILE`, PATH has only the tools of that needs file, through a view in `~/.toolbed/cache/views/`. `doctor --fix` removes a view that is older than a week.
 
-`skills` prints the skill for agents on stdout: the index, a skill, or a sub-file (`toolbed skills toolbed/MISSING.md`). It writes no file.
+`skills` prints the skill for agents on stdout: the index, a skill, or a sub-file (`toolbed skills toolbed/MISSING.md`). `skills --setup <dir>` writes the pointer skill `<dir>/toolbed/SKILL.md`: the name, the description, and a table of the `toolbed skills` commands. This is the main form, and a `skills:` line of `toolbed.yaml` uses it. `skills --export <dir>` writes the full text to `<dir>/toolbed/` for an offline copy. `skills --json` prints the index as JSON.
 
 `uninstall` removes the blocks, the agent entries, the links and stubs, and the views. Your config, your lock, the backups, and each installed tool stay. `uninstall --purge` also removes the home, except `backups/`.
 
@@ -278,7 +278,7 @@ Each command takes `--json`, `--yes`, and `--config PATH`. Each command that wri
 | `state pack [tool...]` | Packs the state folders into one file with mode 0600. The file holds logins and secrets. | `-o FILE` `--needs FILE` |
 | `state unpack <file>` | Unpacks a state file into the same folders. A changed file goes to a backup first. Adds the missing lock entries. | `--overwrite-newer` |
 | `import` | Reads the session logs of Claude Code, Codex, omp, and OpenCode, finds the tools that the agents ran, and adds the tools that you select. Never installs. | `--from` `--used-since` `--used-by` `--min-sessions` `--project-file` `--select` `--log-root` |
-| `skills [ref]` | Prints the skill for agents. | |
+| `skills [ref]` | Prints the skill for agents. `--setup` writes pointer skills and `--export` writes the full text. | `--setup DIR` `--export DIR` |
 | `version` | Prints the build. | |
 
 Planned: `audit` and `export container`.

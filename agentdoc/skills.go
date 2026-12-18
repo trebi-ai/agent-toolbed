@@ -1,6 +1,7 @@
-// Package agentdoc prints the skill of this tool for agents in the skill standard form.
-// The text is part of the binary, so it always matches the version that
-// runs. It links nothing and writes no file.
+// Package agentdoc prints and writes the skill of this tool for agents in
+// the skill standard form. Print writes the text. Setup writes pointer
+// skills. Export writes the full text. The text is part of the binary, so it
+// always matches the version that runs.
 package agentdoc
 
 import (
@@ -10,7 +11,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"path"
+	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -27,15 +31,29 @@ type Skill struct {
 	Description string `json:"description"`
 	Size        int    `json:"size"`
 	Files       []File `json:"files,omitempty"`
+	folder      string
 }
 
 // skillFile is the main file of each skill.
 const skillFile = "SKILL.md"
 
+// SharedLines is the fixed text of a pointer skill: the two paragraphs and
+// the bullets. Pointer replaces <cli> and <name> with the program and skill
+// names.
+const SharedLines = "The `<cli>` CLI holds the full skill text for its own version. This file is only a pointer.\n\n" +
+	"Before you use `<cli>`, run the command for the task and follow its output. Do not work from memory.\n\n" +
+	"- Run `<cli> skills` to list all skills with their sub-files.\n" +
+	"- A link such as `[<FILE>](<FILE>)` in the output means `<cli> skills <name>/<FILE>`.\n" +
+	"- If the `<cli>` command is not found, ask the user to install it.\n"
+
 //go:embed toolbed/*.md
 var files embed.FS
 
 var ErrUnknownRef = errors.New("skills: unknown ref")
+
+// Reserved holds the words that a ref cannot use as a topic. The skills
+// command reads them as subcommands or flags.
+var Reserved = []string{"commands", "export", "ls", "scan", "undo"} //nolint:gochecknoglobals // the one list of reserved words
 
 // List gives the skills, sorted by name, with their sub-files sorted by
 // name.
@@ -99,13 +117,129 @@ func Refs() ([]string, error) {
 	return out, nil
 }
 
+// Pointer gives the pointer bytes in the standard format. It has no
+// version.
+func Pointer(program string, s Skill) ([]byte, error) {
+	if s.Name == "" {
+		return nil, errors.New("skill has no name")
+	}
+	if s.Description == "" {
+		return nil, errors.New("skill has no description")
+	}
+	subs := slices.Clone(s.Files)
+	slices.SortFunc(subs, func(a, b File) int { return strings.Compare(a.Name, b.Name) })
+	var b bytes.Buffer
+	fmt.Fprintf(&b, "---\nname: %s\ndescription: %s\n---\n\n# %s\n\n", s.Name, s.Description, s.Name)
+	shared := strings.ReplaceAll(SharedLines, "<cli>", program)
+	shared = strings.ReplaceAll(shared, "<name>", s.Name)
+	head, bullets, ok := strings.Cut(shared, "- Run ")
+	if !ok {
+		return nil, errors.New("the pointer template has no bullets")
+	}
+	b.WriteString(head)
+	b.WriteString("| Task | Command |\n|---|---|\n")
+	fmt.Fprintf(&b, "| Guide: setup and the main commands | `%s skills %s` |\n", program, s.Name)
+	for _, f := range subs {
+		fmt.Fprintf(&b, "| %s | `%s skills %s/%s` |\n", f.Title, program, s.Name, f.Name)
+	}
+	b.WriteString("\n- Run ")
+	b.WriteString(bullets)
+	return b.Bytes(), nil
+}
+
+// Setup writes the pointer skill of each skill to <dir>/<name>/SKILL.md and
+// removes the other files that Export writes there. It changes no other
+// file. It gives the paths that it wrote.
+func Setup(dir, program string) ([]string, error) {
+	all, err := List()
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, s := range all {
+		ptr, err := Pointer(program, s)
+		if err != nil {
+			return out, err
+		}
+		folder := filepath.Join(dir, s.Name)
+		if err := os.MkdirAll(folder, 0o755); err != nil {
+			return out, fmt.Errorf("create %s: %w", folder, err)
+		}
+		dst := filepath.Join(folder, skillFile)
+		if err := writeAtomic(dst, ptr); err != nil {
+			return out, err
+		}
+		out = append(out, dst)
+		for _, f := range s.Files {
+			p := filepath.Join(folder, f.Name)
+			if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return out, fmt.Errorf("remove %s: %w", p, err)
+			}
+		}
+	}
+	return out, nil
+}
+
+// Export writes SKILL.md and each sub-file byte for byte into
+// <dir>/<name>/ and removes each other *.md in that folder. It gives the
+// paths that it wrote.
+func Export(dir string) ([]string, error) {
+	all, err := List()
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, s := range all {
+		folder := filepath.Join(dir, s.Name)
+		if err := os.MkdirAll(folder, 0o755); err != nil {
+			return out, fmt.Errorf("create %s: %w", folder, err)
+		}
+		names := make([]string, 0, 1+len(s.Files))
+		names = append(names, skillFile)
+		for _, f := range s.Files {
+			names = append(names, f.Name)
+		}
+		src := s.folder
+		if src == "" {
+			src = s.Name
+		}
+		keep := make(map[string]bool, len(names))
+		for _, name := range names {
+			data, err := files.ReadFile(path.Join(src, name))
+			if err != nil {
+				return out, fmt.Errorf("read skill %s: %w", src, err)
+			}
+			dst := filepath.Join(folder, name)
+			if err := writeAtomic(dst, data); err != nil {
+				return out, err
+			}
+			keep[name] = true
+			out = append(out, dst)
+		}
+		entries, err := os.ReadDir(folder)
+		if err != nil {
+			return out, fmt.Errorf("read %s: %w", folder, err)
+		}
+		for _, e := range entries {
+			if e.IsDir() || filepath.Ext(e.Name()) != ".md" || keep[e.Name()] {
+				continue
+			}
+			p := filepath.Join(folder, e.Name())
+			if err := os.Remove(p); err != nil {
+				return out, fmt.Errorf("remove %s: %w", p, err)
+			}
+		}
+	}
+	return out, nil
+}
+
 func load(name string) (Skill, error) {
 	top, err := files.ReadFile(path.Join(name, skillFile))
 	if err != nil {
 		return Skill{}, fmt.Errorf("read skill %s: %w", name, err)
 	}
 	front, _ := splitFront(string(top))
-	s := Skill{Name: front["name"], Description: front["description"], Size: len(top)}
+	s := Skill{Name: front["name"], Description: front["description"], Size: len(top), folder: name}
 	if s.Name == "" {
 		s.Name = name
 	}
@@ -180,6 +314,35 @@ func printRef(b *bytes.Buffer, program string, all []Skill, ref string) error {
 		fmt.Fprintf(b, "Links such as [%s](%s) in this text mean: run `%s skills %s/%s`.\n", f, f, program, name, f)
 	}
 	b.WriteString("\n" + strings.TrimLeft(text, "\n"))
+	return nil
+}
+
+// writeAtomic writes data to dst through a temporary file and a rename.
+func writeAtomic(dst string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(dst), "."+filepath.Base(dst)+"-*")
+	if err != nil {
+		return fmt.Errorf("write %s: %w", dst, err)
+	}
+	tmp := f.Name()
+	fail := func(err error) error {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return fmt.Errorf("write %s: %w", dst, err)
+	}
+	if _, err := f.Write(data); err != nil {
+		return fail(err)
+	}
+	if err := f.Chmod(0o644); err != nil {
+		return fail(err)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("write %s: %w", dst, err)
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("write %s: %w", dst, err)
+	}
 	return nil
 }
 

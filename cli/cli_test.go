@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/urfave/cli/v3"
 
+	"github.com/trebi-ai/agent-toolbed/agentdoc"
 	"github.com/trebi-ai/agent-toolbed/harness"
 	"github.com/trebi-ai/agent-toolbed/internal/fakebin"
 )
@@ -230,6 +232,101 @@ func TestSyncLockStubHint(t *testing.T) {
 	}
 	if code, out, _ := m.run("sync", "--json", "--dry-run"); code != 0 || !strings.Contains(out, `"action": "use_copy"`) {
 		t.Fatalf("sync --json: %d %s", code, out)
+	}
+}
+
+func TestSkillsSetup(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	dir := filepath.Join(t.TempDir(), "skills")
+	code, out, errOut := m.run("skills", "--setup", dir)
+	if code != 0 {
+		t.Fatalf("skills --setup: %d %s %s", code, out, errOut)
+	}
+	p := filepath.Join(dir, "toolbed", "SKILL.md")
+	if _, err := os.Stat(p); err != nil {
+		t.Fatalf("skills --setup wrote no file: %v", err)
+	}
+	if !strings.Contains(out, p) {
+		t.Fatalf("stdout = %q; want %q", out, p)
+	}
+	if entries, err := os.ReadDir(filepath.Join(m.root, "home")); err == nil && len(entries) > 0 {
+		t.Fatalf("skills --setup wrote the toolbed home: %v", entries)
+	}
+}
+
+func TestSkillsExport(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	dir := filepath.Join(t.TempDir(), "skills")
+	code, out, errOut := m.run("skills", "--export", dir)
+	if code != 0 {
+		t.Fatalf("skills --export: %d %s %s", code, out, errOut)
+	}
+	all, err := agentdoc.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range all {
+		names := []string{"SKILL.md"}
+		for _, f := range s.Files {
+			names = append(names, f.Name)
+		}
+		for _, name := range names {
+			p := filepath.Join(dir, s.Name, name)
+			if _, err := os.Stat(p); err != nil {
+				t.Errorf("skills --export wrote no %s: %v", p, err)
+			}
+			if !strings.Contains(out, p) {
+				t.Errorf("stdout = %q; want %q", out, p)
+			}
+		}
+	}
+	if entries, err := os.ReadDir(filepath.Join(m.root, "home")); err == nil && len(entries) > 0 {
+		t.Fatalf("skills --export wrote the toolbed home: %v", entries)
+	}
+}
+
+func TestSkillsFlagErrors(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	dir := t.TempDir()
+	usage := "usage: toolbed skills [NAME | NAME/FILE | --setup DIR | --export DIR | --json]"
+	tests := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"skills", "--setup", dir, "toolbed"}, usage},
+		{[]string{"skills", "--setup", dir, "--export", dir}, usage},
+		{[]string{"skills", "export", "x"}, "use --export <dir>"},
+		{[]string{"skills", "--json", "toolbed"}, usage},
+		{[]string{"skills", "commands"}, usage},
+	}
+	for _, tt := range tests {
+		code, _, errOut := m.run(tt.args...)
+		if code != ExitUsage || !strings.Contains(errOut, tt.want) {
+			t.Errorf("%v: code %d, stderr %q; want code %d and %q", tt.args, code, errOut, ExitUsage, tt.want)
+		}
+	}
+}
+
+func TestSkillsJSON(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	code, out, errOut := m.run("skills", "--json")
+	if code != 0 {
+		t.Fatalf("skills --json: %d %s %s", code, out, errOut)
+	}
+	var got []agentdoc.Skill
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("skills --json: %v\n%s", err, out)
+	}
+	want, err := agentdoc.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(want) || len(got) == 0 || got[0].Name != want[0].Name || got[0].Description != want[0].Description {
+		t.Fatalf("skills --json = %+v; want %+v", got, want)
 	}
 }
 

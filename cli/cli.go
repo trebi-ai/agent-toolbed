@@ -12,6 +12,7 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"strings"
 
 	"github.com/urfave/cli/v3"
 
@@ -283,16 +284,110 @@ func (a *app) versionCommand() *cli.Command {
 func (a *app) skillsCommand() *cli.Command {
 	return &cli.Command{
 		Name:      "skills",
-		Usage:     "Print the toolbed skills for the current agent session",
-		ArgsUsage: "[refs...]",
+		Usage:     "Print or write the toolbed skills for agents",
+		ArgsUsage: "[NAME | NAME/FILE | --setup DIR | --export DIR | --json]",
+		Flags: []cli.Flag{
+			&cli.StringFlag{Name: "setup", Usage: "write the pointer skills to this folder"},
+			&cli.StringFlag{Name: "export", Usage: "write the full skills to this folder"},
+		},
 		Action: func(_ context.Context, cmd *cli.Command) error {
-			err := agentdoc.Print(a.opts.Stdout, a.opts.Name, a.opts.Build, cmd.Args().Slice())
-			if errors.Is(err, agentdoc.ErrUnknownRef) {
-				return usageError{err}
-			}
-			return err
+			return a.skillsDo(cmd)
 		},
 	}
+}
+
+// skillsDo runs one skills command.
+func (a *app) skillsDo(cmd *cli.Command) error {
+	setupSet, exportSet := cmd.IsSet("setup"), cmd.IsSet("export")
+	if err := a.skillsCheck(cmd, setupSet, exportSet); err != nil {
+		return err
+	}
+	p := a.out(cmd)
+	switch {
+	case setupSet:
+		return a.skillsWrite(cmd, p, cmd.String("setup"), true)
+	case exportSet:
+		return a.skillsWrite(cmd, p, cmd.String("export"), false)
+	case cmd.Bool("json"):
+		all, err := agentdoc.List()
+		if err != nil {
+			return err
+		}
+		return p.JSON(all)
+	}
+	err := agentdoc.Print(a.opts.Stdout, a.opts.Name, a.opts.Build, cmd.Args().Slice())
+	if errors.Is(err, agentdoc.ErrUnknownRef) {
+		return usageError{err}
+	}
+	return err
+}
+
+// skillsCheck checks the flags and refs of a skills command.
+func (a *app) skillsCheck(cmd *cli.Command, setupSet, exportSet bool) error {
+	refs := cmd.Args().Slice()
+	if setupSet && exportSet {
+		return a.skillsUsage(cmd, "use --setup or --export, not both")
+	}
+	if cmd.Bool("json") && (setupSet || exportSet) {
+		return a.skillsUsage(cmd, "--json does not work with --setup or --export")
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+	if setupSet {
+		return a.skillsUsage(cmd, "--setup takes no refs")
+	}
+	if exportSet {
+		return a.skillsUsage(cmd, "--export takes no refs")
+	}
+	if cmd.Bool("json") {
+		return a.skillsUsage(cmd, "--json takes no refs")
+	}
+	for _, ref := range refs {
+		word, _, _ := strings.Cut(ref, "/")
+		if word == "export" {
+			return a.skillsUsage(cmd, "use --export <dir>")
+		}
+		if slices.Contains(agentdoc.Reserved, word) {
+			return a.skillsUsage(cmd, "%q is a reserved word", ref)
+		}
+	}
+	return nil
+}
+
+// skillsWrite writes the skills to a folder and prints each path.
+func (a *app) skillsWrite(cmd *cli.Command, p printer, dir string, setup bool) error {
+	name := "--export"
+	if setup {
+		name = "--setup"
+	}
+	if dir == "" {
+		return a.skillsUsage(cmd, "%s needs a folder", name)
+	}
+	resolved, err := a.resolvePath(dir)
+	if err != nil {
+		return err
+	}
+	var paths []string
+	if setup {
+		paths, err = agentdoc.Setup(resolved, a.opts.Name)
+	} else {
+		paths, err = agentdoc.Export(resolved)
+	}
+	if err != nil {
+		return err
+	}
+	for _, path := range paths {
+		if err := p.Line("%s", path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// skillsUsage gives a usage error that names the skills usage text.
+func (a *app) skillsUsage(cmd *cli.Command, format string, args ...any) error {
+	return usageError{fmt.Errorf("%s; usage: %s skills %s", fmt.Sprintf(format, args...), a.opts.Name, cmd.ArgsUsage)}
 }
 
 // args checks the count of the arguments.

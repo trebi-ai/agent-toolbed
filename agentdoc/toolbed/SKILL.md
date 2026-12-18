@@ -16,6 +16,8 @@ The folder `~/.toolbed/bin` is LAST on PATH. It holds a link to the one copy of 
 
 Each command takes `--json`. A command that writes takes `--dry-run`. Use `--dry-run` first when you are not sure.
 
+To install the skill of a CLI into a skills folder, add the CLI with a skill source: `{command: [<cli>, skills, --setup, "{dir}"]}`. `--setup` writes a pointer skill that runs the CLI for the live text. `--export <dir>` writes the full text for an offline copy.
+
 ## Rules
 
 - Do not install a tool with brew, apt, npm, pip or cargo yourself. The ledger then does not know the tool, and another machine does not get it.
