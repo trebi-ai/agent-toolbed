@@ -445,8 +445,12 @@ func (c *MCPConfig) manualText(s agentwire.MCPServer) string {
 // runs only stdio servers, so a remote want uses the bridge command.
 func (c *MCPConfig) wantServer(w MCPEntry) agentwire.MCPServer {
 	s := agentwire.MCPServer{Name: w.Name, Command: w.Command, Args: slices.Clone(w.Args), URL: w.URL}
-	if c.file.Shape == string(agentwire.MCPShapeClaudeDesktop) && s.URL != "" {
-		s.URL = ""
+	if s.URL != "" {
+		if c.file.Shape == string(agentwire.MCPShapeClaudeDesktop) {
+			s.URL = ""
+		} else {
+			s.Command, s.Args = "", nil
+		}
 	}
 	return s
 }

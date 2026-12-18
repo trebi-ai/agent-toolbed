@@ -403,6 +403,44 @@ func readTestFile(t *testing.T, p string) string {
 	return string(data)
 }
 
+func TestMCPApplyURLServerStaysPlaced(t *testing.T) {
+	t.Parallel()
+	url := "https://mcp.linear.app/mcp"
+	want := []MCPEntry{{Name: "linear", Tool: "linear", Command: "/h/.toolbed/bin/toolbed", Args: []string{"mcp", "connect", "linear"}, URL: url}}
+	for _, id := range []ID{Claude, Codex, OpenCode, Grok} {
+		t.Run(string(id), func(t *testing.T) {
+			t.Parallel()
+			home := t.TempDir()
+			cfg, _, placed := mcpTestConfig(t, home, id)
+			ps, err := cfg.Apply(t.Context(), want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(ps) != 1 || ps[0].State != MCPPlacedOK || !ps[0].Changed {
+				t.Fatalf("apply = %+v", ps)
+			}
+			if err := placed.Save(); err != nil {
+				t.Fatal(err)
+			}
+			cfg, _, placed = mcpTestConfig(t, home, id)
+			ps, err = cfg.Status(t.Context(), want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(ps) != 1 || ps[0].State != MCPPlacedOK || ps[0].Changed {
+				t.Fatalf("status = %+v", ps)
+			}
+			ps, err = cfg.Apply(t.Context(), want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(ps) != 1 || ps[0].State != MCPPlacedOK || ps[0].Changed {
+				t.Fatalf("reapply = %+v", ps)
+			}
+		})
+	}
+}
+
 func mcpTestConfig(t *testing.T, home string, id ID) (*MCPConfig, *MCPFile, *Placed) {
 	t.Helper()
 	facts := NewFacts(home, "darwin", nil)
