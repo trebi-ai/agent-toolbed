@@ -148,7 +148,19 @@ func (b *Bed) wantBin(ctx context.Context, ms []*manager.Manager) map[string]Bin
 func (b *Bed) wantBinTools(ctx context.Context, ms []*manager.Manager, tools []Declared, withSelf bool) map[string]BinEntry {
 	want := map[string]BinEntry{}
 	if withSelf && len(b.self) > 0 && commandName(b.self[0]) == SelfCommand {
-		want[SelfCommand] = BinEntry{Command: SelfCommand, Target: b.self[0]}
+		target := b.self[0]
+		if filepath.Clean(target) == filepath.Clean(filepath.Join(b.home.Bin(), SelfCommand)) {
+			if real, err := filepath.EvalSymlinks(target); err == nil {
+				target = real
+			} else if exe, err := os.Executable(); err == nil {
+				if real, err := filepath.EvalSymlinks(exe); err == nil {
+					target = real
+				} else {
+					target = exe
+				}
+			}
+		}
+		want[SelfCommand] = BinEntry{Command: SelfCommand, Target: target}
 	}
 	for _, d := range tools {
 		if !d.Spec.HasCommands(d.Name) {

@@ -80,3 +80,29 @@ func TestReconcileKeepsProductLink(t *testing.T) {
 		t.Fatalf("link = %q, %v", target, err)
 	}
 }
+func TestReconcileKeepsProductLinkThroughSelfLink(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	product := filepath.Join(m.root, "product")
+	m.write(product, "#!/bin/sh\necho product\n")
+	link := filepath.Join(m.home, "bin", SelfCommand)
+	m.symlink(product, link)
+	if _, err := m.open(Options{Self: []string{link}}).Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	target, err := os.Readlink(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := filepath.EvalSymlinks(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.EvalSymlinks(product)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("link = %q, want %q", target, product)
+	}
+}
