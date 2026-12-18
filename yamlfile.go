@@ -231,6 +231,11 @@ func writeFileMode(path string, data []byte, mode os.FileMode) error {
 // removeSkill removes the skills part of a tool entry in the tools mapping.
 // It gives false when the part is not there.
 func (f *yamlFile) removeSkill(tool string) (bool, error) {
+	return f.removePart(tool, "skills")
+}
+
+// removePart removes one part of a tool entry in the tools mapping.
+func (f *yamlFile) removePart(tool, key string) (bool, error) {
 	top := f.top()
 	ti := keyIndex(top, "tools")
 	if ti < 0 {
@@ -248,7 +253,7 @@ func (f *yamlFile) removeSkill(tool string) (bool, error) {
 	if entry.Kind != yaml.MappingNode {
 		return false, nil
 	}
-	si := keyIndex(entry, "skills")
+	si := keyIndex(entry, key)
 	if si < 0 {
 		return false, nil
 	}

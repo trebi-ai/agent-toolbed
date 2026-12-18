@@ -36,6 +36,10 @@ const (
 	EventSkillPlaced EventKind = "skill_placed"
 	// EventSetExport is a set written by export.
 	EventSetExport EventKind = "set_export"
+	// EventLoginStart is a started login of a tool.
+	EventLoginStart EventKind = "login_start"
+	// EventLoginDone is a finished login of a tool.
+	EventLoginDone EventKind = "login_done"
 )
 
 // Event is one line of progress from a Bed command. Command is the name of

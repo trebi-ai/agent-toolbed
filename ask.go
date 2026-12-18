@@ -37,6 +37,10 @@ const (
 	AskTrustRepo QuestionKind = "trust_repo"
 	// AskCopySkill asks to copy a skill into a set.
 	AskCopySkill QuestionKind = "copy_skill"
+	// AskOpenBrowser asks whether to open the browser to log in.
+	AskOpenBrowser QuestionKind = "open_browser"
+	// AskAppSecret asks for the client secret of an own app.
+	AskAppSecret QuestionKind = "app_secret"
 )
 
 // Question is one question for a person. Subject is the tool, skill, file,

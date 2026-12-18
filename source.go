@@ -50,6 +50,21 @@ const miseDownloadTimeout = 5 * time.Minute
 // githubURL finds owner/repo in a GitHub URL.
 var githubURL = regexp.MustCompile(`^https?://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?(?:/|$)`)
 
+// lockEntryEmpty is true when a candidate gives nothing to store.
+func lockEntryEmpty(e LockEntry) bool {
+	return e.Version == "" && len(e.Skills) == 0 && e.MCP == nil
+}
+
+func lockEntryUnchanged(c *lockCandidate, old LockEntry) bool {
+	return c.had && reflect.DeepEqual(old, c.entry)
+}
+
+// remoteMCPOnly is a remote MCP server with no command, version, or source
+// to lock.
+func remoteMCPOnly(e *LockEntry) bool {
+	return e.MCP != nil && len(e.MCP.Command) == 0 && e.Version == "" && e.Source == ""
+}
+
 // LockTools finds a source for each tool and fills its lock entry: the
 // version of the copy of this machine (or of the lock), the source, and the
 // asset of each platform. Source order: from: of the layer that wins, then
@@ -87,7 +102,7 @@ func (b *Bed) LockTools(ctx context.Context, o LockOptions) (LockReport, error) 
 		warns := b.lockOne(ctx, &c, o.Platforms)
 		rep.Warnings = append(rep.Warnings, warns...)
 		old, _ := b.lock.Entry(n)
-		if c.entry.Version == "" || (c.had && reflect.DeepEqual(old, c.entry)) {
+		if lockEntryEmpty(c.entry) || lockEntryUnchanged(&c, old) {
 			b.emit(Event{Kind: EventDone, Command: "lock", Tool: n, Part: PartCommands})
 			continue
 		}
@@ -207,6 +222,7 @@ func (b *Bed) candidate(ctx context.Context, ms []*manager.Manager, d Declared) 
 	c := lockCandidate{name: d.Name, from: d.Spec.From, entry: old, had: had}
 	c.entry.Assets = maps.Clone(old.Assets)
 	c.entry.System = maps.Clone(old.System)
+	c.entry.MCP = d.Spec.MCP
 	path := b.findCopy(ctx, ms, d.Name)
 	if path == "" {
 		return c
@@ -231,6 +247,9 @@ func (b *Bed) candidate(ctx context.Context, ms []*manager.Manager, d Declared) 
 // the warnings.
 func (b *Bed) lockOne(ctx context.Context, c *lockCandidate, platforms []Platform) []string {
 	e := &c.entry
+	if remoteMCPOnly(e) {
+		return nil
+	}
 	switch {
 	case c.from != "":
 		e.Source = c.from

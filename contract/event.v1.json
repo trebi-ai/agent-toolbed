@@ -44,5 +44,21 @@
     "command": "export",
     "text": "set web-researcher: 3 tools, 1 skills",
     "at": "2026-12-18T00:00:06Z"
+  },
+  {
+    "kind": "login_start",
+    "command": "mcp login",
+    "tool": "linear",
+    "part": "login",
+    "text": "opening the browser",
+    "at": "2026-12-18T00:00:07Z"
+  },
+  {
+    "kind": "login_done",
+    "command": "mcp login",
+    "tool": "linear",
+    "part": "login",
+    "text": "logged in",
+    "at": "2026-12-18T00:00:08Z"
   }
 ]

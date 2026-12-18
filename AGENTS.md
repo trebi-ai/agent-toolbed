@@ -33,7 +33,7 @@ Prefer types that own behavior. Prefer fewer, denser files. Prefer explicit wiri
 
 Each command is one method of `Bed` (or of `harness.Hooks`) with a typed result. `cli` parses the flags, asks through its terminal `Asker`, and renders the text or JSON. `cli` imports no `internal/` package (`TestCLINoInternalImports`). A new command adds a line to the parity table (`TestCommandParity`).
 
-The public API is the root package, `harness`, `manager`, `statepack`, `sessionlog`, `agentdoc`, and `cli`.
+The public API is the root package, `mcpauth`, `harness`, `manager`, `statepack`, `sessionlog`, `agentdoc`, and `cli`.
 
 ## Repository structure
 
@@ -64,10 +64,10 @@ Dependency direction is one way:
 cmd/toolbed ──▶ cli ──▶ toolbed ──▶ manager
 ```
 
-- `manager` imports only the leaf `internal/shimfile`, to follow a `.shim` file to its copy. `statepack`, `internal/mise`, and `internal/shimfile` import nothing from this repository. `sessionlog` imports agent-wire and nothing from this repository. `cli` maps a config `state:` entry to a `statepack.Entry`. The root package uses `sessionlog` for `import`, and `internal/mise` and `internal/shimfile`.
-- `cli` uses only the exported API of the root package, `manager`, `statepack`, `sessionlog`, `harness`, and `agentdoc`.
-- `harness` imports agent-wire and `internal/fileedit`. `internal/fileedit` and `agentdoc` import nothing from this repository. The root package may import `harness`; `harness` never imports the root package.
-- Only the root package, `manager`, `statepack`, `sessionlog`, `harness`, `agentdoc`, and `cli` are part of the public API. Put other code under `internal/`.
+- `manager` imports only the leaf `internal/shimfile`, to follow a `.shim` file to its copy. `statepack`, `internal/mise`, and `internal/shimfile` import nothing from this repository. `sessionlog` imports agent-wire and nothing from this repository. `mcpauth` imports only `internal/filelock` from this repository. `cli` maps a config `state:` entry to a `statepack.Entry`. The root package uses `sessionlog` for `import`, `mcpauth` for logins, and `internal/mise` and `internal/shimfile`.
+- `cli` uses only the exported API of the root package, `mcpauth`, `manager`, `statepack`, `sessionlog`, `harness`, and `agentdoc`.
+- `harness` imports agent-wire and `internal/fileedit`. `internal/fileedit` and `agentdoc` import nothing from this repository. The root package may import `harness` and `mcpauth`; `harness` never imports the root package.
+- Only the root package, `mcpauth`, `manager`, `statepack`, `sessionlog`, `harness`, `agentdoc`, and `cli` are part of the public API. Put other code under `internal/`.
 
 ## Rules for files and the machine
 

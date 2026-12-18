@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -108,7 +109,7 @@ func (a *terminalAsker) Secret(_ context.Context, q toolbed.Question) (string, e
 }
 
 // OpenURL prints the address and opens the system browser. A failure of
-// the opener is no error.
+// the opener is no error; the address stays on the screen for the paste.
 func (a *terminalAsker) OpenURL(ctx context.Context, url string) error {
 	if _, err := fmt.Fprintln(a.out, url); err != nil {
 		return err
@@ -122,8 +123,27 @@ func (a *terminalAsker) OpenURL(ctx context.Context, url string) error {
 	default:
 		cmd = exec.CommandContext(ctx, "xdg-open", url)
 	}
-	_ = cmd.Run() // the opener error is no error
+	if err := cmd.Run(); err != nil {
+		_, _ = fmt.Fprintln(a.out, "no browser opened; paste the address of the last page:")
+	}
 	return nil
+}
+
+// Paste reads the address of the last page from the terminal.
+func (a *terminalAsker) Paste(ctx context.Context) (string, error) {
+	f, ok := a.terminal()
+	if !ok {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	if _, err := fmt.Fprint(a.out, "Paste the address from the browser: "); err != nil {
+		return "", err
+	}
+	line, err := bufio.NewReader(f).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	return strings.TrimSpace(line), nil
 }
 
 // printDetail writes the detail lines of a question.

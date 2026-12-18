@@ -41,6 +41,11 @@ var commandMethods = map[string]string{
 	"export":       "Export",
 	"stub":         "RunStub",
 	"hint":         "Hint",
+	"mcp connect":  "MCPConnect",
+	"mcp login":    "Logins().MCPLogin",
+	"mcp logout":   "Logins().Logout",
+	"mcp status":   "Logins().MCPStatus",
+	"token":        "Logins().Token",
 }
 
 func TestCommandParity(t *testing.T) {
@@ -48,6 +53,7 @@ func TestCommandParity(t *testing.T) {
 	root := Command(Options{})
 	bedType := reflect.TypeOf(&toolbed.Bed{})
 	hooksType := reflect.TypeOf(&harness.Hooks{})
+	loginsType := reflect.TypeOf(&toolbed.Logins{})
 	seen := map[string]bool{}
 	var walk func(prefix string, cs []*cli.Command)
 	walk = func(prefix string, cs []*cli.Command) {
@@ -69,6 +75,12 @@ func TestCommandParity(t *testing.T) {
 			if rest, isHooks := strings.CutPrefix(method, "Hooks()."); isHooks {
 				if _, ok := hooksType.MethodByName(rest); !ok {
 					t.Errorf("%s: Hooks has no method %s", path, rest)
+				}
+				continue
+			}
+			if rest, isLogins := strings.CutPrefix(method, "Logins()."); isLogins {
+				if _, ok := loginsType.MethodByName(rest); !ok {
+					t.Errorf("%s: Logins has no method %s", path, rest)
 				}
 				continue
 			}

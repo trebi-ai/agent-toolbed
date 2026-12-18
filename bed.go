@@ -20,6 +20,7 @@ import (
 	"github.com/trebi-ai/agent-toolbed/internal/fileedit"
 	"github.com/trebi-ai/agent-toolbed/internal/filelock"
 	"github.com/trebi-ai/agent-toolbed/manager"
+	"github.com/trebi-ai/agent-toolbed/mcpauth"
 )
 
 // Options configures a Bed. The library reads no env var: the caller gives
@@ -124,6 +125,13 @@ type Bed struct {
 	msErr  error
 	// miseMu lets one source search at a time download the pinned mise.
 	miseMu sync.Mutex
+	// storeOnce opens the login store of the home once.
+	storeOnce sync.Once
+	storeVal  *mcpauth.Store
+	storeErr  error
+	// loginsOnce opens the logins view once.
+	loginsOnce sync.Once
+	loginsVal  *Logins
 }
 
 // editable is a file that Add and Remove edit: the config or the

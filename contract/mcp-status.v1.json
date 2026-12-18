@@ -1,0 +1,51 @@
+[
+  {
+    "tool": "ended",
+    "kind": "oauth",
+    "status": {
+      "logged_in": false,
+      "server": "https://mcp.ended.example/mcp",
+      "issuer": "https://auth.ended.example",
+      "client_kind": "dcr",
+      "client_id": "client-ended",
+      "renewable": false,
+      "registration": "dcr",
+      "ended": {
+        "at": "2026-12-18T09:30:00Z",
+        "reason": "the server refused the refresh"
+      },
+      "key": "https://mcp.ended.example/mcp",
+      "tool": "ended"
+    },
+    "fix": "toolbed mcp login ended"
+  },
+  {
+    "tool": "linear",
+    "kind": "oauth",
+    "status": {
+      "logged_in": true,
+      "server": "https://mcp.linear.app/mcp",
+      "issuer": "https://auth.linear.app",
+      "client_kind": "dcr",
+      "client_id": "client-linear",
+      "scopes": [
+        "read"
+      ],
+      "expires_at": "2099-01-02T11:42:00Z",
+      "renewable": true,
+      "registration": "dcr",
+      "key": "https://mcp.linear.app/mcp",
+      "tool": "linear"
+    }
+  },
+  {
+    "tool": "notion",
+    "kind": "oauth",
+    "status": {
+      "logged_in": false,
+      "renewable": false,
+      "key": "https://mcp.notion.com/mcp"
+    },
+    "fix": "toolbed mcp login notion"
+  }
+]
