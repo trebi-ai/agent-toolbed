@@ -65,6 +65,7 @@ func TestCoverNoExact(t *testing.T) {
 			{Path: b, Readers: []ID{Codex, OMP}},
 		},
 		fakeInstalled: map[ID]bool{Claude: true, Codex: true, OMP: true},
+		fakeDedup:     map[ID]bool{},
 	}
 	cov := f.Cover([]ID{Claude, Codex, OMP}, Scope{})
 	if !slices.Equal(folderPaths(cov), []string{a, b}) {

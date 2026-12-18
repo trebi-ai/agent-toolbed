@@ -7,7 +7,7 @@ toolchain go1.26.5
 require (
 	github.com/charmbracelet/huh v1.0.1
 	github.com/pelletier/go-toml/v2 v2.4.3
-	github.com/trebi-ai/agent-wire v0.26.0
+	github.com/trebi-ai/agent-wire v0.26.1
 	github.com/urfave/cli/v3 v3.11.0
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/sys v0.50.0
