@@ -87,7 +87,7 @@ func TestList(t *testing.T) {
 		t.Fatalf("List = %v, %v", all, err)
 	}
 	s := all[0]
-	if s.Name != "toolbed" || !strings.HasPrefix(s.Description, "Find, add and check") || len(s.Files) != 8 {
+	if s.Name != "toolbed" || !strings.HasPrefix(s.Description, "Find, add and check") || len(s.Files) != 9 {
 		t.Fatalf("skill = %+v", s)
 	}
 	for _, f := range s.Files {

@@ -718,6 +718,96 @@ func TestAddNeverExport(t *testing.T) {
 	}
 }
 
+func TestListLoginColumn(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	m.bin.Program("sling", `echo ran >"$FAKE_DIR/ran"; echo ok; exit 0`)
+	m.write(filepath.Join(m.home, "toolbed.yaml"), "version: 1\ntools:\n  sling:\n    check: [sling, conns, list]\n")
+	m.write(filepath.Join(m.home, "cache", "logins.json"),
+		`{"sling":{"state":"ok","detail":"6 connections","checked_at":"2026-12-18T00:00:00Z"}}`)
+	rows, err := m.open(Options{}).List(t.Context(), ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Login == nil {
+		t.Fatalf("rows = %+v", rows)
+	}
+	if l := rows[0].Login; l.State != LoginOK || l.Detail != "6 connections" || l.Kind != LoginCommand || l.Tool != "sling" {
+		t.Fatalf("login = %+v", l)
+	}
+	if _, err := os.Stat(filepath.Join(m.bin.Path(), "ran")); err == nil {
+		t.Fatal("List ran the check command")
+	}
+}
+
+func TestAddFindsMCP(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	m.bin.Program("mycli", `case "$1 $2" in
+"skills --json") echo '{"bin":"mycli","commands":{"name":"mycli","commands":[{"path":"mcp","name":"mcp"}]}}'; exit 0;;
+"skills --setup") exit 2;;
+*) exit 2;;
+esac
+`)
+	ch, err := m.open(Options{Asker: yesAsker{}}).Add(t.Context(), "mycli", AddOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ch.Changed {
+		t.Fatalf("change = %+v", ch)
+	}
+	text := readFile(t, filepath.Join(m.home, "toolbed.yaml"))
+	if !strings.Contains(text, "mcp: {command: [mycli, mcp]}") {
+		t.Fatalf("config =\n%s", text)
+	}
+	if strings.Contains(text, "login:") || strings.Contains(text, "check:") {
+		t.Fatalf("config has a login part:\n%s", text)
+	}
+}
+
+func TestAddFindsLogin(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	m.bin.Program("mycli", `case "$1 $2" in
+"skills --json") echo '{"bin":"mycli","commands":{"name":"mycli","commands":[{"name":"auth","commands":[{"name":"login"},{"name":"status"}]}]}}'; exit 0;;
+"skills --setup") exit 2;;
+"auth status") exit 1;;
+"auth login") exit 0;;
+*) exit 2;;
+esac
+`)
+	if _, err := m.open(Options{Asker: yesAsker{}}).Add(t.Context(), "mycli", AddOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	text := readFile(t, filepath.Join(m.home, "toolbed.yaml"))
+	if !strings.Contains(text, "login: [mycli, auth, login]") || !strings.Contains(text, "check: [mycli, auth, status]") {
+		t.Fatalf("config =\n%s", text)
+	}
+}
+
+func TestAddNoTerminalNoParts(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	m.bin.Program("mycli", `case "$1 $2" in
+"skills --json") echo '{"bin":"mycli","commands":{"name":"mycli","commands":[{"name":"mcp"},{"name":"auth","commands":[{"name":"login"},{"name":"status"}]}]}}'; exit 0;;
+"skills --setup") exit 2;;
+*) exit 2;;
+esac
+`)
+	ch, err := m.open(Options{}).Add(t.Context(), "mycli", AddOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := readFile(t, filepath.Join(m.home, "toolbed.yaml"))
+	if strings.Contains(text, "mcp:") || strings.Contains(text, "login:") || strings.Contains(text, "check:") {
+		t.Fatalf("no terminal wrote a part:\n%s", text)
+	}
+	joined := strings.Join(ch.Notes, "\n")
+	if !strings.Contains(joined, "mcp") || !strings.Contains(joined, "login") {
+		t.Fatalf("notes = %q", ch.Notes)
+	}
+}
+
 func newFakeMachine(t *testing.T) *fakeMachine {
 	t.Helper()
 	root := t.TempDir()

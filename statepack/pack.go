@@ -80,7 +80,7 @@ func (p *Packer) Plan(ctx context.Context, entries []Entry) (*Plan, error) {
 		plan.Bytes += it.Bytes
 		plan.Items = append(plan.Items, it)
 	}
-	if len(plan.Items) == 0 {
+	if len(plan.Items) == 0 && len(plan.Logins) == 0 {
 		return nil, fmt.Errorf("%w: no selected tool has a state entry", ErrNoState)
 	}
 	if plan.Bytes > LargeBytes {

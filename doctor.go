@@ -13,10 +13,12 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"time"
 
 	toml "github.com/pelletier/go-toml/v2"
 
 	"github.com/trebi-ai/agent-toolbed/harness"
+	"github.com/trebi-ai/agent-toolbed/mcpauth"
 )
 
 // Level is how bad a finding is.
@@ -112,6 +114,7 @@ func (b *Bed) Doctor(ctx context.Context, o DoctorOptions) (Report, error) {
 		{"Includes", b.checkIncludes},
 		{"collisions", func(ctx context.Context) ([]Finding, error) { return b.checkCollisions(ctx, dir) }},
 		{"state", b.checkState},
+		{"Logins", b.checkLogins},
 		{"binary", b.checkBinary},
 		{"views", b.checkViews},
 		{"hooks", b.checkHooks},
@@ -489,6 +492,104 @@ func (b *Bed) checkState(_ context.Context) ([]Finding, error) {
 		out = append(out, Finding{Level: LevelOK, Text: "no state folders declared"})
 	}
 	return out, nil
+}
+
+// checkLogins checks the check command of each tool that needs a login, the
+// OAuth logins, and the env tokens. It runs the checks in parallel with a 10
+// second timeout for each check.
+func (b *Bed) checkLogins(ctx context.Context) ([]Finding, error) {
+	l := b.Logins()
+	results, err := l.Login(ctx, LoginOptions{CheckOnly: true, checkTimeout: 10 * time.Second})
+	if err != nil {
+		return nil, err
+	}
+	if len(results) == 0 {
+		return []Finding{{Level: LevelOK, Text: "no logins"}}, nil
+	}
+	set := b.Set()
+	var out []Finding
+	for _, r := range results {
+		switch r.State {
+		case LoginOK:
+			if r.Kind == LoginOAuth {
+				if f, ok := b.loginEndsSoon(r); ok {
+					out = append(out, f)
+				}
+			}
+		case LoginEnded:
+			out = append(out, Finding{Subject: r.Tool, Level: LevelProblem, Text: r.Detail, Fix: r.Fix})
+		case LoginFailed:
+			text := cmp.Or(r.Detail, "the login failed")
+			out = append(out, Finding{Subject: r.Tool, Level: LevelProblem, Text: text, Fix: r.Fix})
+		case LoginNeeded:
+			if r.Kind == LoginEnv {
+				d, _ := set.Lookup(r.Tool)
+				names := b.missingEnvNames(d)
+				if len(names) == 0 {
+					out = append(out, Finding{Subject: r.Tool, Level: LevelProblem, Text: "an env token has no value", Fix: r.Fix})
+				}
+				for _, name := range names {
+					out = append(out, Finding{Subject: r.Tool, Level: LevelProblem, Text: name + " has no value", Fix: r.Fix})
+				}
+				continue
+			}
+			text := cmp.Or(r.Detail, "the login is needed")
+			out = append(out, Finding{Subject: r.Tool, Level: LevelProblem, Text: text, Fix: r.Fix})
+		}
+	}
+	if len(out) == 0 {
+		return []Finding{{Level: LevelOK, Text: fmt.Sprintf("%d logins ok", len(results))}}, nil
+	}
+	return out, nil
+}
+
+// loginEndsSoon gives a note for an OAuth login that ends within a day and
+// has no refresh token.
+func (b *Bed) loginEndsSoon(r LoginResult) (Finding, bool) {
+	l := b.Logins()
+	if l.err != nil {
+		return Finding{}, false
+	}
+	d, ok := b.Set().Lookup(r.Tool)
+	if !ok || d.Spec.MCP == nil {
+		return Finding{}, false
+	}
+	key, err := mcpauth.KeyFor(d.Spec.MCP.URL)
+	if err != nil {
+		return Finding{}, false
+	}
+	st, err := l.client.Status(key)
+	if err != nil || !st.LoggedIn || st.Renewable || st.Expiry.IsZero() {
+		return Finding{}, false
+	}
+	left := time.Until(st.Expiry)
+	if left <= 0 || left > 24*time.Hour {
+		return Finding{}, false
+	}
+	text := fmt.Sprintf("the login ends in %s and has no refresh token", left.Round(time.Minute))
+	return Finding{Subject: r.Tool, Level: LevelNote, Text: text,
+		Fix: fmt.Sprintf("%s mcp login %s", b.name, r.Tool)}, true
+}
+
+// missingEnvNames gives the env names of a tool that have no value.
+func (b *Bed) missingEnvNames(d Declared) []string {
+	if d.Spec.MCP == nil {
+		return nil
+	}
+	l := b.Logins()
+	var out []string
+	for _, name := range d.Spec.MCP.Env {
+		if b.getenvValue(name) != "" {
+			continue
+		}
+		if l.store != nil {
+			if v, err := l.store.Env(d.Name, name); err == nil && v != "" {
+				continue
+			}
+		}
+		out = append(out, name)
+	}
+	return out
 }
 
 func (b *Bed) checkBinary(_ context.Context) ([]Finding, error) {

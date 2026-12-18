@@ -447,7 +447,7 @@ func TestIncludeResolve(t *testing.T) {
 }
 
 // writeTemp writes text to a new file in a temporary folder.
-func writeTemp(t *testing.T, name, text string) string {
+func writeTemp(t *testing.T, name, text string) string { //nolint:funcorder // helper after the tests
 	t.Helper()
 	p := filepath.Join(t.TempDir(), name)
 	if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
@@ -456,11 +456,62 @@ func writeTemp(t *testing.T, name, text string) string {
 	return p
 }
 
-func readFile(t *testing.T, p string) string {
+func readFile(t *testing.T, p string) string { //nolint:funcorder // helper after the tests
 	t.Helper()
 	data, err := os.ReadFile(p)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return string(data)
+}
+
+func TestDecodeLoginCheck(t *testing.T) {
+	t.Parallel()
+	c, err := LoadConfig(writeTemp(t, "toolbed.yaml", `version: 1
+tools:
+  slack-cli:
+    login: [slack-cli, auth, import]
+    check: [slack-cli, auth, status]
+  sling:
+    login:
+      - sling
+      - login
+    check:
+      - sling
+      - conns
+      - list
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Tools["slack-cli"].Login; !reflect.DeepEqual(got, []string{"slack-cli", "auth", "import"}) {
+		t.Fatalf("slack-cli login = %q", got)
+	}
+	if got := c.Tools["slack-cli"].Check; !reflect.DeepEqual(got, []string{"slack-cli", "auth", "status"}) {
+		t.Fatalf("slack-cli check = %q", got)
+	}
+	if got := c.Tools["sling"].Login; !reflect.DeepEqual(got, []string{"sling", "login"}) {
+		t.Fatalf("sling login = %q", got)
+	}
+	if got := c.Tools["sling"].Check; !reflect.DeepEqual(got, []string{"sling", "conns", "list"}) {
+		t.Fatalf("sling check = %q", got)
+	}
+	tests := []struct {
+		name, text, line string
+	}{
+		{"login scalar", "version: 1\ntools:\n  x:\n    login: x login\n", "line 4"},
+		{"check scalar", "version: 1\ntools:\n  x:\n    check: x status\n", "line 4"},
+		{"login empty", "version: 1\ntools:\n  x:\n    login: []\n", "line 4"},
+		{"check empty", "version: 1\ntools:\n  x:\n    check: []\n", "line 4"},
+		{"login number", "version: 1\ntools:\n  x:\n    login: [x, 1]\n", "line 4"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := LoadConfig(writeTemp(t, "toolbed.yaml", tt.text))
+			if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), tt.line) {
+				t.Fatalf("err = %v, want ErrInvalid at %s", err, tt.line)
+			}
+		})
+	}
 }

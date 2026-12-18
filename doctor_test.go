@@ -10,6 +10,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/trebi-ai/agent-toolbed/internal/fakebin"
+	"github.com/trebi-ai/agent-toolbed/mcpauth"
 )
 
 // slingLock adds sling with a download for darwin-arm64 to himalayaLock.
@@ -150,13 +154,82 @@ func TestLockWrittenBy(t *testing.T) {
 
 // newDoctorMachine has himalaya 3.0.0 against a lock of 1.2.0, sling with
 // no copy, and a link of jq to a missing file.
-func newDoctorMachine(t *testing.T) *versionMachine {
+func newDoctorMachine(t *testing.T) *versionMachine { //nolint:funcorder // helper after the tests
 	t.Helper()
 	m := newVersionMachine(t, map[string]string{"himalaya": "3.0.0"})
 	m.write(filepath.Join(m.home, "toolbed.yaml"), "version: 1\ntools:\n  himalaya:\n  jq:\n  sling:\n")
 	m.write(filepath.Join(m.home, "toolbed.lock"), himalayaLock+slingLock)
 	m.symlink(filepath.Join(m.prefix, "bin", "gone"), filepath.Join(m.home, "bin", "jq"))
 	return m
+}
+
+func TestDoctorLogins(t *testing.T) {
+	t.Parallel()
+	m := newVersionMachine(t, nil)
+	m.write(filepath.Join(m.home, "toolbed.yaml"), `version: 1
+tools:
+  badcheck:
+    login: [badcli, auth, login]
+    check: [badcli, auth, status]
+  github-mcp:
+    mcp:
+      command: [github-mcp-server, stdio]
+      env: [GH_TOKEN]
+  ended:
+    mcp: {url: https://mcp.ended.example/mcp, auth: oauth}
+  linear:
+    mcp: {url: https://mcp.linear.app/mcp, auth: oauth}
+  soon:
+    mcp: {url: https://mcp.soon.example/mcp, auth: oauth}
+`)
+	d := fakebin.New(t)
+	m.path = append(m.path, d.Path())
+	d.Program("badcli", "echo 'no login'; exit 1\n")
+	b := m.open(Options{})
+	st, err := b.store()
+	if err != nil {
+		t.Fatal(err)
+	}
+	endedKey, _ := mcpauth.KeyFor("https://mcp.ended.example/mcp")
+	if err := st.Save(endedKey, mcpauth.Record{Tool: "ended", Ended: &mcpauth.Ended{
+		At: time.Now(), Reason: "the server refused the refresh"}}); err != nil {
+		t.Fatal(err)
+	}
+	linearKey, _ := mcpauth.KeyFor("https://mcp.linear.app/mcp")
+	if err := st.Save(linearKey, mcpauth.Record{Tool: "linear", Token: &mcpauth.Token{
+		AccessToken: "a", RefreshToken: "r", Expiry: time.Now().Add(48 * time.Hour)}}); err != nil {
+		t.Fatal(err)
+	}
+	soonKey, _ := mcpauth.KeyFor("https://mcp.soon.example/mcp")
+	if err := st.Save(soonKey, mcpauth.Record{Tool: "soon", Token: &mcpauth.Token{
+		AccessToken: "a", Expiry: time.Now().Add(2 * time.Hour)}}); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := m.open(Options{}).Doctor(t.Context(), DoctorOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sawProblem, sawNote, sawEnded := false, false, false
+	for _, f := range rep.Findings {
+		if f.Area != "Logins" {
+			continue
+		}
+		switch f.Level {
+		case LevelProblem:
+			sawProblem = true
+		case LevelNote:
+			sawNote = true
+		}
+		if f.Subject == "ended" {
+			sawEnded = true
+			if f.Level != LevelProblem || f.Text != "the server refused the refresh" || f.Fix != "toolbed mcp login ended" {
+				t.Fatalf("ended finding = %+v", f)
+			}
+		}
+	}
+	if !sawProblem || !sawNote || !sawEnded {
+		t.Fatalf("findings = %+v", rep.Findings)
+	}
 }
 
 // problems gives "<area> <subject>" of each problem.

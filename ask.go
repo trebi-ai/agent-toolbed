@@ -43,6 +43,14 @@ const (
 	AskOpenBrowser QuestionKind = "open_browser"
 	// AskAppSecret asks for the client secret of an own app.
 	AskAppSecret QuestionKind = "app_secret"
+	// AskRunLogin asks whether to run the login command of a tool.
+	AskRunLogin QuestionKind = "run_login"
+	// AskEnvValue asks for the value of an env token.
+	AskEnvValue QuestionKind = "env_value"
+	// AskAddMCP asks to add the MCP server part of a tool.
+	AskAddMCP QuestionKind = "add_mcp"
+	// AskAddLogin asks to add the login and check parts of a tool.
+	AskAddLogin QuestionKind = "add_login"
 	// AskAllowSet asks before a set is added.
 	AskAllowSet QuestionKind = "allow_set"
 	// AskReplaceSet asks before a set replaces another folder of the same name.

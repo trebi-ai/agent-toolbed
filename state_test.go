@@ -5,7 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/trebi-ai/agent-toolbed/mcpauth"
 	"github.com/trebi-ai/agent-toolbed/statepack"
 )
 
@@ -115,7 +117,7 @@ func TestStateUnpack(t *testing.T) {
 	}
 }
 
-func newStateMachine(t *testing.T) *fakeMachine {
+func newStateMachine(t *testing.T) *fakeMachine { //nolint:funcorder // helper after the tests
 	t.Helper()
 	m := newFakeMachine(t)
 	m.write(filepath.Join(m.home, "toolbed.yaml"), rootStateConfig)
@@ -123,4 +125,35 @@ func newStateMachine(t *testing.T) *fakeMachine {
 	m.write(filepath.Join(m.user, ".sling", "env.yaml"), "secret: 1\n")
 	m.write(filepath.Join(m.user, ".sling", "bin", "sling"), "binary")
 	return m
+}
+
+func TestStatePlanListsStoreLogins(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	m.write(filepath.Join(m.home, "toolbed.yaml"), `version: 1
+tools:
+  linear:
+    mcp: {url: https://mcp.linear.app/mcp, auth: oauth}
+`)
+	b := m.open(Options{})
+	st, err := b.store()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _ := mcpauth.KeyFor("https://mcp.linear.app/mcp")
+	if err := st.Save(key, mcpauth.Record{Tool: "linear", Token: &mcpauth.Token{
+		AccessToken: "a", RefreshToken: "r", Expiry: time.Now().Add(time.Hour)}}); err != nil {
+		t.Fatal(err)
+	}
+	sp, err := m.open(Options{}).StatePlan(t.Context(), StateOptions{Tools: []string{"linear"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sp.Plan == nil || len(sp.Plan.Logins) != 1 {
+		t.Fatalf("plan = %+v", sp.Plan)
+	}
+	l := sp.Plan.Logins[0]
+	if l.Tool != "linear" || l.Store != statepack.StoreToolbed || l.Detail != "file" || !l.Found || l.Command != "toolbed login linear" {
+		t.Fatalf("login = %+v", l)
+	}
 }

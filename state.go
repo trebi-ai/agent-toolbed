@@ -64,7 +64,7 @@ func (p execProbe) Run(ctx context.Context, name string, args ...string) (int, e
 // tool with no state entry is listed as no state; it can still have a
 // login. An empty Tools selects the tools of the needs file, else each
 // declared tool.
-func (b *Bed) StatePlan(ctx context.Context, o StateOptions) (StatePlan, error) {
+func (b *Bed) StatePlan(ctx context.Context, o StateOptions) (StatePlan, error) { //nolint:gocyclo // one branch per state source
 	var sp StatePlan
 	set, err := b.setWithNeeds(o.Needs)
 	if err != nil {
@@ -117,9 +117,17 @@ func (b *Bed) StatePlan(ctx context.Context, o StateOptions) (StatePlan, error) 
 	if err != nil {
 		return sp, err
 	}
+	storeLogins := b.stateStoreLogins(names, set)
 	plan, err := statepack.NewPacker(b.env.Home, hints, b.log).Plan(ctx, entries)
+	if err != nil && (!errors.Is(err, statepack.ErrNoState) || len(storeLogins) == 0) {
+		return sp, err
+	}
+	if plan == nil {
+		plan = &statepack.Plan{}
+	}
+	plan.Logins = append(plan.Logins, storeLogins...)
 	sp.Plan = plan
-	return sp, err
+	return sp, nil
 }
 
 // setWithNeeds gives the merged layers with the names of a needs file.

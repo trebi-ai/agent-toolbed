@@ -134,3 +134,38 @@ func TestSetHonorsConfigLayers(t *testing.T) {
 		t.Fatal("layers: [yours] dropped the user layer")
 	}
 }
+
+func TestMergeLoginCheck(t *testing.T) {
+	t.Parallel()
+	yours := Layer{Name: LayerYours, Tools: map[string]ToolSpec{
+		"x": {Login: []string{"x", "login"}},
+	}}
+	product := Layer{Name: LayerProduct, Tools: map[string]ToolSpec{
+		"x": {Check: []string{"x", "status"}},
+		"y": {Login: []string{"y", "auth", "login"}, Check: []string{"y", "auth", "status"}},
+	}}
+	set := Merge(yours, product)
+	got, _ := set.Lookup("x")
+	if !reflect.DeepEqual(got.Spec.Login, []string{"x", "login"}) || !reflect.DeepEqual(got.Spec.Check, []string{"x", "status"}) {
+		t.Fatalf("x = %+v", got.Spec)
+	}
+	got, _ = set.Lookup("y")
+	if !reflect.DeepEqual(got.Spec.Login, []string{"y", "auth", "login"}) || !reflect.DeepEqual(got.Spec.Check, []string{"y", "auth", "status"}) {
+		t.Fatalf("y = %+v", got.Spec)
+	}
+	p := writeTemp(t, "toolbed.yaml", "version: 1\ntools:\n")
+	c, err := LoadConfig(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Add("x", ToolSpec{Login: []string{"x", "login"}, Check: []string{"x", "status"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Save(); err != nil {
+		t.Fatal(err)
+	}
+	want := "version: 1\ntools:\n  x:\n    login: [x, login]\n    check: [x, status]\n"
+	if text := readFile(t, p); text != want {
+		t.Fatalf("config =\n%s\nwant\n%s", text, want)
+	}
+}

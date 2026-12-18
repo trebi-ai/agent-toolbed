@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/urfave/cli/v3"
 
@@ -437,7 +438,7 @@ func (a *app) printRows(p printer, b *toolbed.Bed, rows []toolbed.Row, skills ma
 	if len(rows) == 0 {
 		return p.Line("no tools yet: %s add <tool>", a.opts.Name)
 	}
-	header := []string{"TOOL", "VERSION", "INSTALLED BY", "SOURCE", "STATE", "SKILLS", "MCP"}
+	header := []string{"TOOL", "VERSION", "INSTALLED BY", "SOURCE", "STATE", "SKILLS", "MCP", "LOGIN"}
 	mismatch := slices.ContainsFunc(rows, func(r toolbed.Row) bool { return r.Mismatch != nil })
 	if mismatch {
 		header = append(header, "NOTE")
@@ -454,7 +455,7 @@ func (a *app) printRows(p printer, b *toolbed.Bed, rows []toolbed.Row, skills ma
 			src = "?"
 			noSource = append(noSource, fmt.Sprintf("%s has no source for other machines: %s add %s --from <source>", r.Name, a.opts.Name, r.Name))
 		}
-		cells := []string{r.Name, r.Version, installedBy(b, r, present), src, stateText(r.State), strconv.Itoa(skills[r.Name]), string(r.MCP)}
+		cells := []string{r.Name, r.Version, installedBy(b, r, present), src, stateText(r.State), strconv.Itoa(skills[r.Name]), string(r.MCP), loginCell(r.Login)}
 		if mismatch {
 			cells = append(cells, mismatchText(r))
 		}
@@ -566,6 +567,53 @@ func mismatchText(r toolbed.Row) string {
 		return "two copies: " + r.Mismatch.Locked + " for strict runs"
 	}
 	return "! lock says " + r.Mismatch.Locked
+}
+
+// loginCell is the LOGIN cell of ls.
+func loginCell(r *toolbed.LoginResult) string {
+	if r == nil {
+		return ""
+	}
+	switch r.State {
+	case toolbed.LoginOK:
+		switch r.Kind {
+		case toolbed.LoginOAuth:
+			if t, err := time.Parse(time.RFC3339, r.Detail); err == nil {
+				if d := time.Until(t); d > 0 {
+					return "✓ renews in " + shortDuration(d)
+				}
+			}
+			return "✓ logged in"
+		case toolbed.LoginEnv:
+			return "✓ env token"
+		default:
+			if r.Detail != "" {
+				return "✓ " + r.Detail
+			}
+			return "✓ logged in"
+		}
+	case toolbed.LoginEnded:
+		return "✗ ended"
+	case toolbed.LoginNeeded:
+		return "✗ needed"
+	case toolbed.LoginFailed:
+		return "✗ failed"
+	case toolbed.LoginSkipped:
+		return "-"
+	}
+	return ""
+}
+
+// shortDuration writes 52 m, 3 h, or 2 d.
+func shortDuration(d time.Duration) string {
+	switch {
+	case d >= 24*time.Hour:
+		return fmt.Sprintf("%d d", int(d/(24*time.Hour)))
+	case d >= time.Hour:
+		return fmt.Sprintf("%d h", int(d/time.Hour))
+	default:
+		return fmt.Sprintf("%d m", int(d/time.Minute))
+	}
 }
 
 func stateText(s *toolbed.StateSpec) string {

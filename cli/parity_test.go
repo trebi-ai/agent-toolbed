@@ -49,6 +49,7 @@ var commandMethods = map[string]string{
 	"mcp ls --found": "FoundMCP",
 	"mcp status":     "Logins().MCPStatus",
 	"token":          "Logins().Token",
+	"login":          "Logins().Login",
 	"skills ls":      "SkillList",
 	"which skill":    "WhichSkill",
 	"which mcp":      "WhichMCP",

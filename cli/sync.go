@@ -207,9 +207,12 @@ func (a *app) printLock(p printer, rep toolbed.LockReport, dry bool) error {
 	return nil
 }
 
-func (a *app) printSync(p printer, b *toolbed.Bed, rep toolbed.SyncReport, dry bool) error {
+func (a *app) printSync(p printer, b *toolbed.Bed, rep toolbed.SyncReport, dry bool) error { //nolint:gocyclo // one branch per report part
 	if len(rep.Results) == 0 && len(rep.Skills) == 0 && len(rep.SkillNotes) == 0 && len(rep.MCP) == 0 {
-		return p.Line("no tools yet: %s add <tool>", a.opts.Name)
+		if err := p.Line("no tools yet: %s add <tool>", a.opts.Name); err != nil {
+			return err
+		}
+		return a.printLoginsToDo(p, b)
 	}
 	if len(rep.Results) > 0 {
 		t := p.Table()
@@ -232,12 +235,29 @@ func (a *app) printSync(p printer, b *toolbed.Bed, rep toolbed.SyncReport, dry b
 		return err
 	}
 	if dry {
-		return p.Line("dry run: nothing installed")
+		if err := p.Line("dry run: nothing installed"); err != nil {
+			return err
+		}
+		return a.printLoginsToDo(p, b)
 	}
 	if n := rep.Bin; len(n.Linked)+len(n.Stubbed)+len(n.Removed) > 0 {
-		return p.Line("bin: %d linked · %d stubbed · %d removed", len(n.Linked), len(n.Stubbed), len(n.Removed))
+		if err := p.Line("bin: %d linked · %d stubbed · %d removed", len(n.Linked), len(n.Stubbed), len(n.Removed)); err != nil {
+			return err
+		}
 	}
-	return nil
+	return a.printLoginsToDo(p, b)
+}
+
+// printLoginsToDo writes the pending login line at the end of sync.
+func (a *app) printLoginsToDo(p printer, b *toolbed.Bed) error {
+	n, err := b.Logins().Pending()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return nil
+	}
+	return p.Line("! logins to do: %d → %s login", n, a.opts.Name)
 }
 
 // syncRow is one line of sync: a mark, the tool, how it gets here, and the

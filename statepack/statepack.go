@@ -28,10 +28,12 @@ type Store string
 
 // Login is a login that a folder copy does not move. Found is true when the
 // probe found the item on this machine; it is false when this system has no
-// probe. Command logs in again.
+// probe. Detail gives the backend of the toolbed store. Command logs in
+// again.
 type Login struct {
 	Tool    string `json:"tool"`
 	Store   Store  `json:"store,omitempty"`
+	Detail  string `json:"detail,omitempty"`
 	Found   bool   `json:"found"`
 	Command string `json:"command"`
 }
@@ -108,6 +110,7 @@ const (
 	StoreKeychain          Store = "keychain"
 	StoreSecretService     Store = "secret-service"
 	StoreCredentialManager Store = "credential-manager"
+	StoreToolbed           Store = "toolbed"
 )
 
 const (

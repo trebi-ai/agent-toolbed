@@ -1,0 +1,31 @@
+[
+  {
+    "tool": "github-mcp",
+    "kind": "env",
+    "state": "ok",
+    "detail": "from the env",
+    "ran": false
+  },
+  {
+    "tool": "linear",
+    "kind": "oauth",
+    "state": "ended",
+    "detail": "the server refused the refresh",
+    "ran": false,
+    "fix": "toolbed mcp login linear"
+  },
+  {
+    "tool": "slack-cli",
+    "kind": "command",
+    "state": "ok",
+    "detail": "2 workspaces",
+    "ran": true
+  },
+  {
+    "tool": "sling",
+    "kind": "command",
+    "state": "ok",
+    "detail": "6 connections",
+    "ran": false
+  }
+]

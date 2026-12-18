@@ -338,13 +338,20 @@ func (a *app) unpackNotes(v stateOutput) []string {
 
 // loginText tells what to do for a login that a folder copy does not move.
 func loginText(l statepack.Login, where string) string {
+	store := string(l.Store)
+	if l.Store == statepack.StoreToolbed {
+		store = "toolbed"
+		if l.Detail != "" {
+			store = fmt.Sprintf("toolbed (%s)", l.Detail)
+		}
+	}
 	switch {
 	case l.Store == "":
 		return fmt.Sprintf("a login outside its folder → log in again on %s (%s)", where, l.Command)
 	case l.Found:
-		return fmt.Sprintf("%s → log in again on %s (%s)", l.Store, where, l.Command)
+		return fmt.Sprintf("%s → log in again on %s (%s)", store, where, l.Command)
 	}
-	return fmt.Sprintf("%s: no login found (%s)", l.Store, l.Command)
+	return fmt.Sprintf("%s: no login found (%s)", store, l.Command)
 }
 
 // skippedText is "skipped bin 6.5 GB, logs 281 MB", with at most three paths.

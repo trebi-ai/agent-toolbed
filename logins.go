@@ -1,14 +1,23 @@
 package toolbed
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
+	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/trebi-ai/agent-toolbed/mcpauth"
+	"github.com/trebi-ai/agent-toolbed/statepack"
 )
 
 // Logins is the login view of a bed: the login store, the OAuth client,
@@ -307,7 +316,7 @@ func (b *Bed) MCPConnect(ctx context.Context, tool string, in io.Reader, out io.
 	}
 }
 
-func (l *Logins) ownApp(ctx context.Context, tool string, s *MCPSpec, key string) (*mcpauth.OwnApp, error) {
+func (l *Logins) ownApp(ctx context.Context, tool string, s *MCPSpec, key string) (*mcpauth.OwnApp, error) { //nolint:funcorder // helpers after the exported methods
 	if s.ClientID == "" {
 		return nil, nil
 	}
@@ -340,7 +349,7 @@ func (l *Logins) ownApp(ctx context.Context, tool string, s *MCPSpec, key string
 	return &mcpauth.OwnApp{ClientID: s.ClientID, ClientSecret: secret}, nil
 }
 
-func (l *Logins) browserLogin(ctx context.Context, tool, key string, s *MCPSpec, own *mcpauth.OwnApp, o MCPLoginOptions) (mcpauth.Status, error) {
+func (l *Logins) browserLogin(ctx context.Context, tool, key string, s *MCPSpec, own *mcpauth.OwnApp, o MCPLoginOptions) (mcpauth.Status, error) { //nolint:funcorder // helpers after the exported methods
 	if l.b.asker == nil {
 		return mcpauth.Status{}, ErrNeedsAnswer
 	}
@@ -370,4 +379,646 @@ func (l *Logins) browserLogin(ctx context.Context, tool, key string, s *MCPSpec,
 	}
 	l.b.emit(Event{Kind: EventLoginDone, Command: "mcp login", Tool: tool, Part: PartLogin, Text: "logged in"})
 	return st, nil
+}
+
+// LoginKind names how a tool gives its login.
+type LoginKind string
+
+// The kinds of login of a tool.
+const (
+	LoginCommand LoginKind = "command"
+	LoginOAuth   LoginKind = "oauth"
+	LoginEnv     LoginKind = "env"
+)
+
+// LoginState names the state of a login.
+type LoginState string
+
+// The states of a login.
+const (
+	LoginOK      LoginState = "ok"
+	LoginNeeded  LoginState = "needed"
+	LoginEnded   LoginState = "ended"
+	LoginFailed  LoginState = "failed"
+	LoginSkipped LoginState = "skipped"
+)
+
+// LoginResult is one result of Login. Detail is the first line of the check
+// output, the OAuth expiry, or "from the env". It never holds a secret.
+type LoginResult struct {
+	Tool   string     `json:"tool"`
+	Kind   LoginKind  `json:"kind"`
+	State  LoginState `json:"state"`
+	Detail string     `json:"detail,omitempty"`
+	Ran    bool       `json:"ran"`
+	Fix    string     `json:"fix,omitempty"`
+}
+
+// LoginOptions configures Login. In, Out, and Err are the terminal of an
+// interactive login command; nil means that there is no terminal.
+type LoginOptions struct {
+	Tools     []string
+	In        io.Reader
+	Out       io.Writer
+	Err       io.Writer
+	CheckOnly bool
+	// checkTimeout bounds one check command. Zero is 20 seconds.
+	checkTimeout time.Duration
+}
+
+const loginCheckTimeout = 20 * time.Second
+
+type loginCacheEntry struct {
+	State     LoginState `json:"state"`
+	Detail    string     `json:"detail"`
+	CheckedAt time.Time  `json:"checked_at"`
+}
+
+type loginTool struct {
+	d    Declared
+	kind LoginKind
+}
+
+// loginKindFor gives the kind of login of a tool entry, and false when the
+// entry needs no login.
+func loginKindFor(spec ToolSpec) (LoginKind, bool) {
+	if len(spec.Check) > 0 || len(spec.Login) > 0 {
+		return LoginCommand, true
+	}
+	if spec.MCP != nil {
+		if spec.MCP.Auth == MCPAuthOAuth && spec.MCP.URL != "" {
+			return LoginOAuth, true
+		}
+		if len(spec.MCP.Env) > 0 {
+			return LoginEnv, true
+		}
+	}
+	return "", false
+}
+
+func (l *Logins) loginFix(tool string, kind LoginKind, spec ToolSpec) string { //nolint:funcorder // helpers after the exported methods
+	switch kind {
+	case LoginOAuth:
+		return fmt.Sprintf("%s mcp login %s", l.b.name, tool)
+	case LoginEnv:
+		return fmt.Sprintf("%s login %s", l.b.name, tool)
+	case LoginCommand:
+		if len(spec.Login) > 0 {
+			return strings.Join(spec.Login, " ")
+		}
+		return fmt.Sprintf("%s login %s", l.b.name, tool)
+	}
+	return fmt.Sprintf("%s login %s", l.b.name, tool)
+}
+
+func (l *Logins) loginTools(names []string) ([]loginTool, error) { //nolint:funcorder // helpers after the exported methods
+	set := l.b.Set()
+	declared := map[string]Declared{}
+	for _, d := range set.Tools() {
+		declared[d.Name] = d
+	}
+	for _, n := range names {
+		if _, ok := declared[n]; !ok {
+			return nil, fmt.Errorf("%w: %s is not declared", ErrNotFound, n)
+		}
+	}
+	var out []loginTool
+	for _, d := range set.Tools() {
+		if len(names) > 0 && !slices.Contains(names, d.Name) {
+			continue
+		}
+		kind, ok := loginKindFor(d.Spec)
+		if !ok {
+			continue
+		}
+		out = append(out, loginTool{d: d, kind: kind})
+	}
+	return out, nil
+}
+
+// Login runs the check of each selected tool that needs a login, and logs
+// in to each tool that needs it. With CheckOnly it asks nothing and runs no
+// login command. It writes the results to cache/logins.json and emits
+// EventLoginStart and EventLoginDone.
+func (l *Logins) Login(ctx context.Context, o LoginOptions) ([]LoginResult, error) {
+	if !o.CheckOnly {
+		if err := l.b.writable(); err != nil {
+			return nil, err
+		}
+	}
+	sel, err := l.loginTools(o.Tools)
+	if err != nil {
+		return nil, err
+	}
+	timeout := o.checkTimeout
+	if timeout <= 0 {
+		timeout = loginCheckTimeout
+	}
+	results := make([]LoginResult, len(sel))
+	if o.CheckOnly {
+		var wg sync.WaitGroup
+		sem := make(chan struct{}, 4)
+		for i := range sel {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				results[i] = l.loginOne(ctx, sel[i], o, timeout)
+			}(i)
+		}
+		wg.Wait()
+		for _, r := range results {
+			l.emitLogin(r)
+		}
+	} else {
+		for i := range sel {
+			l.b.emit(Event{Kind: EventLoginStart, Command: "login", Tool: sel[i].d.Name, Part: PartLogin})
+			results[i] = l.loginOne(ctx, sel[i], o, timeout)
+			l.b.emit(loginDoneEvent(results[i]))
+		}
+	}
+	if err := l.saveLoginCache(results); err != nil {
+		return results, err
+	}
+	return results, nil
+}
+
+func (l *Logins) emitLogin(r LoginResult) { //nolint:funcorder // helpers after the exported methods
+	l.b.emit(Event{Kind: EventLoginStart, Command: "login", Tool: r.Tool, Part: PartLogin})
+	l.b.emit(loginDoneEvent(r))
+}
+
+func loginDoneEvent(r LoginResult) Event {
+	e := Event{Kind: EventLoginDone, Command: "login", Tool: r.Tool, Part: PartLogin,
+		Text: string(r.State), Err: ""}
+	if r.Detail != "" {
+		e.Text = r.Detail
+	}
+	if r.State == LoginFailed {
+		e.Err = r.Detail
+	}
+	return e
+}
+
+func (l *Logins) loginOne(ctx context.Context, t loginTool, o LoginOptions, timeout time.Duration) LoginResult { //nolint:funcorder // helpers after the exported methods
+	res := LoginResult{Tool: t.d.Name, Kind: t.kind}
+	switch t.kind {
+	case LoginCommand:
+		return l.loginCommand(ctx, t, o, timeout, res)
+	case LoginOAuth:
+		return l.loginOAuth(ctx, t, o, res)
+	case LoginEnv:
+		return l.loginEnv(ctx, t, o, res)
+	}
+	res.State = LoginSkipped
+	return res
+}
+
+func (l *Logins) loginCommand(ctx context.Context, t loginTool, o LoginOptions, timeout time.Duration, res LoginResult) LoginResult { //nolint:gocyclo,funcorder // one branch per check and login step
+	spec := t.d.Spec
+	if len(spec.Check) > 0 {
+		ok, detail := l.runCheck(ctx, spec.Check, timeout)
+		if ok {
+			res.State, res.Detail = LoginOK, detail
+			return res
+		}
+		loginLine := strings.Join(spec.Login, " ")
+		if len(spec.Login) == 0 {
+			res.State, res.Detail, res.Fix = LoginNeeded, detail, l.loginFix(t.d.Name, t.kind, spec)
+			return res
+		}
+		if o.CheckOnly {
+			res.State, res.Detail, res.Fix = LoginNeeded, detail, loginLine
+			return res
+		}
+		okAsk, err := l.b.confirm(ctx, Question{Kind: AskRunLogin, Subject: t.d.Name,
+			Text: "run " + loginLine + "?", Default: true})
+		if err != nil {
+			if errors.Is(err, ErrNeedsAnswer) {
+				res.State, res.Detail, res.Fix = LoginNeeded, detail, loginLine
+			} else {
+				res.State, res.Detail, res.Fix = LoginFailed, firstLine(err.Error()), loginLine
+			}
+			return res
+		}
+		if !okAsk {
+			res.State, res.Detail, res.Fix = LoginSkipped, detail, loginLine
+			return res
+		}
+		res.Ran = true
+		runErr := l.runLogin(ctx, spec.Login, o)
+		ok, detail2 := l.runCheck(ctx, spec.Check, timeout)
+		if ok {
+			res.State, res.Detail = LoginOK, detail2
+			return res
+		}
+		res.State, res.Fix = LoginFailed, loginLine
+		switch {
+		case detail2 != "":
+			res.Detail = detail2
+		case runErr != nil:
+			res.Detail = firstLine(runErr.Error())
+		default:
+			res.Detail = detail
+		}
+		return res
+	}
+	if len(spec.Login) > 0 {
+		loginLine := strings.Join(spec.Login, " ")
+		if o.CheckOnly {
+			res.State, res.Fix = LoginNeeded, loginLine
+			return res
+		}
+		okAsk, err := l.b.confirm(ctx, Question{Kind: AskRunLogin, Subject: t.d.Name,
+			Text: "run " + loginLine + "?", Default: true})
+		if err != nil {
+			if errors.Is(err, ErrNeedsAnswer) {
+				res.State, res.Fix = LoginNeeded, loginLine
+			} else {
+				res.State, res.Detail, res.Fix = LoginFailed, firstLine(err.Error()), loginLine
+			}
+			return res
+		}
+		if !okAsk {
+			res.State, res.Fix = LoginSkipped, loginLine
+			return res
+		}
+		res.Ran = true
+		if err := l.runLogin(ctx, spec.Login, o); err != nil {
+			res.State, res.Detail, res.Fix = LoginFailed, firstLine(err.Error()), loginLine
+			return res
+		}
+		res.State = LoginOK
+		return res
+	}
+	res.State = LoginSkipped
+	return res
+}
+
+func (l *Logins) loginOAuth(ctx context.Context, t loginTool, o LoginOptions, res LoginResult) LoginResult { //nolint:funcorder // helpers after the exported methods
+	fix := l.loginFix(t.d.Name, LoginOAuth, ToolSpec{})
+	if l.err != nil {
+		res.State, res.Detail, res.Fix = LoginFailed, firstLine(l.err.Error()), fix
+		return res
+	}
+	s := t.d.Spec.MCP
+	key, err := mcpauth.KeyFor(s.URL)
+	if err != nil {
+		res.State, res.Detail, res.Fix = LoginFailed, firstLine(err.Error()), fix
+		return res
+	}
+	st, err := l.client.Status(key)
+	if err != nil {
+		res.State, res.Detail, res.Fix = LoginFailed, firstLine(err.Error()), fix
+		return res
+	}
+	if st.Ended != nil {
+		res.State, res.Detail, res.Fix = LoginEnded, st.Ended.Reason, fix
+		return res
+	}
+	if st.LoggedIn {
+		res.State, res.Detail = LoginOK, expiryDetail(st.Expiry)
+		return res
+	}
+	if o.CheckOnly {
+		res.State, res.Fix = LoginNeeded, fix
+		return res
+	}
+	st, err = l.MCPLogin(ctx, t.d.Name, MCPLoginOptions{})
+	if err != nil {
+		if errors.Is(err, ErrNeedsAnswer) {
+			res.State, res.Fix = LoginNeeded, fix
+		} else {
+			res.State, res.Detail, res.Fix = LoginFailed, firstLine(err.Error()), fix
+		}
+		return res
+	}
+	res.Ran = true
+	if !st.LoggedIn {
+		res.State, res.Fix = LoginSkipped, fix
+		return res
+	}
+	res.State, res.Detail = LoginOK, expiryDetail(st.Expiry)
+	return res
+}
+
+func (l *Logins) loginEnv(ctx context.Context, t loginTool, o LoginOptions, res LoginResult) LoginResult { //nolint:gocyclo,funcorder // one branch per env name
+	fix := l.loginFix(t.d.Name, LoginEnv, ToolSpec{})
+	if l.err != nil {
+		res.State, res.Detail, res.Fix = LoginFailed, firstLine(l.err.Error()), fix
+		return res
+	}
+	names := t.d.Spec.MCP.Env
+	var missing []string
+	allEnv := true
+	for _, name := range names {
+		if l.b.getenvValue(name) != "" {
+			continue
+		}
+		allEnv = false
+		v, err := l.store.Env(t.d.Name, name)
+		if err == nil && v != "" {
+			continue
+		}
+		if err != nil && !errors.Is(err, mcpauth.ErrNoValue) {
+			res.State, res.Detail, res.Fix = LoginFailed, firstLine(err.Error()), fix
+			return res
+		}
+		missing = append(missing, name)
+	}
+	if len(missing) == 0 {
+		res.State = LoginOK
+		if allEnv {
+			res.Detail = "from the env"
+		}
+		return res
+	}
+	if o.CheckOnly {
+		res.State, res.Fix = LoginNeeded, fix
+		return res
+	}
+	for _, name := range missing {
+		val, err := l.b.secret(ctx, Question{Kind: AskEnvValue, Subject: t.d.Name, Text: name + ":"})
+		if err != nil {
+			if errors.Is(err, ErrNeedsAnswer) {
+				res.State, res.Fix = LoginNeeded, fix
+			} else {
+				res.State, res.Detail, res.Fix = LoginFailed, firstLine(err.Error()), fix
+			}
+			return res
+		}
+		if val == "" {
+			res.State, res.Fix = LoginSkipped, fix
+			return res
+		}
+		if err := l.store.SetEnv(t.d.Name, name, val); err != nil {
+			res.State, res.Detail, res.Fix = LoginFailed, firstLine(err.Error()), fix
+			return res
+		}
+		res.Ran = true
+	}
+	res.State = LoginOK
+	return res
+}
+
+func expiryDetail(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
+func firstLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexAny(s, "\r\n"); i >= 0 {
+		s = strings.TrimSpace(s[:i])
+	}
+	if utf8.RuneCountInString(s) > 120 {
+		s = string([]rune(s)[:120])
+	}
+	return s
+}
+
+func (l *Logins) runCheck(ctx context.Context, argv []string, timeout time.Duration) (bool, string) { //nolint:funcorder // helpers after the exported methods
+	prog, ok := lookPath(argv[0], l.b.home.Bin()+string(os.PathListSeparator)+l.b.pathText())
+	if !ok {
+		return false, argv[0] + ": not found"
+	}
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, prog, argv[1:]...)
+	cmd.Env = l.b.probeEnv()
+	cmd.Stdin = nil
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err := cmd.Run()
+	detail := firstLine(out.String())
+	if err == nil {
+		return true, detail
+	}
+	if detail == "" {
+		if errors.Is(cctx.Err(), context.DeadlineExceeded) {
+			return false, "timed out"
+		}
+		return false, firstLine(err.Error())
+	}
+	return false, detail
+}
+
+func (l *Logins) runLogin(ctx context.Context, argv []string, o LoginOptions) error { //nolint:funcorder // helpers after the exported methods
+	prog, ok := lookPath(argv[0], l.b.home.Bin()+string(os.PathListSeparator)+l.b.pathText())
+	if !ok {
+		return fmt.Errorf("%s: command not found", argv[0])
+	}
+	cmd := exec.CommandContext(ctx, prog, argv[1:]...)
+	cmd.Env = l.b.probeEnv()
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = o.In, o.Out, o.Err
+	return cmd.Run()
+}
+
+func loginCachePath(home Home) string { return filepath.Join(home.Cache(), "logins.json") }
+
+func readLoginCache(home Home) (map[string]loginCacheEntry, error) {
+	path := loginCachePath(home)
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]loginCacheEntry{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]loginCacheEntry{}
+	if err := json.Unmarshal(data, &out); err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	return out, nil
+}
+
+func (l *Logins) saveLoginCache(results []LoginResult) error { //nolint:funcorder // helpers after the exported methods
+	if len(results) == 0 {
+		return nil
+	}
+	entries, err := readLoginCache(l.b.home)
+	if err != nil {
+		entries = map[string]loginCacheEntry{}
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	for _, r := range results {
+		entries[r.Tool] = loginCacheEntry{State: r.State, Detail: r.Detail, CheckedAt: now}
+	}
+	data, err := json.MarshalIndent(entries, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFile(loginCachePath(l.b.home), append(data, '\n'))
+}
+
+// Cached reads cache/logins.json. It runs no command and reaches no network.
+// List uses it, so ls runs no command.
+func (l *Logins) Cached() (map[string]LoginResult, error) {
+	entries, err := readLoginCache(l.b.home)
+	if err != nil {
+		return nil, err
+	}
+	set := l.b.Set()
+	out := make(map[string]LoginResult, len(entries))
+	for tool, e := range entries {
+		r := LoginResult{Tool: tool, State: e.State, Detail: e.Detail}
+		if d, ok := set.Lookup(tool); ok {
+			if kind, ok := loginKindFor(d.Spec); ok {
+				r.Kind = kind
+				if r.State == LoginNeeded || r.State == LoginEnded || r.State == LoginFailed {
+					r.Fix = l.loginFix(tool, kind, d.Spec)
+				}
+			}
+		}
+		out[tool] = r
+	}
+	return out, nil
+}
+
+// Pending gives the count of declared tools whose login is not done, from
+// the cached results and the store. It runs no command.
+func (l *Logins) Pending() (int, error) {
+	cached, err := l.Cached()
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, d := range l.b.Set().Tools() {
+		kind, ok := loginKindFor(d.Spec)
+		if !ok {
+			continue
+		}
+		if r, ok := cached[d.Name]; ok {
+			if r.State != LoginOK && r.State != LoginSkipped {
+				n++
+			}
+			continue
+		}
+		if !l.storedLoginOK(d, kind) {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (l *Logins) storedLoginOK(d Declared, kind LoginKind) bool { //nolint:funcorder // helpers after the exported methods
+	switch kind {
+	case LoginCommand:
+		return false
+	case LoginOAuth:
+		if l.err != nil {
+			return false
+		}
+		key, err := mcpauth.KeyFor(d.Spec.MCP.URL)
+		if err != nil {
+			return false
+		}
+		st, err := l.client.Status(key)
+		return err == nil && st.LoggedIn
+	case LoginEnv:
+		if l.err != nil {
+			return false
+		}
+		for _, name := range d.Spec.MCP.Env {
+			if l.b.getenvValue(name) != "" {
+				continue
+			}
+			v, err := l.store.Env(d.Name, name)
+			if err != nil || v == "" {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func (l *Logins) checkEnvName(tool, name string) error { //nolint:funcorder // helpers after the exported methods
+	d, ok := l.b.Set().Lookup(tool)
+	if !ok {
+		return fmt.Errorf("%w: %s is not declared", ErrNotFound, tool)
+	}
+	if d.Spec.MCP == nil || !slices.Contains(d.Spec.MCP.Env, name) {
+		return fmt.Errorf("%w: %s does not list env %s", ErrInvalid, tool, name)
+	}
+	return nil
+}
+
+// stateStoreLogins gives one statepack.Login for each OAuth login and each
+// env name of the selected tools. A state pack moves the login folders of
+// the tools, not the toolbed store.
+func (b *Bed) stateStoreLogins(names []string, set Set) []statepack.Login { //nolint:gocyclo,funcorder // one branch per login kind
+	l := b.Logins()
+	backend := string(l.Backend())
+	var out []statepack.Login
+	for _, n := range names {
+		d, ok := set.Lookup(n)
+		if !ok || d.Spec.MCP == nil {
+			continue
+		}
+		s := d.Spec.MCP
+		command := fmt.Sprintf("%s login %s", b.name, n)
+		if s.Auth == MCPAuthOAuth && s.URL != "" {
+			found := false
+			if l.err == nil && l.store != nil {
+				if key, err := mcpauth.KeyFor(s.URL); err == nil {
+					if _, err := l.store.Load(key); err == nil {
+						found = true
+					}
+				}
+			}
+			out = append(out, statepack.Login{Tool: n, Store: statepack.StoreToolbed,
+				Detail: backend, Found: found, Command: command})
+		}
+		for _, name := range s.Env {
+			found := b.getenvValue(name) != ""
+			if !found && l.err == nil && l.store != nil {
+				if v, err := l.store.Env(n, name); err == nil && v != "" {
+					found = true
+				}
+			}
+			out = append(out, statepack.Login{Tool: n, Store: statepack.StoreToolbed,
+				Detail: backend, Found: found, Command: command})
+		}
+	}
+	return out
+}
+
+// SetEnv keeps one env value of the tool in the store. Name must be in the
+// mcp.env list of the merged entry.
+func (l *Logins) SetEnv(ctx context.Context, tool, name, value string) error {
+	if err := l.b.writable(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := l.checkEnvName(tool, name); err != nil {
+		return err
+	}
+	if l.err != nil {
+		return l.err
+	}
+	return l.store.SetEnv(tool, name, value)
+}
+
+// DeleteEnv removes one env value of the tool from the store. Name must be
+// in the mcp.env list of the merged entry.
+func (l *Logins) DeleteEnv(ctx context.Context, tool, name string) error {
+	if err := l.b.writable(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := l.checkEnvName(tool, name); err != nil {
+		return err
+	}
+	if l.err != nil {
+		return l.err
+	}
+	return l.store.DeleteEnv(tool, name)
 }

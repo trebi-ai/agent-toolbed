@@ -38,6 +38,7 @@ A line such as "jq is 1.8.0 here, the lock says 1.7.1" is a version mismatch. Re
 
 - Import the tools that your sessions used: [IMPORT.md](IMPORT.md).
 - Move tools and their state to a new machine: [MOVE.md](MOVE.md).
+- Logins, their three kinds, and where each secret lives: [LOGINS.md](LOGINS.md).
 - Send or receive a set of tools: [SETS.md](SETS.md).
 - Managers and manager files: [MANAGERS.md](MANAGERS.md).
 - Skills, their links, trust, diff and pin: [SKILLS.md](SKILLS.md).

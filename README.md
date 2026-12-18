@@ -183,6 +183,35 @@ tools:
 
 `toolbed mcp ls` lists the servers, and `toolbed mcp ls --found` lists the entries in the harness files with `owned` true for entries that toolbed wrote. `toolbed which mcp <name>` shows where a server is declared and what each harness has. `toolbed remove <tool> --mcp` removes only the MCP part. `sync` writes the marked block `toolbed mcp` in a TOML file and rewrites only the `mcpServers` or `mcp` members of a JSON file; a JSON file with comments is left as it is and gets a note with the text to add by hand. Each changed file gets a backup in `<home>/backups/<time>/`. `doctor` reports an entry of the user, an edited entry, an entry to add by hand, the OMP gap, and a file that does not parse.
 
+## Logins
+
+A tool entry can have a login, and `toolbed login` checks and completes the logins of the declared tools. Each app and each product starts the same binary as the same user, so they all read the same login.
+
+There are three kinds of login:
+
+| Kind | Entry | Where the secret lives | How to log in |
+|---|---|---|---|
+| A tool login in its own home | `login: [...]` and `check: [...]` | The home of the tool, in its own files | `toolbed login` asks, then runs the login command |
+| A remote MCP server with OAuth | `mcp: {url: ..., auth: oauth}` | The toolbed store | `toolbed mcp login <tool>` |
+| A local MCP server that takes an env token | `mcp: {env: [NAME]}` | The toolbed store | `toolbed login` asks for each missing value |
+
+```yaml
+tools:
+  slack-cli:
+    login: [slack-cli, auth, import]
+    check: [slack-cli, auth, status]
+  sling:
+    check: [sling, conns, list]
+  linear:
+    mcp: {url: https://mcp.linear.app/mcp, auth: oauth}
+  github-mcp:
+    mcp: {command: [github-mcp-server, stdio], env: [GITHUB_PERSONAL_ACCESS_TOKEN]}
+```
+
+`toolbed login` goes over each tool that needs a login. It runs the `check` command, asks before it runs the `login` command, runs the OAuth login of a remote server, and asks for each env token that the store does not have. With no terminal it asks nothing and prints the command to run. `--json` gives the results: `tool`, `kind`, `state`, `detail`, `ran`, and `fix`. `detail` is the first line of the check output, the OAuth expiry, or `from the env`. It never holds a secret. The states are `ok`, `needed`, `ended`, `failed`, and `skipped`. `login` exits 1 when a result is `failed` or `needed`.
+
+`toolbed ls` has a `LOGIN` column, and `toolbed doctor` checks the logins. `toolbed sync` ends with the count of logins to do. `toolbed state pack` moves the login folders of the tools (kind A), not the toolbed store (kinds B and C). `state ls` and `state pack` show each store login as `toolbed (<backend>)`, for example `toolbed (keychain)`.
+
 ## Install the declared tools
 
 `sync` makes a machine match the lock. For each declared tool, in this order:
@@ -365,8 +394,9 @@ Each command takes `--json`, `--yes`, and `--config PATH`. Each command that wri
 |---|---|---|
 | `add <tool>` | Adds a tool. Locks the version of your copy when you have one. | `--from` `--state` `--project-file` |
 | `remove <tool>` | Removes the entry. Never uninstalls your copy. | `--project-file` `--mcp` |
-| `ls [tool...]` | Tool, version, installed by, source, state, MCP kind, and a version mismatch. | `--needs FILE` |
+| `ls [tool...]` | Tool, version, installed by, source, state, skills, MCP kind, login, and a version mismatch. | `--needs FILE` |
 | `which <cmd>` | Tells where a command comes from and why. | |
+| `login [tool...]` | Runs the check of each tool that needs a login, and logs in to each tool that needs it. | |
 | `which mcp <name>` | Tells where an MCP server is declared and what each harness has. | |
 | `mcp ls` | Lists the MCP servers; `--found` lists the entries in the harness files. | `--found` |
 | `mcp exec <tool>` | Runs a local MCP server with its token env from the env or the login store. | |
@@ -374,7 +404,7 @@ Each command takes `--json`, `--yes`, and `--config PATH`. Each command that wri
 | `lock [tool...]` | Finds the source of each tool and locks the download of each platform. | `--platform` |
 | `sync [tool...]` | Installs the declared tools that this machine does not have, and makes the links and stubs. | `--locked` `--needs FILE` |
 | `pin <tool>` | Ends a version mismatch: moves the lock to the version of this machine, or keeps the locked version as a second copy. | `--keep` |
-| `doctor` | Checks the managers, the links, the versions, the lock, the collisions, the state folders, the views, the shell blocks, the agent entries, the MCP entries, and the binary. | `--fix` |
+| `doctor` | Checks the managers, the links, the versions, the lock, the collisions, the state folders, the logins, the views, the shell blocks, the agent entries, the MCP entries, and the binary. | `--fix` |
 | `setup` | Finds the managers, adds the shell block and the tested agent entries, and makes the links. | `--shell` `--harness` `--no-hooks` |
 | `uninstall` | Removes the blocks, the entries, the links, and the views. Never uninstalls a tool. | `--purge` |
 | `env` | Prints the PATH line and the not-found hook for a shell. | `--shell` `--claude` `--strict` `--needs FILE` |

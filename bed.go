@@ -232,9 +232,10 @@ type Row struct {
 	Status      Status      `json:"status"`
 	Notes       []string    `json:"notes,omitempty"`
 	// Locked is the version of the lock entry.
-	Locked   string    `json:"locked,omitempty"`
-	Mismatch *Mismatch `json:"mismatch,omitempty"`
-	MCP      MCPKind   `json:"mcp,omitempty"`
+	Locked   string       `json:"locked,omitempty"`
+	Mismatch *Mismatch    `json:"mismatch,omitempty"`
+	MCP      MCPKind      `json:"mcp,omitempty"`
+	Login    *LoginResult `json:"login,omitempty"`
 }
 
 // Status is the state of a tool on this machine.
@@ -534,7 +535,7 @@ func (b *Bed) Remove(ctx context.Context, name string, o RemoveOptions) (Change,
 
 // List gives one row for each declared tool, sorted by name. A name of
 // o.Tools that no layer declares gets a row with the status not_declared.
-func (b *Bed) List(ctx context.Context, o ListOptions) ([]Row, error) {
+func (b *Bed) List(ctx context.Context, o ListOptions) ([]Row, error) { //nolint:gocyclo // one branch per list field
 	set := b.Set()
 	if o.Needs != "" {
 		rf, err := LoadRepoFile(o.Needs)
@@ -563,9 +564,45 @@ func (b *Bed) List(ctx context.Context, o ListOptions) ([]Row, error) {
 	for _, m := range placed.MCP {
 		placedTools[m.Tool] = true
 	}
+	cached, err := b.Logins().Cached()
+	if err != nil {
+		return nil, err
+	}
+	oauthLive := map[string]MCPStatus{}
+	if statuses, serr := b.Logins().MCPStatus(ctx, nil); serr == nil {
+		for _, st := range statuses {
+			if st.Kind == MCPOAuth {
+				oauthLive[st.Tool] = st
+			}
+		}
+	}
 	rows := []Row{}
 	for _, d := range set.Tools() {
-		rows = append(rows, b.listRow(ctx, d, ms, st, pins, placedTools))
+		row := b.listRow(ctx, d, ms, st, pins, placedTools)
+		if lr, ok := cached[d.Name]; ok {
+			lr.Tool = d.Name
+			if st, ok := oauthLive[d.Name]; ok && lr.Kind == LoginOAuth {
+				switch {
+				case st.Status.LoggedIn && lr.State == LoginOK:
+					lr.Detail = expiryDetail(st.Status.Expiry)
+				case st.Status.Ended != nil:
+					lr.State = LoginEnded
+					lr.Detail = st.Status.Ended.Reason
+					lr.Fix = fmt.Sprintf("%s mcp login %s", b.name, d.Name)
+				}
+			}
+			row.Login = &lr
+		} else if st, ok := oauthLive[d.Name]; ok && (st.Status.LoggedIn || st.Status.Ended != nil) {
+			lr := LoginResult{Tool: d.Name, Kind: LoginOAuth}
+			if st.Status.LoggedIn {
+				lr.State, lr.Detail = LoginOK, expiryDetail(st.Status.Expiry)
+			} else {
+				lr.State, lr.Detail = LoginEnded, st.Status.Ended.Reason
+				lr.Fix = fmt.Sprintf("%s mcp login %s", b.name, d.Name)
+			}
+			row.Login = &lr
+		}
+		rows = append(rows, row)
 	}
 	for _, n := range o.Tools {
 		if _, ok := set.Lookup(n); !ok {
@@ -627,30 +664,219 @@ func (b *Bed) addDetectSkills(ctx context.Context, name string, o AddOptions, ch
 	if err != nil {
 		return err
 	}
-	if !probe.Setup {
+	if probe.Setup {
+		word := "skills"
+		if len(probe.Skills) == 1 {
+			word = "skill"
+		}
+		q := Question{Kind: AskAddSkills, Subject: name, Default: true,
+			Text: fmt.Sprintf("skills: %s skills --setup gives %d %s (%s). Add the skills part?",
+				cmd, len(probe.Skills), word, strings.Join(probe.Skills, ", ")),
+			Detail: slices.Clone(probe.Skills)}
+		okAsk, err := b.confirm(ctx, q)
+		if errors.Is(err, ErrNeedsAnswer) {
+			ch.Notes = append(ch.Notes, fmt.Sprintf("add the skills with: %s add %s --skills setup", b.name, name))
+		} else if err != nil {
+			return err
+		} else if okAsk {
+			spec := SkillSpec{Command: []string{cmd, "skills", "--setup", "{dir}"}}
+			if err := b.addSkillsPart(ctx, name, spec, o, ch); err != nil {
+				return err
+			}
+		}
+	}
+	return b.addDetectParts(ctx, name, cmd, probe.Index, o, ch)
+}
+
+// probeInfo is what the skills --json command tree of a tool declares.
+type probeInfo struct {
+	mcp        bool
+	authLogin  bool
+	authImport bool
+	authStatus bool
+}
+
+// parseProbeIndex reads the command tree of skills --json. It accepts the
+// node names or paths in keys, string lists, or name and command values.
+func parseProbeIndex(raw json.RawMessage) probeInfo { //nolint:gocyclo // one branch per shape of the index
+	var info probeInfo
+	if len(raw) == 0 {
+		return info
+	}
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return info
+	}
+	addTokens := func(tokens []string) {
+		for i, t := range tokens {
+			if t == "mcp" {
+				info.mcp = true
+			}
+			if t == "auth" && i+1 < len(tokens) {
+				switch tokens[i+1] {
+				case "login":
+					info.authLogin = true
+				case "import":
+					info.authImport = true
+				case "status":
+					info.authStatus = true
+				}
+			}
+		}
+	}
+	skipKeys := map[string]bool{
+		"name": true, "path": true, "command": true, "cmd": true, "use": true,
+		"usage": true, "args_usage": true, "description": true, "aliases": true,
+		"marks": true, "flags": true, "bin": true, "version": true, "skills": true,
+		"topics": true,
+	}
+	metaKeys := []string{"path", "name", "command", "cmd", "use"}
+	var walk func(path []string, v any)
+	walk = func(path []string, v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			nodePath := slices.Clone(path)
+			for _, key := range metaKeys {
+				s, ok := x[key].(string)
+				if !ok || s == "" {
+					continue
+				}
+				toks := commandTokens(s)
+				addTokens(append(slices.Clone(path), toks...))
+				if key == "path" || len(nodePath) == len(path) {
+					nodePath = append(slices.Clone(path), toks...)
+				}
+			}
+			for k, val := range x {
+				if skipKeys[k] {
+					continue
+				}
+				if k == "commands" {
+					walk(nodePath, val)
+					continue
+				}
+				childPath := append(slices.Clone(nodePath), commandTokens(k)...)
+				addTokens(childPath)
+				walk(childPath, val)
+			}
+		case []any:
+			for _, el := range x {
+				if s, ok := el.(string); ok {
+					addTokens(append(slices.Clone(path), commandTokens(s)...))
+					continue
+				}
+				walk(path, el)
+			}
+		}
+	}
+	walk(nil, v)
+	return info
+}
+
+func commandTokens(s string) []string {
+	fields := strings.FieldsFunc(s, func(r rune) bool {
+		return r == '/' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
+	})
+	var out []string
+	for _, f := range fields {
+		f = strings.Trim(f, "`'\"/.,;:()[]{}")
+		if f != "" && !strings.HasPrefix(f, "-") {
+			out = append(out, strings.ToLower(f))
+		}
+	}
+	return out
+}
+
+// addDetectParts asks to add the MCP server and login parts of the probe
+// index.
+func (b *Bed) addDetectParts(ctx context.Context, name, cmd string, raw json.RawMessage, o AddOptions, ch *Change) error { //nolint:gocyclo,funlen // one branch per part and answer
+	info := parseProbeIndex(raw)
+	if !info.mcp && (!info.authStatus || (!info.authLogin && !info.authImport)) {
 		return nil
 	}
-	word := "skills"
-	if len(probe.Skills) == 1 {
-		word = "skill"
-	}
-	q := Question{Kind: AskAddSkills, Subject: name, Default: true,
-		Text: fmt.Sprintf("skills: %s skills --setup gives %d %s (%s). Add the skills part?",
-			cmd, len(probe.Skills), word, strings.Join(probe.Skills, ", ")),
-		Detail: slices.Clone(probe.Skills)}
-	okAsk, err := b.confirm(ctx, q)
-	if errors.Is(err, ErrNeedsAnswer) {
-		ch.Notes = append(ch.Notes, fmt.Sprintf("add the skills with: %s add %s --skills setup", b.name, name))
+	if o.ProjectFile {
+		ch.Notes = append(ch.Notes, fmt.Sprintf("add the mcp and login parts to %s in %s", name, b.home.Config()))
 		return nil
 	}
-	if err != nil {
-		return err
+	if info.mcp {
+		ok, err := b.confirm(ctx, Question{Kind: AskAddMCP, Subject: name, Default: true,
+			Text: fmt.Sprintf("mcp %s mcp: add it?", cmd)})
+		switch {
+		case errors.Is(err, ErrNeedsAnswer):
+			ch.Notes = append(ch.Notes, fmt.Sprintf("add the mcp part: mcp: {command: [%s, mcp]}", cmd))
+		case err != nil:
+			return err
+		case ok:
+			spec := MCPSpec{Command: []string{cmd, "mcp"}}
+			if err := b.change(ctx, false, o.RepoRoot, false, func(f editable) error {
+				c, ok := f.(*Config)
+				if !ok {
+					return nil
+				}
+				changed, err := c.SetMCP(name, spec)
+				if err != nil {
+					return err
+				}
+				if changed {
+					ch.Changed = true
+					ch.File = f.Path()
+					ch.After, _ = f.Bytes() // Bytes never fails
+				}
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
 	}
-	if !okAsk {
-		return nil
+	if info.authStatus && (info.authLogin || info.authImport) {
+		verb := "login"
+		if info.authImport && !info.authLogin {
+			verb = "import"
+		}
+		ok, err := b.confirm(ctx, Question{Kind: AskAddLogin, Subject: name, Default: true,
+			Text: fmt.Sprintf("login %s auth %s: add it?", cmd, verb)})
+		switch {
+		case errors.Is(err, ErrNeedsAnswer):
+			ch.Notes = append(ch.Notes, fmt.Sprintf("add the login part: login: [%s, auth, %s] check: [%s, auth, status]", cmd, verb, cmd))
+			return nil
+		case err != nil:
+			return err
+		case !ok:
+			return nil
+		}
+		login := []string{cmd, "auth", verb}
+		check := []string{cmd, "auth", "status"}
+		if err := b.change(ctx, false, o.RepoRoot, false, func(f editable) error {
+			c, ok := f.(*Config)
+			if !ok {
+				return nil
+			}
+			changed, err := c.Add(name, ToolSpec{Login: login, Check: check})
+			if err != nil {
+				return err
+			}
+			if changed {
+				ch.Changed = true
+				ch.File = f.Path()
+				ch.After, _ = f.Bytes() // Bytes never fails
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		run, err := b.confirm(ctx, Question{Kind: AskRunLogin, Subject: name, Default: true, Text: "run it now?"})
+		switch {
+		case errors.Is(err, ErrNeedsAnswer):
+			ch.Notes = append(ch.Notes, fmt.Sprintf("run the login with: %s login %s", b.name, name))
+		case err != nil:
+			return err
+		case run:
+			if _, err := b.Logins().Login(ctx, LoginOptions{Tools: []string{name}}); err != nil {
+				return err
+			}
+		}
 	}
-	spec := SkillSpec{Command: []string{cmd, "skills", "--setup", "{dir}"}}
-	return b.addSkillsPart(ctx, name, spec, o, ch)
+	return nil
 }
 
 // addSkillsPart writes the skills part into the target file.
@@ -683,7 +909,7 @@ func (b *Bed) probeEnv() []string {
 		k, _, _ := strings.Cut(e, "=")
 		return k == "PATH" || k == "HOME" || k == "USERPROFILE"
 	})
-	env = append(env, "PATH="+strings.Join(b.env.Path, string(os.PathListSeparator)))
+	env = append(env, "PATH="+b.pathText())
 	if b.env.Home != "" {
 		env = append(env, "HOME="+b.env.Home, "USERPROFILE="+b.env.Home)
 	}
