@@ -145,6 +145,15 @@ func fillSpec(have, low ToolSpec) ToolSpec {
 	if have.Skills == nil {
 		have.Skills = low.Skills
 	}
+	if len(have.Login) == 0 {
+		have.Login = low.Login
+	}
+	if len(have.Check) == 0 {
+		have.Check = low.Check
+	}
+	if have.MCP == nil {
+		have.MCP = low.MCP
+	}
 	return have
 }
 

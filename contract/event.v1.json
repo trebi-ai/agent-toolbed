@@ -38,5 +38,11 @@
     "tool": "report-style",
     "text": "report-style: new content, the own copy changed",
     "at": "2026-12-18T00:00:05Z"
+  },
+  {
+    "kind": "set_export",
+    "command": "export",
+    "text": "set web-researcher: 3 tools, 1 skills",
+    "at": "2026-12-18T00:00:06Z"
   }
 ]

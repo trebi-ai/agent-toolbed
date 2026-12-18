@@ -1,0 +1,33 @@
+{
+  "name": "web-researcher",
+  "tools": [
+    "gh",
+    "jq",
+    "playwright-mcp"
+  ],
+  "skills": [
+    {
+      "tool": "report-style",
+      "name": "report-style",
+      "travel": "copy",
+      "copy": {
+        "name": "report-style",
+        "files": 3,
+        "bytes": 14336
+      }
+    },
+    {
+      "tool": "playwright-mcp",
+      "name": "playwright-mcp",
+      "travel": "command"
+    }
+  ],
+  "mcp": [
+    "playwright-mcp"
+  ],
+  "notes": [
+    "the receiver gets this skill only after a manual install of playwright-mcp"
+  ],
+  "sha256": "sha256:5c1e9a5c1e9a5c1e9a5c1e9a5c1e9a5c1e9a5c1e9a5c1e9a5c1e9a5c1e9a5c1e",
+  "bytes": 18432
+}

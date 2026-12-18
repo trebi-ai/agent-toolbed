@@ -35,6 +35,8 @@ const (
 	AskImportBase QuestionKind = "import_base"
 	// AskTrustRepo asks to trust the skills of a repository.
 	AskTrustRepo QuestionKind = "trust_repo"
+	// AskCopySkill asks to copy a skill into a set.
+	AskCopySkill QuestionKind = "copy_skill"
 )
 
 // Question is one question for a person. Subject is the tool, skill, file,

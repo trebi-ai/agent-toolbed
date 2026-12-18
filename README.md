@@ -314,6 +314,7 @@ Each command takes `--json`, `--yes`, and `--config PATH`. Each command that wri
 | `state pack [tool...]` | Packs the state folders into one file with mode 0600. The file holds logins and secrets. | `-o FILE` `--needs FILE` |
 | `state unpack <file>` | Unpacks a state file into the same folders. A changed file goes to a backup first. Adds the missing lock entries. | `--overwrite-newer` |
 | `import` | Reads the session logs of Claude Code, Codex, omp, and OpenCode, finds the tools that the agents ran, and adds the tools that you select. Never installs. | `--from` `--used-since` `--used-by` `--min-sessions` `--project-file` `--select` `--log-root` |
+| `export [tool...]` | Makes a set of the tools, the lock, and the skills that only this machine has. A set holds no logins, tokens, state, or binaries. | `--from FILE` `-o FILE\|-` `--yaml` `--name NAME` `--dry-run` |
 | `skills [ref]` | Prints the skill for agents. `--setup` writes pointer skills and `--export` writes the full text. | `--setup DIR` `--export DIR` |
 | `version` | Prints the build. | |
 
@@ -345,6 +346,17 @@ next: toolbed import --from brew --select gh,jq --yes
 ```
 
 On a terminal, a picker shows the groups and asks once for the base tools. Without a terminal, `import` prints the plan and exits 2: run it again with `--select <names> --yes`. `--json` prints the plan and writes nothing. A project tool goes into `.toolbed.yaml` at the repository root with `--project-file`. `--log-root LABEL=KIND:PATH` adds a log root or a history file; for `claude`, `codex`, `omp`, and `opencode`, `PATH` is the harness home. `import` never installs a tool. The package `sessionlog` reads the logs and is public.
+
+## Export a set
+
+`export` writes a set of tools for another person or machine. The set has a gzip tar with `manifest.json`, `toolbed.yaml`, `toolbed.lock`, and a copy of each skill that has no public source. A command skill and a git skill travel as their source and lock hash. Toolbed asks one time for each own or local skill before it copies the skill. It refuses a file that looks like a secret, skips `.git`, `node_modules`, and `.DS_Store`, and keeps the file modes.
+
+```text
+$ toolbed export --from ~/agents/web-researcher/toolbed.yaml -o web-researcher.toolbed.tgz
+$ toolbed export gh jq --yaml > cli-basics.toolbed.yaml
+```
+
+With `--yaml`, toolbed writes one text file with the entries and a `lock:` key when no skill must travel as files. A set never holds logins, tokens, env values, state folders, or binaries. `toolbed.ExportName` gives the set name of an output file. `toolbed.LintPortable` checks a config that can travel. The public package `setpack` writes the tar and its manifest.
 
 ## Use it as a library
 

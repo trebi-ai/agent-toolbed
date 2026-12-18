@@ -38,6 +38,7 @@ var commandMethods = map[string]string{
 	"state pack":   "StatePack",
 	"state unpack": "StateUnpack",
 	"import":       "Import",
+	"export":       "Export",
 	"stub":         "RunStub",
 	"hint":         "Hint",
 }

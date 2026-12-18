@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -11,6 +13,8 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/trebi-ai/agent-toolbed/harness"
 )
 
 // Match says how close a local version must be to the locked version.
@@ -68,6 +72,153 @@ type ToolSpec struct {
 	Bins         []string   `json:"bins,omitempty"`
 	VersionMatch Match      `json:"version_match,omitempty"`
 	Skills       *SkillSpec `json:"skills,omitempty"`
+	Login        []string   `json:"login,omitempty"`
+	Check        []string   `json:"check,omitempty"`
+	MCP          *MCPSpec   `json:"mcp,omitempty"`
+}
+
+// MCPAuth names how an MCP server checks its caller.
+type MCPAuth string
+
+// The auth kinds of an MCP server.
+const (
+	MCPAuthNone   MCPAuth = ""
+	MCPAuthOAuth  MCPAuth = "oauth"
+	MCPAuthBearer MCPAuth = "bearer"
+)
+
+// MCPSpec is the MCP server part of a tool entry. Env holds names only.
+type MCPSpec struct {
+	Command   []string     `yaml:"command,omitempty" json:"command,omitempty"`
+	URL       string       `yaml:"url,omitempty" json:"url,omitempty"`
+	Auth      MCPAuth      `yaml:"auth,omitempty" json:"auth,omitempty"`
+	Env       []string     `yaml:"env,omitempty" json:"env,omitempty"`
+	ClientID  string       `yaml:"client_id,omitempty" json:"client_id,omitempty"`
+	Scopes    []string     `yaml:"scopes,omitempty" json:"scopes,omitempty"`
+	Harnesses []harness.ID `yaml:"harnesses,omitempty" json:"harnesses,omitempty"`
+}
+
+var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// UnmarshalYAML reads a mapping of an MCP server.
+func (s *MCPSpec) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind != yaml.MappingNode {
+		return fmt.Errorf("%w: mcp must be a mapping", ErrInvalid)
+	}
+	var p struct {
+		Command   []string     `yaml:"command"`
+		URL       string       `yaml:"url"`
+		Auth      string       `yaml:"auth"`
+		Env       []string     `yaml:"env"`
+		ClientID  string       `yaml:"client_id"`
+		Scopes    []string     `yaml:"scopes"`
+		Harnesses []harness.ID `yaml:"harnesses"`
+	}
+	if err := decodeKnown(n, &p); err != nil {
+		return err
+	}
+	out := MCPSpec{Command: p.Command, URL: p.URL, Auth: MCPAuth(p.Auth), Env: p.Env,
+		ClientID: p.ClientID, Scopes: p.Scopes, Harnesses: p.Harnesses}
+	if err := out.validate(); err != nil {
+		return err
+	}
+	*s = out
+	return nil
+}
+
+func (s MCPSpec) validate() error {
+	if err := s.validateParts(); err != nil {
+		return err
+	}
+	if s.URL == "" {
+		for _, n := range s.Env {
+			if !envName.MatchString(n) {
+				return fmt.Errorf("%w: mcp: env %q is not a name", ErrInvalid, n)
+			}
+		}
+	}
+	for _, id := range s.Harnesses {
+		if _, err := harness.ParseID(string(id)); err != nil {
+			return fmt.Errorf("%w: mcp: harnesses: %w", ErrInvalid, err)
+		}
+	}
+	return nil
+}
+
+func (s MCPSpec) validateParts() error {
+	hasCommand, hasURL := len(s.Command) > 0, s.URL != ""
+	if hasCommand == hasURL {
+		return fmt.Errorf("%w: mcp: set one of command or url", ErrInvalid)
+	}
+	switch s.Auth {
+	case MCPAuthNone, MCPAuthOAuth, MCPAuthBearer:
+	default:
+		return fmt.Errorf("%w: mcp: unknown auth %q", ErrInvalid, s.Auth)
+	}
+	if hasCommand && s.Auth != MCPAuthNone {
+		return fmt.Errorf("%w: mcp: auth needs url", ErrInvalid)
+	}
+	if hasURL {
+		if err := s.validateURL(); err != nil {
+			return err
+		}
+	}
+	if s.Auth == MCPAuthBearer && len(s.Env) != 1 {
+		return fmt.Errorf("%w: mcp: auth bearer needs one env name", ErrInvalid)
+	}
+	if s.Auth != MCPAuthOAuth && (s.ClientID != "" || len(s.Scopes) > 0) {
+		return fmt.Errorf("%w: mcp: client_id and scopes need auth oauth", ErrInvalid)
+	}
+	return nil
+}
+
+func (s MCPSpec) validateURL() error {
+	u, err := url.Parse(s.URL)
+	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return fmt.Errorf("%w: mcp: url %q is not https", ErrInvalid, s.URL)
+	}
+	if len(s.Env) > 0 && s.Auth != MCPAuthBearer {
+		return fmt.Errorf("%w: mcp: env with url needs auth bearer", ErrInvalid)
+	}
+	if u.Scheme == "http" && !loopbackHost(u.Hostname()) {
+		return fmt.Errorf("%w: mcp: url %q is not https", ErrInvalid, s.URL)
+	}
+	for _, n := range s.Env {
+		if !envName.MatchString(n) {
+			return fmt.Errorf("%w: mcp: env %q is not a name", ErrInvalid, n)
+		}
+	}
+	return nil
+}
+
+func (s MCPSpec) node() *yaml.Node {
+	m := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Style: yaml.FlowStyle}
+	if len(s.Command) > 0 {
+		m.Content = append(m.Content, scalar("command"), stringSeq(s.Command))
+	}
+	if s.URL != "" {
+		m.Content = append(m.Content, scalar("url"), scalar(s.URL))
+	}
+	if s.Auth != "" {
+		m.Content = append(m.Content, scalar("auth"), scalar(string(s.Auth)))
+	}
+	if len(s.Env) > 0 {
+		m.Content = append(m.Content, scalar("env"), stringSeq(s.Env))
+	}
+	if s.ClientID != "" {
+		m.Content = append(m.Content, scalar("client_id"), scalar(s.ClientID))
+	}
+	if len(s.Scopes) > 0 {
+		m.Content = append(m.Content, scalar("scopes"), stringSeq(s.Scopes))
+	}
+	if len(s.Harnesses) > 0 {
+		ids := make([]string, len(s.Harnesses))
+		for i, id := range s.Harnesses {
+			ids[i] = string(id)
+		}
+		m.Content = append(m.Content, scalar("harnesses"), stringSeq(ids))
+	}
+	return m
 }
 
 // StateSpec is a folder that holds the state of a tool. The path keeps "~",
@@ -506,16 +657,49 @@ func (c *Config) decodeTool(v *yaml.Node) (ToolSpec, error) {
 				return spec, f.errorf(val, "%s", detail(err))
 			}
 			spec.VersionMatch = Match(val.Value)
-		case "skills":
-			spec.Skills = &SkillSpec{}
-			if err := spec.Skills.UnmarshalYAML(val); err != nil {
-				return spec, f.errorf(val, "skills: %s", detail(err))
-			}
 		default:
+			ok, err := c.decodeToolPart(&spec, k.Value, val)
+			if err != nil {
+				return spec, err
+			}
+			if ok {
+				continue
+			}
 			return spec, f.errorf(k, "unknown key %q in a tool entry", k.Value)
 		}
 	}
 	return spec, nil
+}
+
+func (c *Config) decodeToolPart(spec *ToolSpec, key string, val *yaml.Node) (bool, error) {
+	f := c.file
+	switch key {
+	case "skills":
+		spec.Skills = &SkillSpec{}
+		if err := spec.Skills.UnmarshalYAML(val); err != nil {
+			return true, f.errorf(val, "skills: %s", detail(err))
+		}
+	case "login":
+		seq, err := stringList(val)
+		if err != nil {
+			return true, f.errorf(val, "login: %s", detail(err))
+		}
+		spec.Login = seq
+	case "check":
+		seq, err := stringList(val)
+		if err != nil {
+			return true, f.errorf(val, "check: %s", detail(err))
+		}
+		spec.Check = seq
+	case "mcp":
+		spec.MCP = &MCPSpec{}
+		if err := val.Decode(spec.MCP); err != nil {
+			return true, f.errorf(val, "mcp: %s", detail(err))
+		}
+	default:
+		return false, nil
+	}
+	return true, nil
 }
 
 // mergeSpec sets the fields of spec that are not empty into the entry node
@@ -541,6 +725,15 @@ func mergeSpec(v *yaml.Node, spec ToolSpec) bool {
 	if spec.Skills != nil {
 		fields = append(fields, scalar("skills"), spec.Skills.node())
 	}
+	if len(spec.Login) > 0 {
+		fields = append(fields, scalar("login"), stringSeq(spec.Login))
+	}
+	if len(spec.Check) > 0 {
+		fields = append(fields, scalar("check"), stringSeq(spec.Check))
+	}
+	if spec.MCP != nil {
+		fields = append(fields, scalar("mcp"), spec.MCP.node())
+	}
 	changed := false
 	for i := 0; i < len(fields); i += 2 {
 		if v.Kind != yaml.MappingNode {
@@ -551,6 +744,36 @@ func mergeSpec(v *yaml.Node, spec ToolSpec) bool {
 		}
 	}
 	return changed
+}
+
+func loopbackHost(h string) bool {
+	if strings.EqualFold(h, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
+}
+
+func stringSeq(vals []string) *yaml.Node {
+	seq := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Style: yaml.FlowStyle}
+	for _, v := range vals {
+		seq.Content = append(seq.Content, scalar(v))
+	}
+	return seq
+}
+
+func stringList(n *yaml.Node) ([]string, error) {
+	if n.Kind != yaml.SequenceNode || len(n.Content) == 0 {
+		return nil, fmt.Errorf("must be a list of strings")
+	}
+	out := make([]string, 0, len(n.Content))
+	for _, v := range n.Content {
+		if v.Kind != yaml.ScalarNode || v.Tag != "!!str" {
+			return nil, fmt.Errorf("must be a string")
+		}
+		out = append(out, v.Value)
+	}
+	return out, nil
 }
 
 func checkName(name string) error {

@@ -34,6 +34,8 @@ const (
 	EventSkillChanged EventKind = "skill_changed"
 	// EventSkillPlaced is a change of the skill links of a harness.
 	EventSkillPlaced EventKind = "skill_placed"
+	// EventSetExport is a set written by export.
+	EventSetExport EventKind = "set_export"
 )
 
 // Event is one line of progress from a Bed command. Command is the name of

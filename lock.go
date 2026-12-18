@@ -39,6 +39,7 @@ type LockEntry struct {
 	Assets  map[Platform]Asset   `yaml:"assets,omitempty" json:"assets,omitempty"`
 	System  map[string]string    `yaml:"system,omitempty,flow" json:"system,omitempty"`
 	Skills  map[string]LockSkill `yaml:"skills,omitempty" json:"skills,omitempty"`
+	MCP     *MCPSpec             `yaml:"mcp,omitempty" json:"mcp,omitempty"`
 }
 
 // Lock is toolbed.lock. The tool writes it, sorted, with no comments.
@@ -357,8 +358,13 @@ func (l *Lock) validate() error {
 }
 
 func (e LockEntry) validate() error {
-	if e.Version == "" && len(e.Skills) == 0 {
-		return fmt.Errorf("%w: an entry needs a version or skills", ErrInvalid)
+	if e.Version == "" && len(e.Skills) == 0 && e.MCP == nil {
+		return fmt.Errorf("%w: an entry needs a version, skills, or mcp", ErrInvalid)
+	}
+	if e.MCP != nil {
+		if err := e.MCP.validate(); err != nil {
+			return err
+		}
 	}
 	if e.Source != "" {
 		if _, err := ParseSource(string(e.Source)); err != nil {

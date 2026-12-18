@@ -25,11 +25,12 @@ const (
 	SkillGitHub  SkillKind = "github"
 	SkillOwn     SkillKind = "own"
 	SkillLocal   SkillKind = "local"
+	SkillSet     SkillKind = "set"
 )
 
 // SkillKinds gives each skill source kind, in a fixed order.
 func SkillKinds() []SkillKind {
-	return []SkillKind{SkillCommand, SkillGitHub, SkillOwn, SkillLocal}
+	return []SkillKind{SkillCommand, SkillGitHub, SkillOwn, SkillLocal, SkillSet}
 }
 
 // SkillSource names where a skill or a set of skills comes from.
@@ -54,6 +55,10 @@ func ParseSkillSource(s string) (SkillSource, error) {
 		err = parseGitHubSkillSource(s, rest)
 	case "local":
 		err = parseLocalSkillSource(s, rest)
+	case "set":
+		if !setName.MatchString(rest) {
+			err = fmt.Errorf("%w: set name %q: use lowercase letters, digits and -", ErrInvalid, rest)
+		}
 	default:
 		return "", fmt.Errorf("%w: skill source %q: unknown scheme %q", ErrInvalid, s, scheme)
 	}
@@ -72,6 +77,8 @@ func (s SkillSource) Kind() SkillKind {
 		return SkillGitHub
 	case strings.HasPrefix(string(s), "local:"):
 		return SkillLocal
+	case strings.HasPrefix(string(s), "set:"):
+		return SkillSet
 	}
 	return ""
 }
