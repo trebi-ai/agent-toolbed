@@ -17,7 +17,8 @@ Prefer types that own behavior. Prefer fewer, denser files. Prefer explicit wiri
 - **Manager file**: a YAML file that tells how to detect a manager, list its packages, find the owner of a path, and give its install command. The built-in files are in `manager/builtin/`. A file in `<home>/managers/` with the same name replaces a built-in file.
 - **Layer**: one source of tool names. In the order of priority: yours (`toolbed.yaml`), its includes in order (and their includes), product layers (a file that only a product writes, also `<home>/layers/*.yaml`) and their includes, repo (`.toolbed.yaml` at the root of a repository), needs (a needs file). For each field, the first layer that sets it wins.
 - **Include layer**: a file that another layer names with `include:`. Each included file is one more layer right after the file that names it. A config file can also list `needs:`: tool names that another layer declares.
-- **Lock entry**: the version, the source, the commands, the assets, and the skills of one tool in `toolbed.lock`. It holds no local path and not the manager that installed the tool here. "Installed by" is always checked live.
+- **Lock entry**: the version, the source, the commands, the assets, the skills, and the MCP part of one tool in `toolbed.lock`. It holds no local path and not the manager that installed the tool here. "Installed by" is always checked live.
+- **MCP part**: one MCP server of a tool. It is a local `command` or a remote `url` with no auth, OAuth, or bearer auth. `sync` writes one entry for each server into the user config of each installed target harness and records the names that it owns in `placed.json`. An entry of the user with the same name always wins. A local server with env names starts through `toolbed mcp exec`; a remote server starts through the `toolbed mcp connect` bridge. The lock keeps the declared part, never a path or a secret.
 - **Skill**: one folder with a `SKILL.md`. A tool entry names one source: the skill standard of a CLI (`command`), a git source (`github:`), an own copy (`own`), or a local folder (`local:`). The one copy is in `<home>/skills/<name>/`; a variant is `<home>/skills/<name>@<variant>/`. The lock keeps the content hash of each skill, and the commit of a git source. A new hash of a command or git source is a note and the store keeps the locked copy; an own or local hash follows the copy with a report line and an event.
 - **Source**: where any machine gets the exact version: `github:`, `aqua:`, `go:`, `cargo:`, `npm:`, `pypi:`, `conda:`, or `system`.
 - **Platform**: an os and an arch, for example `darwin-arm64`.
@@ -53,6 +54,7 @@ internal/shimfile/   # the .shim sidecar: read and write
 internal/fakebin/    # test isolation, fake manager programs, and a fake mise
 internal/fileedit/   # the file editor with backups and the named marked blocks
 harness/             # hooks of shells and harnesses, the Windows user PATH, the shell text, the vendor facts, and the placed record
+mcpauth/             # the login store, the OAuth client, and the stdio bridge for MCP servers
 agentdoc/            # the embedded skill for agents and the skills output
 ```
 
@@ -71,7 +73,7 @@ cmd/toolbed ──▶ cli ──▶ toolbed ──▶ manager
 
 ## Rules for files and the machine
 
-- Write no file outside the home, except the repository file (`--project-file`), the shell files, the harness configs of the hook commands, the state folders that `state unpack` writes, and the file of `state pack -o`. toolbed also writes links in the skill folders of the harnesses and of the repository of the work folder, and the marked block of `.git/info/exclude` with a backup. It changes and removes only the links that `cache/placed.json` lists. Make a backup in `<home>/backups/<time>/` before each change of a shell file, a harness config, an exclude file, or a file of a state folder.
+- Write no file outside the home, except the repository file (`--project-file`), the shell files, the harness configs of the hook commands, the user MCP files of Claude Code, Claude Desktop, Codex, OpenCode, and Grok, the state folders that `state unpack` writes, and the file of `state pack -o`. toolbed only reads the Cursor MCP file and never writes it. toolbed also writes links in the skill folders of the harnesses and of the repository of the work folder, and the marked block of `.git/info/exclude` with a backup. It changes and removes only the links and MCP entries that `cache/placed.json` lists. Make a backup in `<home>/backups/<time>/` before each change of a shell file, a harness config, an exclude file, or a file of a state folder.
 - No local path goes into the config or the lock. A path differs between machines. The exceptions are a `local:` skill source with `~/` in the yours layer, an absolute path in a product layer, and a `./` path in a repository file. An `include:` path can be a `~/` path, a relative path, `set:<name>`, or an absolute path. An absolute path gives a doctor note.
 - `add`, `remove`, and `import` edit the text of the YAML file by entry, so the comments, the blank lines, and the order of the user stay.
 - Each read-change-write of the config or the lock holds the advisory lock `<home>/cache/write.lock`, and reads the files again under it.

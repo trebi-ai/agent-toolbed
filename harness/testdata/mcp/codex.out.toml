@@ -1,0 +1,16 @@
+# >>> toolbed >>> managed; remove with `toolbed hook remove`
+[shell_environment_policy.set]
+PATH = '/usr/bin:/bin'
+# <<< toolbed <<<
+
+[mcp_servers.linear]
+url = "https://mcp.linear.app/mcp"
+# >>> toolbed mcp >>> managed; remove with `toolbed hook remove`
+[mcp_servers.slack-cli]
+command = "/h/.toolbed/bin/slack-cli"
+args = ["mcp"]
+
+[mcp_servers.github-mcp]
+command = "/h/.toolbed/bin/toolbed"
+args = ["mcp", "exec", "github-mcp"]
+# <<< toolbed mcp <<<

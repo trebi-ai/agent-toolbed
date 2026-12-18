@@ -68,12 +68,13 @@ type Result struct {
 
 // SyncReport is the outcome of Sync.
 type SyncReport struct {
-	Results     []Result            `json:"results"`
-	LockChanged bool                `json:"lock_changed"`
-	Warnings    []string            `json:"warnings,omitempty"`
-	Bin         BinReport           `json:"bin"`
-	Skills      []SkillResult       `json:"skills,omitempty"`
-	SkillNotes  []harness.SkillNote `json:"skill_notes,omitempty"`
+	Results     []Result               `json:"results"`
+	LockChanged bool                   `json:"lock_changed"`
+	Warnings    []string               `json:"warnings,omitempty"`
+	Bin         BinReport              `json:"bin"`
+	Skills      []SkillResult          `json:"skills,omitempty"`
+	SkillNotes  []harness.SkillNote    `json:"skill_notes,omitempty"`
+	MCP         []harness.MCPPlacement `json:"mcp,omitempty"`
 }
 
 const (
@@ -160,6 +161,15 @@ func (b *Bed) sync(ctx context.Context, o SyncOptions) (SyncReport, error) {
 			return rep, err
 		}
 		if err := b.syncSkills(ctx, set, o, &rep); err != nil {
+			return rep, err
+		}
+	}
+	if hasPart(o.Parts, PartMCP) {
+		set, err := b.selected(o.Needs, o.Tools)
+		if err != nil {
+			return rep, err
+		}
+		if err := b.syncMCP(ctx, set, o, &rep); err != nil {
 			return rep, err
 		}
 	}

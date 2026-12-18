@@ -101,6 +101,11 @@
       "text": "the lock was written by toolbed 0.1.0, and this is toolbed 1.0.0: two major versions read this home",
       "fix": "use one major version of toolbed on this machine",
       "level": "note"
+    },
+    {
+      "area": "mcp",
+      "text": "0 servers in 0 harnesses",
+      "level": "ok"
     }
   ]
 }

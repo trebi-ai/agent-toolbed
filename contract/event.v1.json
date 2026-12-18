@@ -40,10 +40,19 @@
     "at": "2026-12-18T00:00:05Z"
   },
   {
+    "kind": "mcp_placed",
+    "command": "sync",
+    "tool": "slack-cli",
+    "part": "mcp",
+    "harness": "claude",
+    "text": "mcp slack-cli → claude",
+    "at": "2026-12-18T00:00:06Z"
+  },
+  {
     "kind": "set_export",
     "command": "export",
     "text": "set web-researcher: 3 tools, 1 skills",
-    "at": "2026-12-18T00:00:06Z"
+    "at": "2026-12-18T00:00:07Z"
   },
   {
     "kind": "login_start",

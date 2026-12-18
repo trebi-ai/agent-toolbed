@@ -208,7 +208,7 @@ func (a *app) printLock(p printer, rep toolbed.LockReport, dry bool) error {
 }
 
 func (a *app) printSync(p printer, b *toolbed.Bed, rep toolbed.SyncReport, dry bool) error {
-	if len(rep.Results) == 0 && len(rep.Skills) == 0 && len(rep.SkillNotes) == 0 {
+	if len(rep.Results) == 0 && len(rep.Skills) == 0 && len(rep.SkillNotes) == 0 && len(rep.MCP) == 0 {
 		return p.Line("no tools yet: %s add <tool>", a.opts.Name)
 	}
 	if len(rep.Results) > 0 {
@@ -226,6 +226,9 @@ func (a *app) printSync(p printer, b *toolbed.Bed, rep toolbed.SyncReport, dry b
 		}
 	}
 	if err := printSkillReport(p, rep.Skills, rep.SkillNotes); err != nil {
+		return err
+	}
+	if err := printSyncMCP(p, rep.MCP); err != nil {
 		return err
 	}
 	if dry {

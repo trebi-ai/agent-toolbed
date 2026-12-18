@@ -137,9 +137,13 @@ func (s MCPSpec) validate() error {
 			}
 		}
 	}
+	targets := harness.MCPTargets()
 	for _, id := range s.Harnesses {
 		if _, err := harness.ParseID(string(id)); err != nil {
 			return fmt.Errorf("%w: mcp: harnesses: %w", ErrInvalid, err)
+		}
+		if !slices.Contains(targets, id) {
+			return fmt.Errorf("%w: mcp: harnesses: %s is not an MCP target", ErrInvalid, id)
 		}
 	}
 	return nil
@@ -366,38 +370,11 @@ func (c *Config) SetSkill(tool string, s SkillSpec) (bool, error) {
 	if err := s.validate(); err != nil {
 		return false, fmt.Errorf("%w: %s", ErrInvalid, detail(err))
 	}
-	node := s.node()
-	top := c.file.top()
-	ti := keyIndex(top, "tools")
-	if ti < 0 {
+	return c.setToolPart(tool, "skills", s.node(), func() *yaml.Node {
 		v := &yaml.Node{}
 		mergeSpec(v, ToolSpec{Skills: &s})
-		tools := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{scalar(tool), v}}
-		return true, c.edit(func() error { return c.file.appendTop(scalar("tools"), tools) })
-	}
-	tools := top.Content[ti+1]
-	if tools.Kind != yaml.MappingNode {
-		*tools = yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-	}
-	i := keyIndex(tools, tool)
-	if i >= 0 {
-		entry := tools.Content[i+1]
-		if entry.Kind == yaml.ScalarNode && entry.Tag == "!!null" {
-			entry = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-			tools.Content[i+1] = entry
-		}
-		if !setKey(entry, "skills", node) {
-			return false, nil
-		}
-		return true, c.edit(func() error { return c.file.setEntry(tools, i) })
-	}
-	v := &yaml.Node{}
-	mergeSpec(v, ToolSpec{Skills: &s})
-	if len(tools.Content) == 0 || tools.Style == yaml.FlowStyle {
-		tools.Content = append(tools.Content, scalar(tool), v)
-		return true, c.edit(func() error { return c.file.setEntry(top, ti) })
-	}
-	return true, c.edit(func() error { return c.file.appendEntry(tools, scalar(tool), v) })
+		return v
+	})
 }
 
 // RemoveSkill removes the skills part of a tool. An entry that is empty
@@ -411,15 +388,44 @@ func (c *Config) RemoveSkill(tool string) (bool, error) {
 	return true, c.edit(func() error { return nil })
 }
 
+// SetMCP sets or replaces the mcp part of a tool. It adds the entry when
+// it is not there. It gives false when nothing changes.
+func (c *Config) SetMCP(tool string, s MCPSpec) (bool, error) {
+	if err := checkName(tool); err != nil {
+		return false, err
+	}
+	if err := s.validate(); err != nil {
+		return false, fmt.Errorf("%w: %s", ErrInvalid, detail(err))
+	}
+	return c.setToolPart(tool, "mcp", s.node(), func() *yaml.Node {
+		v := &yaml.Node{}
+		mergeSpec(v, ToolSpec{MCP: &s})
+		return v
+	})
+}
+
+// RemoveMCP removes the mcp part of a tool. An entry that is empty after
+// it stays as a declared name. It gives false when the part is not there.
+func (c *Config) RemoveMCP(tool string) (bool, error) {
+	changed, err := c.file.removePart(tool, "mcp")
+	if err != nil || !changed {
+		return false, err
+	}
+	return true, c.edit(func() error { return nil })
+}
+
 // HasCommands is true when the entry gives commands of its own.
 func (s ToolSpec) HasCommands(tool string) bool {
 	if s.From != "" || len(s.Bins) > 0 || s.State != nil {
 		return true
 	}
-	if s.Skills != nil {
-		return len(s.Skills.Command) > 0 && s.Skills.Command[0] == tool
+	if s.Skills != nil && len(s.Skills.Command) > 0 && s.Skills.Command[0] == tool {
+		return true
 	}
-	return true
+	if s.MCP != nil && len(s.MCP.Command) > 0 && s.MCP.Command[0] == tool {
+		return true
+	}
+	return s.Skills == nil && s.MCP == nil
 }
 
 // AddInclude adds the include at the end of include. It gives false when the
@@ -700,6 +706,37 @@ func (c *Config) decodeToolPart(spec *ToolSpec, key string, val *yaml.Node) (boo
 		return false, nil
 	}
 	return true, nil
+}
+
+func (c *Config) setToolPart(tool, key string, node *yaml.Node, fresh func() *yaml.Node) (bool, error) {
+	top := c.file.top()
+	ti := keyIndex(top, "tools")
+	if ti < 0 {
+		tools := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{scalar(tool), fresh()}}
+		return true, c.edit(func() error { return c.file.appendTop(scalar("tools"), tools) })
+	}
+	tools := top.Content[ti+1]
+	if tools.Kind != yaml.MappingNode {
+		*tools = yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	}
+	i := keyIndex(tools, tool)
+	if i >= 0 {
+		entry := tools.Content[i+1]
+		if entry.Kind == yaml.ScalarNode && entry.Tag == "!!null" {
+			entry = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+			tools.Content[i+1] = entry
+		}
+		if !setKey(entry, key, node) {
+			return false, nil
+		}
+		return true, c.edit(func() error { return c.file.setEntry(tools, i) })
+	}
+	v := fresh()
+	if len(tools.Content) == 0 || tools.Style == yaml.FlowStyle {
+		tools.Content = append(tools.Content, scalar(tool), v)
+		return true, c.edit(func() error { return c.file.setEntry(top, ti) })
+	}
+	return true, c.edit(func() error { return c.file.appendEntry(tools, scalar(tool), v) })
 }
 
 // mergeSpec sets the fields of spec that are not empty into the entry node

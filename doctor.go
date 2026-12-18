@@ -3,14 +3,20 @@ package toolbed
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"runtime/debug"
 	"slices"
 	"strings"
+
+	toml "github.com/pelletier/go-toml/v2"
+
+	"github.com/trebi-ai/agent-toolbed/harness"
 )
 
 // Level is how bad a finding is.
@@ -109,6 +115,7 @@ func (b *Bed) Doctor(ctx context.Context, o DoctorOptions) (Report, error) {
 		{"binary", b.checkBinary},
 		{"views", b.checkViews},
 		{"hooks", b.checkHooks},
+		{"mcp", b.checkMCP},
 	}, append(b.platformChecks(), o.Extra...)...)
 	first := runChecks(ctx, checks)
 	if !o.Fix || dry {
@@ -272,32 +279,170 @@ func (b *Bed) checkLock(_ context.Context) ([]Finding, error) {
 	var out []Finding
 	n := 0
 	for _, d := range b.Set().Tools() {
-		e, ok := b.lock.Entry(d.Name)
-		lockFix := func(platforms ...Platform) func(context.Context) error {
-			return func(ctx context.Context) error {
-				_, err := b.LockTools(ctx, LockOptions{Tools: []string{d.Name}, Platforms: platforms})
-				return err
-			}
-		}
-		f := Finding{Subject: d.Name, Level: LevelProblem, Fix: b.name + " lock " + d.Name}
-		switch {
-		case !ok || e.Version == "":
-			f.Text = "no lock entry"
-			out = append(out, f.WithFix(lockFix()))
-		case e.Source == "":
-			f.Level, f.Text, f.Fix = LevelNote, "no source for other machines", fmt.Sprintf("%s add %s --from <source>", b.name, d.Name)
-			out = append(out, f)
-		case e.Source.binary() && !e.hasAsset(b.platform):
-			f.Text, f.Fix = "no download for "+string(b.platform), f.Fix+" --platform "+string(b.platform)
-			out = append(out, f.WithFix(lockFix(append(slices.Sorted(maps.Keys(e.Assets)), b.platform)...)))
-		case e.Source.System() && len(e.System) == 0:
-			f.Text = "no system package name"
-			out = append(out, f.WithFix(lockFix()))
-		default:
+		fs, locked := b.checkLockTool(d)
+		out = append(out, fs...)
+		if locked {
 			n++
 		}
 	}
 	return append(out, Finding{Level: LevelOK, Text: fmt.Sprintf("%d tools locked for %s", n, b.platform)}), nil
+}
+
+func (b *Bed) checkLockTool(d Declared) ([]Finding, bool) {
+	e, ok := b.lock.Entry(d.Name)
+	lockFix := func(platforms ...Platform) func(context.Context) error {
+		return func(ctx context.Context) error {
+			_, err := b.LockTools(ctx, LockOptions{Tools: []string{d.Name}, Platforms: platforms})
+			return err
+		}
+	}
+	if !d.Spec.HasCommands(d.Name) {
+		return b.checkLockMCPOnly(d, e, ok, lockFix)
+	}
+	out, locked := b.checkLockCommands(d, e, ok, lockFix)
+	if ok && !mcpspecEqual(e.MCP, d.Spec.MCP) {
+		out = append(out, mcpPartDiffFinding(b.name, d.Name))
+	}
+	return out, locked
+}
+
+func (b *Bed) checkLockMCPOnly(d Declared, e LockEntry, ok bool,
+	lockFix func(...Platform) func(context.Context) error) ([]Finding, bool) {
+	f := Finding{Subject: d.Name, Level: LevelProblem, Fix: b.name + " lock " + d.Name}
+	switch {
+	case !ok || (e.Version == "" && e.MCP == nil):
+		f.Text = "no lock entry"
+		return []Finding{f.WithFix(lockFix())}, false
+	case !mcpspecEqual(e.MCP, d.Spec.MCP):
+		return []Finding{mcpPartDiffFinding(b.name, d.Name)}, false
+	default:
+		return nil, true
+	}
+}
+
+func (b *Bed) checkLockCommands(d Declared, e LockEntry, ok bool,
+	lockFix func(...Platform) func(context.Context) error) ([]Finding, bool) {
+	var out []Finding
+	f := Finding{Subject: d.Name, Level: LevelProblem, Fix: b.name + " lock " + d.Name}
+	switch {
+	case !ok || e.Version == "":
+		f.Text = "no lock entry"
+		out = append(out, f.WithFix(lockFix()))
+	case e.Source == "":
+		f.Level, f.Text, f.Fix = LevelNote, "no source for other machines", fmt.Sprintf("%s add %s --from <source>", b.name, d.Name)
+		out = append(out, f)
+	case e.Source.binary() && !e.hasAsset(b.platform):
+		f.Text, f.Fix = "no download for "+string(b.platform), f.Fix+" --platform "+string(b.platform)
+		out = append(out, f.WithFix(lockFix(append(slices.Sorted(maps.Keys(e.Assets)), b.platform)...)))
+	case e.Source.System() && len(e.System) == 0:
+		f.Text = "no system package name"
+		out = append(out, f.WithFix(lockFix()))
+	default:
+		return nil, true
+	}
+	return out, false
+}
+
+func mcpPartDiffFinding(name, tool string) Finding {
+	return Finding{Subject: tool, Level: LevelNote,
+		Text: "the mcp part differs from the config: run `" + name + " lock " + tool + "`"}
+}
+
+// checkMCP reports the MCP entries of the harness files and their state.
+func (b *Bed) checkMCP(ctx context.Context) ([]Finding, error) {
+	servers, err := b.MCPServers(ctx, MCPServersOptions{})
+	if err != nil {
+		return nil, err
+	}
+	placed, err := harness.LoadPlaced(b.home.Placed())
+	if err != nil {
+		return nil, err
+	}
+	ps, err := b.mcpStatusFor(ctx, servers, nil, placed)
+	if err != nil {
+		return nil, err
+	}
+	out, seenHarness := checkMCPPlacements(ps)
+	facts := b.Facts()
+	if len(servers) > 0 && facts.Installed(harness.OMP) {
+		out = append(out, Finding{Subject: string(harness.OMP), Level: LevelNote,
+			Text: "omp has no user MCP file; add the entry by hand"})
+	}
+	out = append(out, b.checkMCPRepoEntries()...)
+	out = append(out, checkMCPFiles(facts)...)
+	return append(out, Finding{Level: LevelOK,
+		Text: fmt.Sprintf("%d servers in %d harnesses", len(servers), len(seenHarness))}), nil
+}
+
+func checkMCPPlacements(ps []harness.MCPPlacement) ([]Finding, map[harness.ID]bool) {
+	var out []Finding
+	seenHarness := map[harness.ID]bool{}
+	for _, p := range ps {
+		seenHarness[p.Harness] = true
+		switch p.State {
+		case harness.MCPYours:
+			out = append(out, Finding{Subject: p.Name, Level: LevelNote,
+				Text: fmt.Sprintf("%s: the mcp entry is yours; it stays", p.Harness)})
+		case harness.MCPEdited:
+			out = append(out, Finding{Subject: p.Name, Level: LevelNote,
+				Text: fmt.Sprintf("%s: the mcp entry was edited; it stays", p.Harness)})
+		case harness.MCPManual:
+			out = append(out, Finding{Subject: p.Name, Level: LevelProblem,
+				Text: fmt.Sprintf("add this entry to %s by hand: %s", p.File, strings.TrimSpace(p.Manual))})
+		case harness.MCPGap:
+			out = append(out, Finding{Subject: string(p.Harness), Level: LevelNote,
+				Text: fmt.Sprintf("%s has no user MCP file; add the entry by hand", p.Harness)})
+		}
+	}
+	return out, seenHarness
+}
+
+func (b *Bed) checkMCPRepoEntries() []Finding {
+	var out []Finding
+	for _, d := range b.Set().Tools() {
+		if d.Spec.MCP != nil && slices.Contains(d.Layers, LayerRepo) {
+			out = append(out, Finding{Subject: d.Name, Level: LevelNote,
+				Text: "an mcp part in a repository entry is not placed; only skills is allowed there"})
+		}
+	}
+	return out
+}
+
+func checkMCPFiles(facts harness.Facts) []Finding {
+	var out []Finding
+	for _, id := range facts.InstalledIDs() {
+		f, ok := facts.MCPFile(id)
+		if !ok {
+			continue
+		}
+		data, err := os.ReadFile(f.Path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			out = append(out, Finding{Subject: f.Path, Level: LevelNote, Text: "the file cannot be read: " + err.Error()})
+			continue
+		}
+		if len(strings.TrimSpace(string(data))) == 0 {
+			continue
+		}
+		if mcpFileBad(f.Format, data) {
+			out = append(out, Finding{Subject: f.Path, Level: LevelNote, Text: "the MCP file does not parse; doctor adds no entry there"})
+		}
+	}
+	return out
+}
+
+func mcpFileBad(format string, data []byte) bool {
+	switch format {
+	case "json":
+		return !json.Valid(data)
+	case "toml":
+		var doc map[string]any
+		return toml.Unmarshal(data, &doc) != nil
+	default:
+		return false
+	}
 }
 
 // checkIncludes reports missing include files, cycles and absolute paths.

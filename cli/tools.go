@@ -99,6 +99,7 @@ func (a *app) removeCommand() *cli.Command {
 		Flags: []cli.Flag{
 			&cli.BoolFlag{Name: "project-file", Usage: "remove it from " + toolbed.RepoFileName + " of this repository"},
 			&cli.BoolFlag{Name: "skills", Usage: "remove only the skills part and keep the commands"},
+			&cli.BoolFlag{Name: "mcp", Usage: "remove only the mcp part and keep the commands"},
 			&cli.BoolFlag{Name: "dry-run", Usage: "show the change and write nothing"},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -120,7 +121,7 @@ func (a *app) removeCommand() *cli.Command {
 				}
 				return a.printChange(cmd, b, "removed", "from", name, ch)
 			}
-			ch, err := b.Remove(ctx, name, toolbed.RemoveOptions{ProjectFile: cmd.Bool("project-file")})
+			ch, err := b.Remove(ctx, name, toolbed.RemoveOptions{ProjectFile: cmd.Bool("project-file"), Skills: cmd.Bool("skills"), MCP: cmd.Bool("mcp")})
 			if err != nil {
 				return err
 			}
@@ -166,11 +167,14 @@ func (a *app) lsCommand() *cli.Command {
 func (a *app) whichCommand() *cli.Command {
 	return &cli.Command{
 		Name:      "which",
-		Usage:     "Tell where a command comes from and why, or where a skill is (which skill <name>)",
+		Usage:     "Tell where a command comes from and why, or where a skill or MCP server is (which skill|mcp <name>)",
 		ArgsUsage: "<command>",
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			if argv := cmd.Args().Slice(); len(argv) == 2 && argv[0] == "skill" {
 				return a.whichSkill(ctx, cmd, argv[1])
+			}
+			if argv := cmd.Args().Slice(); len(argv) == 2 && argv[0] == "mcp" {
+				return a.whichMCP(ctx, cmd, argv[1])
 			}
 			if err := args(cmd, 1, "one command"); err != nil {
 				return err
@@ -433,7 +437,7 @@ func (a *app) printRows(p printer, b *toolbed.Bed, rows []toolbed.Row, skills ma
 	if len(rows) == 0 {
 		return p.Line("no tools yet: %s add <tool>", a.opts.Name)
 	}
-	header := []string{"TOOL", "VERSION", "INSTALLED BY", "SOURCE", "STATE", "SKILLS"}
+	header := []string{"TOOL", "VERSION", "INSTALLED BY", "SOURCE", "STATE", "SKILLS", "MCP"}
 	mismatch := slices.ContainsFunc(rows, func(r toolbed.Row) bool { return r.Mismatch != nil })
 	if mismatch {
 		header = append(header, "NOTE")
@@ -450,7 +454,7 @@ func (a *app) printRows(p printer, b *toolbed.Bed, rows []toolbed.Row, skills ma
 			src = "?"
 			noSource = append(noSource, fmt.Sprintf("%s has no source for other machines: %s add %s --from <source>", r.Name, a.opts.Name, r.Name))
 		}
-		cells := []string{r.Name, r.Version, installedBy(b, r, present), src, stateText(r.State), strconv.Itoa(skills[r.Name])}
+		cells := []string{r.Name, r.Version, installedBy(b, r, present), src, stateText(r.State), strconv.Itoa(skills[r.Name]), string(r.MCP)}
 		if mismatch {
 			cells = append(cells, mismatchText(r))
 		}

@@ -18,40 +18,44 @@ import (
 // commandMethods maps each leaf command that asks the library to one
 // method of Bed, or of Hooks when the name starts with Hooks()..
 var commandMethods = map[string]string{
-	"add":          "Add",
-	"remove":       "Remove",
-	"ls":           "List",
-	"which":        "Which",
-	"lock":         "LockTools",
-	"sync":         "Sync",
-	"pin":          "Pin",
-	"doctor":       "Doctor",
-	"setup":        "Setup",
-	"uninstall":    "Uninstall",
-	"env":          "Env",
-	"exec":         "ExecPlan",
-	"hook add":     "Hooks().Add",
-	"hook remove":  "Hooks().Remove",
-	"hook status":  "Hooks().Status",
-	"hook session": "Session",
-	"state ls":     "StatePlan",
-	"state pack":   "StatePack",
-	"state unpack": "StateUnpack",
-	"import":       "Import",
-	"export":       "Export",
-	"stub":         "RunStub",
-	"hint":         "Hint",
-	"mcp connect":  "MCPConnect",
-	"mcp login":    "Logins().MCPLogin",
-	"mcp logout":   "Logins().Logout",
-	"mcp status":   "Logins().MCPStatus",
-	"token":        "Logins().Token",
-	"skills ls":    "SkillList",
-	"which skill":  "WhichSkill",
-	"diff":         "SkillDiff",
-	"trust":        "TrustRepo",
-	"add <set>":    "AddSet",
-	"remove set:":  "RemoveSet",
+	"add":            "Add",
+	"remove":         "Remove",
+	"ls":             "List",
+	"which":          "Which",
+	"lock":           "LockTools",
+	"sync":           "Sync",
+	"pin":            "Pin",
+	"doctor":         "Doctor",
+	"setup":          "Setup",
+	"uninstall":      "Uninstall",
+	"env":            "Env",
+	"exec":           "ExecPlan",
+	"hook add":       "Hooks().Add",
+	"hook remove":    "Hooks().Remove",
+	"hook status":    "Hooks().Status",
+	"hook session":   "Session",
+	"state ls":       "StatePlan",
+	"state pack":     "StatePack",
+	"state unpack":   "StateUnpack",
+	"import":         "Import",
+	"export":         "Export",
+	"stub":           "RunStub",
+	"hint":           "Hint",
+	"mcp connect":    "MCPConnect",
+	"mcp exec":       "MCPExec",
+	"mcp login":      "Logins().MCPLogin",
+	"mcp logout":     "Logins().Logout",
+	"mcp ls":         "MCPServers",
+	"mcp ls --found": "FoundMCP",
+	"mcp status":     "Logins().MCPStatus",
+	"token":          "Logins().Token",
+	"skills ls":      "SkillList",
+	"which skill":    "WhichSkill",
+	"which mcp":      "WhichMCP",
+	"diff":           "SkillDiff",
+	"trust":          "TrustRepo",
+	"add <set>":      "AddSet",
+	"remove set:":    "RemoveSet",
 }
 
 func TestCommandParity(t *testing.T) {
@@ -61,12 +65,30 @@ func TestCommandParity(t *testing.T) {
 	hooksType := reflect.TypeOf(&harness.Hooks{})
 	loginsType := reflect.TypeOf(&toolbed.Logins{})
 	seen := map[string]bool{}
+	checkMethod := func(path, method string) {
+		if rest, isHooks := strings.CutPrefix(method, "Hooks()."); isHooks {
+			if _, ok := hooksType.MethodByName(rest); !ok {
+				t.Errorf("%s: Hooks has no method %s", path, rest)
+			}
+			return
+		}
+		if rest, isLogins := strings.CutPrefix(method, "Logins()."); isLogins {
+			if _, ok := loginsType.MethodByName(rest); !ok {
+				t.Errorf("%s: Logins has no method %s", path, rest)
+			}
+			return
+		}
+		if _, ok := bedType.MethodByName(method); !ok {
+			t.Errorf("%s: Bed has no method %s", path, method)
+		}
+	}
 	var walk func(prefix string, cs []*cli.Command)
 	walk = func(prefix string, cs []*cli.Command) {
 		for _, c := range cs {
 			path := strings.TrimSpace(prefix + " " + c.Name)
 			if path == "which" {
 				seen["which skill"] = true
+				seen["which mcp"] = true
 			}
 			if len(c.Commands) > 0 {
 				walk(path, c.Commands)
@@ -80,20 +102,12 @@ func TestCommandParity(t *testing.T) {
 				continue
 			}
 			seen[path] = true
-			if rest, isHooks := strings.CutPrefix(method, "Hooks()."); isHooks {
-				if _, ok := hooksType.MethodByName(rest); !ok {
-					t.Errorf("%s: Hooks has no method %s", path, rest)
+			checkMethod(path, method)
+			for k, m := range commandMethods {
+				if strings.HasPrefix(k, path+" --") {
+					seen[k] = true
+					checkMethod(k, m)
 				}
-				continue
-			}
-			if rest, isLogins := strings.CutPrefix(method, "Logins()."); isLogins {
-				if _, ok := loginsType.MethodByName(rest); !ok {
-					t.Errorf("%s: Logins has no method %s", path, rest)
-				}
-				continue
-			}
-			if _, ok := bedType.MethodByName(method); !ok {
-				t.Errorf("%s: Bed has no method %s", path, method)
 			}
 		}
 	}
@@ -106,6 +120,9 @@ func TestCommandParity(t *testing.T) {
 			if _, ok := bedType.MethodByName(method); !ok {
 				t.Errorf("%s: Bed has no method %s", path, method)
 			}
+			continue
+		}
+		if base, _, ok := strings.Cut(path, " --"); ok && seen[base] {
 			continue
 		}
 		t.Errorf("commandMethods has %q, which is no command", path)

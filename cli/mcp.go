@@ -3,25 +3,197 @@ package cli
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/urfave/cli/v3"
 
 	toolbed "github.com/trebi-ai/agent-toolbed"
+	"github.com/trebi-ai/agent-toolbed/harness"
 )
 
 func (a *app) mcpCommand() *cli.Command {
 	return &cli.Command{
 		Name:  "mcp",
-		Usage: "Use an MCP server: run the bridge, log in, log out, or show the status",
+		Usage: "Use an MCP server: run the bridge, run a local server, list, or show the status",
 		Commands: []*cli.Command{
 			a.mcpConnectCommand(),
+			a.mcpExecCommand(),
 			a.mcpLoginCommand(),
 			a.mcpLogoutCommand(),
+			a.mcpLsCommand(),
 			a.mcpStatusCommand(),
 		},
 	}
+}
+
+func (a *app) mcpExecCommand() *cli.Command {
+	return &cli.Command{
+		Name:      "exec",
+		Usage:     "Run a local MCP server with its token in the env",
+		ArgsUsage: "<tool>",
+		Action: func(ctx context.Context, cmd *cli.Command) error {
+			if err := args(cmd, 1, "one tool"); err != nil {
+				return err
+			}
+			b, err := a.open(ctx, cmd, false)
+			if err != nil {
+				return err
+			}
+			plan, err := b.MCPExec(ctx, cmd.Args().First(), toolbed.MCPExecOptions{Getenv: a.opts.Getenv})
+			if err != nil {
+				return err
+			}
+			env := append(slices.Clone(plan.Env), "PATH="+a.pathWithBinLast(cmd))
+			code, err := a.opts.Exec(plan.Path, plan.Argv, env)
+			if err != nil {
+				return err
+			}
+			if code != 0 {
+				return exitError{code}
+			}
+			return nil
+		},
+	}
+}
+
+// pathWithBinLast gives PATH with the tools folder last.
+func (a *app) pathWithBinLast(cmd *cli.Command) string {
+	bin := toolbed.NewHome(cmd.String("home")).Bin()
+	var parts []string
+	if p := a.opts.Getenv("PATH"); p != "" {
+		parts = filepath.SplitList(p)
+	}
+	parts = slices.DeleteFunc(parts, func(p string) bool { return filepath.Clean(p) == filepath.Clean(bin) })
+	parts = append(parts, bin)
+	return strings.Join(parts, string(os.PathListSeparator))
+}
+
+func (a *app) mcpLsCommand() *cli.Command {
+	return &cli.Command{
+		Name:      "ls",
+		Usage:     "List the MCP servers, or the entries in the harness files with --found",
+		ArgsUsage: "[tool...]",
+		Flags: []cli.Flag{
+			&cli.BoolFlag{Name: "found", Usage: "list the entries that the harness files have"},
+		},
+		Action: func(ctx context.Context, cmd *cli.Command) error {
+			b, err := a.open(ctx, cmd, false)
+			if err != nil {
+				return err
+			}
+			p := a.out(cmd)
+			if cmd.Bool("found") {
+				rows, err := b.FoundMCP(ctx)
+				if err != nil {
+					return err
+				}
+				if p.json {
+					return p.JSON(rows)
+				}
+				for _, r := range rows {
+					owner := "yours"
+					if r.Owned {
+						owner = "toolbed"
+					}
+					line := fmt.Sprintf("%s %s %s %s", r.Harness, r.Name, mcpEndpoint(r.Command, r.Args, r.URL), owner)
+					if err := p.Line("%s", line); err != nil {
+						return err
+					}
+				}
+				return nil
+			}
+			servers, err := b.MCPServers(ctx, toolbed.MCPServersOptions{Tools: cmd.Args().Slice()})
+			if err != nil {
+				return err
+			}
+			if p.json {
+				return p.JSON(servers)
+			}
+			for _, s := range servers {
+				line := fmt.Sprintf("%s %s %s %s", s.Name, s.Kind, mcpEndpoint(s.Command, s.Args, s.URL), s.Layer)
+				if err := p.Line("%s", line); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	}
+}
+
+func (a *app) whichMCP(ctx context.Context, cmd *cli.Command, name string) error {
+	b, err := a.open(ctx, cmd, false)
+	if err != nil {
+		return err
+	}
+	w, err := b.WhichMCP(ctx, name)
+	if err != nil {
+		return err
+	}
+	p := a.out(cmd)
+	if p.json {
+		return p.JSON(w)
+	}
+	return a.printWhichMCP(p, w)
+}
+
+func (a *app) printWhichMCP(p printer, w toolbed.WhichMCP) error {
+	line := fmt.Sprintf("%s: mcp server of %s in %s · %s · %s",
+		w.Server.Name, w.Server.Tool, w.Layer, w.Server.Kind, mcpEndpoint(w.Server.Command, w.Server.Args, w.Server.URL))
+	if err := p.Line("%s", line); err != nil {
+		return err
+	}
+	for _, pl := range w.Placed {
+		text := fmt.Sprintf("  %s %s", pl.Harness, pl.State)
+		if pl.File != "" {
+			text += " " + pl.File
+		}
+		if err := p.Line("%s", text); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func mcpEndpoint(command string, args []string, url string) string {
+	if url != "" {
+		return url
+	}
+	if len(args) == 0 {
+		return command
+	}
+	return strings.Join(append([]string{command}, args...), " ")
+}
+
+func printSyncMCP(p printer, placements []harness.MCPPlacement) error {
+	if len(placements) == 0 {
+		return nil
+	}
+	byName := map[string][]string{}
+	var names []string
+	harnesses := map[harness.ID]bool{}
+	for _, pl := range placements {
+		if pl.State != harness.MCPPlacedOK {
+			continue
+		}
+		if _, ok := byName[pl.Name]; !ok {
+			names = append(names, pl.Name)
+		}
+		if !slices.Contains(byName[pl.Name], string(pl.Harness)) {
+			byName[pl.Name] = append(byName[pl.Name], string(pl.Harness))
+		}
+		harnesses[pl.Harness] = true
+	}
+	slices.Sort(names)
+	for _, n := range names {
+		if err := p.Line("mcp %s → %s", n, strings.Join(byName[n], ", ")); err != nil {
+			return err
+		}
+	}
+	return p.Line("mcp: %d servers in %d harnesses", len(names), len(harnesses))
 }
 
 func (a *app) mcpConnectCommand() *cli.Command {

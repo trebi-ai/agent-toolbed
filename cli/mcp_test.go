@@ -15,6 +15,92 @@ import (
 	"github.com/trebi-ai/agent-toolbed/mcpauth"
 )
 
+func TestCLIMCPExec(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.bin.Program("fake-mcp", `echo "TOKEN=$GITHUB_TOKEN"`)
+	writeCLIConfig(t, m, `version: 1
+tools:
+  gh:
+    mcp:
+      command: [fake-mcp, stdio]
+      env: [GITHUB_TOKEN]
+`)
+	st, err := mcpauth.OpenStore(filepath.Join(m.root, "home", "mcpauth"), mcpauth.StoreOptions{Backend: mcpauth.BackendFile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetEnv("gh", "GITHUB_TOKEN", "stored-value"); err != nil {
+		t.Fatal(err)
+	}
+	m.realExec = true
+	code, out, errOut := m.run("mcp", "exec", "gh")
+	if code != 0 || out != "TOKEN=stored-value\n" || errOut != "" {
+		t.Fatalf("mcp exec: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
+func TestCLIMCPExecMissing(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.bin.Program("fake-mcp", "exit 0")
+	writeCLIConfig(t, m, `version: 1
+tools:
+  gh:
+    mcp:
+      command: [fake-mcp, stdio]
+      env: [GITHUB_TOKEN]
+`)
+	code, out, errOut := m.run("mcp", "exec", "gh")
+	if code != ExitError || out != "" || !strings.Contains(errOut, "GITHUB_TOKEN") || !strings.Contains(errOut, "toolbed login gh") {
+		t.Fatalf("mcp exec missing: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
+func TestCLIMCPLsJSON(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	writeCLIConfig(t, m, `version: 1
+tools:
+  slack-cli:
+    mcp:
+      command: [slack-cli, mcp]
+  github-mcp:
+    mcp:
+      command: [github-mcp-server, stdio]
+      env: [GITHUB_TOKEN]
+  linear:
+    mcp:
+      url: https://mcp.linear.app/mcp
+      auth: oauth
+  example:
+    mcp:
+      url: https://api.example.com/mcp
+      auth: bearer
+      env: [EXAMPLE_KEY]
+  plain:
+    mcp:
+      url: https://example.com/mcp
+`)
+	code, out, errOut := m.run("mcp", "ls", "--json")
+	if code != 0 || errOut != "" {
+		t.Fatalf("mcp ls: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	file := filepath.Join("testdata", "mcp-ls.golden.json")
+	if *updateContract {
+		if err := os.WriteFile(file, []byte(out), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != string(want) {
+		t.Fatalf("mcp ls JSON =\n%s\nwant\n%s", out, want)
+	}
+}
+
 func TestCLIToken(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)

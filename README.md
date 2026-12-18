@@ -43,7 +43,7 @@ toolbed does not take tools away from your managers. Your own copies stay first 
 
 ## Config
 
-You write tool names. toolbed finds the version, the manager, and the source, and writes them to the lock. `add` and `remove` keep your comments, your blank lines, and your order.
+You write tool names. toolbed finds the version, the manager, and the source, and writes them to the lock. `add`, `remove`, and `remove --mcp` keep your comments, your blank lines, and your order.
 
 ```yaml
 # ~/.toolbed/toolbed.yaml
@@ -152,6 +152,36 @@ $ toolbed pin notes-cli
 ```
 
 `SyncOptions.Parts` limits `sync` to the parts that it handles and `SyncOptions.Harnesses` limits the harnesses of the skill links. `SyncReport.Skills` gives one result for each skill. With `DryRun`, `sync` runs no command and fetches nothing: it gives `SkillSkipped` with the note "dry run". `toolbed add <tool>` probes the first command for the skill standard and asks before it writes the `--setup` line; use `--skills SOURCE` or `--no-skills` to choose the answer. `doctor` checks the skills in its own area.
+
+## MCP servers
+
+A tool entry can have an `mcp:` part. It names a local command or a remote URL. `sync` writes one entry for each server into the user config of each installed target harness: Claude Code, Claude Desktop, Codex, OpenCode, and Grok. Cursor is read only, and OMP has no user MCP file. An entry of the user with the same name always wins.
+
+```yaml
+tools:
+  slack-cli:
+    mcp: {command: [slack-cli, mcp]}
+  github-mcp:
+    mcp: {command: [github-mcp-server, stdio], env: [GITHUB_TOKEN]}
+  linear:
+    mcp: {url: https://mcp.linear.app/mcp, auth: oauth}
+  example:
+    mcp: {url: https://api.example.com/mcp, auth: bearer, env: [EXAMPLE_KEY]}
+  plain:
+    mcp: {url: https://example.com/mcp}
+```
+
+A command entry points to the link in `<home>/bin`, so a pin moves the server too. A local server that names env vars starts through `toolbed mcp exec <tool>`, which takes each value from the env of the process, else from the login store. A remote server goes through the `toolbed mcp connect <tool>` bridge. No app config holds a secret. Claude Desktop runs only stdio servers, so a remote entry there uses the bridge command.
+
+The lock keeps the declared MCP part:
+
+```yaml
+tools:
+  linear:
+    mcp: {url: https://mcp.linear.app/mcp, auth: oauth}
+```
+
+`toolbed mcp ls` lists the servers, and `toolbed mcp ls --found` lists the entries in the harness files with `owned` true for entries that toolbed wrote. `toolbed which mcp <name>` shows where a server is declared and what each harness has. `toolbed remove <tool> --mcp` removes only the MCP part. `sync` writes the marked block `toolbed mcp` in a TOML file and rewrites only the `mcpServers` or `mcp` members of a JSON file; a JSON file with comments is left as it is and gets a note with the text to add by hand. Each changed file gets a backup in `<home>/backups/<time>/`. `doctor` reports an entry of the user, an edited entry, an entry to add by hand, the OMP gap, and a file that does not parse.
 
 ## Install the declared tools
 
@@ -298,6 +328,7 @@ managers/      # your own manager files
 layers/        # product layers
 bin/           # links and stubs, this machine only
 skills/        # copies of skills placed into the harnesses
+mcpauth/       # logins, env tokens, and OAuth clients of MCP servers
 backups/       # files before each edit or unpack
 cache/         # downloads, views, placed.json, and the write lock
 ```
@@ -333,13 +364,17 @@ Each command takes `--json`, `--yes`, and `--config PATH`. Each command that wri
 | Command | What it does | Main flags |
 |---|---|---|
 | `add <tool>` | Adds a tool. Locks the version of your copy when you have one. | `--from` `--state` `--project-file` |
-| `remove <tool>` | Removes the entry. Never uninstalls your copy. | `--project-file` |
-| `ls [tool...]` | Tool, version, installed by, source, state, and a version mismatch. | `--needs FILE` |
+| `remove <tool>` | Removes the entry. Never uninstalls your copy. | `--project-file` `--mcp` |
+| `ls [tool...]` | Tool, version, installed by, source, state, MCP kind, and a version mismatch. | `--needs FILE` |
 | `which <cmd>` | Tells where a command comes from and why. | |
+| `which mcp <name>` | Tells where an MCP server is declared and what each harness has. | |
+| `mcp ls` | Lists the MCP servers; `--found` lists the entries in the harness files. | `--found` |
+| `mcp exec <tool>` | Runs a local MCP server with its token env from the env or the login store. | |
+| `mcp login\|logout\|status\|connect` | Logs in to a remote MCP server, ends a login, shows the login state, or runs the stdio bridge. | `--scope` `--port` |
 | `lock [tool...]` | Finds the source of each tool and locks the download of each platform. | `--platform` |
 | `sync [tool...]` | Installs the declared tools that this machine does not have, and makes the links and stubs. | `--locked` `--needs FILE` |
 | `pin <tool>` | Ends a version mismatch: moves the lock to the version of this machine, or keeps the locked version as a second copy. | `--keep` |
-| `doctor` | Checks the managers, the links, the versions, the lock, the collisions, the state folders, the views, the shell blocks, the agent entries, and the binary. | `--fix` |
+| `doctor` | Checks the managers, the links, the versions, the lock, the collisions, the state folders, the views, the shell blocks, the agent entries, the MCP entries, and the binary. | `--fix` |
 | `setup` | Finds the managers, adds the shell block and the tested agent entries, and makes the links. | `--shell` `--harness` `--no-hooks` |
 | `uninstall` | Removes the blocks, the entries, the links, and the views. Never uninstalls a tool. | `--purge` |
 | `env` | Prints the PATH line and the not-found hook for a shell. | `--shell` `--claude` `--strict` `--needs FILE` |

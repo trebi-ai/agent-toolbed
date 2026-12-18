@@ -34,6 +34,8 @@ const (
 	EventSkillChanged EventKind = "skill_changed"
 	// EventSkillPlaced is a change of the skill links of a harness.
 	EventSkillPlaced EventKind = "skill_placed"
+	// EventMCPPlaced is a change of an MCP entry of a harness.
+	EventMCPPlaced EventKind = "mcp_placed"
 	// EventSetExport is a set written by export.
 	EventSetExport EventKind = "set_export"
 	// EventSetAdd is a set added by add.

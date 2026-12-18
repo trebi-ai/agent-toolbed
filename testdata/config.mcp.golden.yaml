@@ -1,0 +1,11 @@
+# my tools
+version: 1
+tools:
+  # slack
+  slack-cli:
+    from: github:foo/bar
+    mcp: {command: [slack-cli, mcp]}
+  linear:
+    mcp: {url: 'https://mcp.linear.app/mcp', auth: oauth}
+  new-tool:
+    mcp: {url: 'https://example.com/mcp'}

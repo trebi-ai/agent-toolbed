@@ -173,6 +173,8 @@ type RemoveOptions struct {
 	ProjectFile bool
 	// Skills removes only the skill part and keeps the commands.
 	Skills bool
+	// MCP removes only the mcp part and keeps the commands.
+	MCP bool
 }
 
 // Change is what Add or Remove changed, or would change with DryRun.
@@ -232,6 +234,7 @@ type Row struct {
 	// Locked is the version of the lock entry.
 	Locked   string    `json:"locked,omitempty"`
 	Mismatch *Mismatch `json:"mismatch,omitempty"`
+	MCP      MCPKind   `json:"mcp,omitempty"`
 }
 
 // Status is the state of a tool on this machine.
@@ -518,7 +521,13 @@ func (b *Bed) Remove(ctx context.Context, name string, o RemoveOptions) (Change,
 	ch.Bin = &rep
 	if err == nil && ch.Changed {
 		var srep SyncReport
-		err = b.placeSkills(ctx, b.Set(), SyncOptions{}, &srep)
+		if err = b.placeSkills(ctx, b.Set(), SyncOptions{}, &srep); err == nil {
+			servers, serr := b.MCPServers(ctx, MCPServersOptions{})
+			if serr != nil {
+				return ch, serr
+			}
+			err = b.placeMCP(ctx, servers, SyncOptions{}, &srep)
+		}
 	}
 	return ch, err
 }
@@ -546,15 +555,17 @@ func (b *Bed) List(ctx context.Context, o ListOptions) ([]Row, error) {
 		return nil, err
 	}
 	pins := b.runtimePins(set.Tools())
+	placed, err := harness.LoadPlaced(b.home.Placed())
+	if err != nil {
+		return nil, err
+	}
+	placedTools := map[string]bool{}
+	for _, m := range placed.MCP {
+		placedTools[m.Tool] = true
+	}
 	rows := []Row{}
 	for _, d := range set.Tools() {
-		row := Row{Name: d.Name, Layer: d.Layer, Layers: d.Layers, State: d.Spec.State, Source: b.source(d)}
-		b.fillCopy(ctx, ms, &row, b.commands(d))
-		b.markMismatch(&row, st, pins)
-		if e, ok := b.lock.Entry(d.Name); ok && e.emulated(b.platform) {
-			row.Notes = append(row.Notes, NoteEmulated)
-		}
-		rows = append(rows, row)
+		rows = append(rows, b.listRow(ctx, d, ms, st, pins, placedTools))
 	}
 	for _, n := range o.Tools {
 		if _, ok := set.Lookup(n); !ok {
@@ -1178,10 +1189,13 @@ func (b *Bed) writable() error {
 // commands of the config entry or of the lock entry.
 func (b *Bed) declaring(command string) (Declared, bool) {
 	set := b.Set()
-	if d, ok := set.Lookup(command); ok {
+	if d, ok := set.Lookup(command); ok && d.Spec.HasCommands(d.Name) {
 		return d, true
 	}
 	for _, d := range set.Tools() {
+		if !d.Spec.HasCommands(d.Name) {
+			continue
+		}
 		if slices.Contains(b.commands(d), command) {
 			return d, true
 		}
@@ -1253,6 +1267,10 @@ func (b *Bed) editRemove(f editable, name string, o RemoveOptions, oldEntry Lock
 		return hint
 	}
 	ch.After, _ = f.Bytes() // Bytes never fails
+	if o.MCP {
+		clearLockMCP(b.lock, name, oldEntry, hadEntry)
+		return nil
+	}
 	if o.Skills {
 		clearLockSkills(b.lock, name, oldEntry, hadEntry)
 		return nil
@@ -1262,6 +1280,12 @@ func (b *Bed) editRemove(f editable, name string, o RemoveOptions, oldEntry Lock
 }
 
 func (b *Bed) removePart(f editable, name string, o RemoveOptions) (bool, error) {
+	if o.MCP {
+		if _, ok := f.(*RepoFile); ok {
+			return false, fmt.Errorf("%w: the mcp part is only in %s", ErrInvalid, filepath.Base(b.cfg.Path()))
+		}
+		return b.cfg.RemoveMCP(name)
+	}
 	if o.Skills {
 		if rf, ok := f.(*RepoFile); ok {
 			return rf.RemoveSkill(name)
@@ -1280,6 +1304,19 @@ func clearLockSkills(lock *Lock, name string, oldEntry LockEntry, hadEntry bool)
 	}
 	e := oldEntry
 	e.Skills = nil
+	lock.Set(name, e)
+}
+
+func clearLockMCP(lock *Lock, name string, oldEntry LockEntry, hadEntry bool) {
+	if !hadEntry || oldEntry.MCP == nil {
+		return
+	}
+	e := oldEntry
+	e.MCP = nil
+	if e.Version == "" && len(e.Skills) == 0 {
+		lock.Delete(name)
+		return
+	}
 	lock.Set(name, e)
 }
 
@@ -1359,4 +1396,30 @@ func (b *Bed) removeToolSkills(name string, d Declared, e LockEntry, skillsOnly 
 		}
 	}
 	return nil
+}
+
+func (b *Bed) listRow(ctx context.Context, d Declared, ms []*manager.Manager, st *machineState,
+	pins map[string]folderPin, placedTools map[string]bool) Row {
+	row := Row{Name: d.Name, Layer: d.Layer, Layers: d.Layers, State: d.Spec.State, Source: b.source(d)}
+	if d.Spec.MCP != nil {
+		row.MCP = b.mcpServer(d).Kind
+	}
+	b.fillListStatus(ctx, d, &row, ms, st, pins, placedTools)
+	if e, ok := b.lock.Entry(d.Name); ok && e.emulated(b.platform) {
+		row.Notes = append(row.Notes, NoteEmulated)
+	}
+	return row
+}
+
+func (b *Bed) fillListStatus(ctx context.Context, d Declared, row *Row, ms []*manager.Manager,
+	st *machineState, pins map[string]folderPin, placedTools map[string]bool) {
+	if !d.Spec.HasCommands(d.Name) {
+		row.Status = StatusMissing
+		if d.Spec.MCP != nil && placedTools[d.Name] {
+			row.Status = StatusPresent
+		}
+		return
+	}
+	b.fillCopy(ctx, ms, row, b.commands(d))
+	b.markMismatch(row, st, pins)
 }

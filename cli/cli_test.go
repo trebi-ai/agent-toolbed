@@ -112,9 +112,9 @@ func TestAddLsWhichRemove(t *testing.T) {
 		{[]string{"add", "sling", "--from", "github:slingdata-io/sling-cli", "--state", "~/.sling"}, 0,
 			"added sling to toolbed.yaml\n✓  sling 1.6.8  github release  exact\n" +
 				"! github:slingdata-io/sling-cli is not in a registry; check the source\nbin: 1 linked · 0 stubbed · 0 removed\n"},
-		{[]string{"ls"}, 0, "TOOL   VERSION  INSTALLED BY  SOURCE                         STATE     SKILLS\n" +
-			"jq     1.7.1    Homebrew      ?                              -         0\n" +
-			"sling  1.6.8    mise          github:slingdata-io/sling-cli  ~/.sling  0\n\n" +
+		{[]string{"ls"}, 0, "TOOL   VERSION  INSTALLED BY  SOURCE                         STATE     SKILLS  MCP\n" +
+			"jq     1.7.1    Homebrew      ?                              -         0       -\n" +
+			"sling  1.6.8    mise          github:slingdata-io/sling-cli  ~/.sling  0       -\n\n" +
 			"2 tools · all on this machine\njq has no source for other machines: toolbed add jq --from <source>\n"},
 		{[]string{"which", "jq"}, 0, "jq → $TMP/brew/bin/jq 1.7.1 (Homebrew jq, the one copy)\n  linked from $TMP/home/bin/jq\n  declared as jq in toolbed.yaml (yours) · no source\n"},
 		{[]string{"which", "nope"}, 0, "nope: not on PATH\n  not declared: it runs in your shell, not in a strict run\n  to add it: toolbed add nope\n"},

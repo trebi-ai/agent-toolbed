@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "skills": [],
+  "mcp": [
+    {
+      "harness": "claude",
+      "file": "$HOME/.claude.json",
+      "name": "github-mcp",
+      "tool": "github-mcp",
+      "sha256": "sha256:87049a651618cc5205c4547dd27a950f57862a1719eafc4c5c0214d66be7f302"
+    },
+    {
+      "harness": "claude",
+      "file": "$HOME/.claude.json",
+      "name": "slack-cli",
+      "tool": "slack-cli",
+      "sha256": "sha256:a56c8dcbaf206d00f8c0e48b884431d40aaf76f2d281495c492b9fd87c46b86a"
+    }
+  ]
+}

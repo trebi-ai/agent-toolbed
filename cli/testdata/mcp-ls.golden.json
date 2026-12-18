@@ -1,0 +1,63 @@
+[
+  {
+    "tool": "example",
+    "name": "example",
+    "kind": "bearer",
+    "command": "$TMP/home/bin/toolbed",
+    "args": [
+      "mcp",
+      "connect",
+      "example"
+    ],
+    "url": "https://api.example.com/mcp",
+    "env": [
+      "EXAMPLE_KEY"
+    ],
+    "layer": "yours"
+  },
+  {
+    "tool": "github-mcp",
+    "name": "github-mcp",
+    "kind": "stdio",
+    "command": "$TMP/home/bin/toolbed",
+    "args": [
+      "mcp",
+      "exec",
+      "github-mcp"
+    ],
+    "env": [
+      "GITHUB_TOKEN"
+    ],
+    "layer": "yours"
+  },
+  {
+    "tool": "linear",
+    "name": "linear",
+    "kind": "oauth",
+    "command": "$TMP/home/bin/toolbed",
+    "args": [
+      "mcp",
+      "connect",
+      "linear"
+    ],
+    "url": "https://mcp.linear.app/mcp",
+    "layer": "yours"
+  },
+  {
+    "tool": "plain",
+    "name": "plain",
+    "kind": "http",
+    "url": "https://example.com/mcp",
+    "layer": "yours"
+  },
+  {
+    "tool": "slack-cli",
+    "name": "slack-cli",
+    "kind": "stdio",
+    "command": "$TMP/home/bin/slack-cli",
+    "args": [
+      "mcp"
+    ],
+    "layer": "yours"
+  }
+]

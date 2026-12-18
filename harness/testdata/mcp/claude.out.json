@@ -1,0 +1,12 @@
+{
+  "numStartups": 4,
+  "mcpServers": {
+    "linear": {
+      "type": "http",
+      "url": "https://mcp.linear.app/mcp"
+    },
+    "slack-cli": {"type":"stdio","command":"/h/.toolbed/bin/slack-cli","args":["mcp"]},
+    "github-mcp": {"type":"stdio","command":"/h/.toolbed/bin/toolbed","args":["mcp","exec","github-mcp"]}
+  },
+  "theme": "dark"
+}

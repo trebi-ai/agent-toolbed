@@ -57,6 +57,9 @@ func (b *Bed) Uninstall(ctx context.Context, o UninstallOptions) (UninstallRepor
 	if err := b.removePlacedSkills(ctx, dry, &rep); err != nil {
 		return rep, err
 	}
+	if err := b.removeMCPEntries(ctx, dry, &rep); err != nil {
+		return rep, err
+	}
 	if o.Purge {
 		purged, err := b.purge(dry)
 		purged.Removed = append(append([]string{}, rep.Removed...), purged.Removed...)
@@ -94,6 +97,39 @@ func (b *Bed) removePlacedSkills(ctx context.Context, dry bool, rep *UninstallRe
 		}
 		rep.Removed = append(rep.Removed, ex.File)
 		p.DropExclude(ex.Repo)
+	}
+	return save()
+}
+
+// removeMCPEntries removes the MCP entries that the record says the tool
+// wrote in each target harness.
+func (b *Bed) removeMCPEntries(ctx context.Context, dry bool, rep *UninstallReport) error {
+	p, save, err := b.openPlaced(ctx, dry)
+	if err != nil {
+		return err
+	}
+	ed := fileedit.NewEditor(b.home.Backups(), b.env.Home, nil)
+	if dry {
+		ed = ed.DryRun()
+	}
+	facts := b.Facts()
+	seen := map[string]bool{}
+	for _, id := range harness.MCPTargets() {
+		f, ok := facts.MCPFile(id)
+		if !ok {
+			continue
+		}
+		ps, err := harness.NewMCPConfig(f, ed, p).Remove(ctx)
+		if err != nil {
+			_ = save() // release the lock
+			return err
+		}
+		for _, pl := range ps {
+			if pl.State == harness.MCPPlacedOK && pl.File != "" && !seen[pl.File] {
+				seen[pl.File] = true
+				rep.Removed = append(rep.Removed, pl.File)
+			}
+		}
 	}
 	return save()
 }
