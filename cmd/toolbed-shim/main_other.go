@@ -1,6 +1,6 @@
 //go:build !windows
 
-// Command agent-toolbed-shim is the shim executable of <home>\bin on
+// Command toolbed-shim is the shim executable of <home>\bin on
 // Windows. On other systems, <home>/bin holds symlinks, so it only exits.
 package main
 
@@ -10,6 +10,6 @@ import (
 )
 
 func main() {
-	fmt.Fprintln(os.Stderr, "agent-toolbed-shim: Windows only")
+	fmt.Fprintln(os.Stderr, "toolbed-shim: Windows only")
 	os.Exit(2)
 }

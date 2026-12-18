@@ -12,11 +12,11 @@ type span struct{ begin, end int }
 // The markers of the block. A line that starts with Begin opens a block,
 // and the next line that starts with End closes it.
 const (
-	Begin = "# >>> agent-toolbed >>>"
-	End   = "# <<< agent-toolbed <<<"
+	Begin = "# >>> toolbed >>>"
+	End   = "# <<< toolbed <<<"
 )
 
-const beginNote = " managed; remove with `agent-toolbed hook remove`"
+const beginNote = " managed; remove with `toolbed hook remove`"
 
 // Apply removes each marked block and adds one block with body at the end.
 // It keeps the line ending of the file. A file with no newline at the end

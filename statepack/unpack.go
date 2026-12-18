@@ -85,7 +85,7 @@ const backupStamp = "2006-01-02T15-04-05"
 const maxMeta = 16 << 20
 
 // tmpSuffix ends the name of a file that an unpack writes before the rename.
-const tmpSuffix = ".agent-toolbed-tmp"
+const tmpSuffix = ".toolbed-tmp"
 
 // OpenArchive reads a gzip stream up to the end of the lock. It reads no
 // file of the folders yet, so r can be a pipe.

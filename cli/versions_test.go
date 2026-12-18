@@ -32,17 +32,17 @@ func TestPinDoctor(t *testing.T) {
 	}{
 		{[]string{"ls"}, 0, "TOOL  VERSION  INSTALLED BY  SOURCE  STATE  NOTE\n" +
 			"jq    1.7.1    Homebrew      system  -      ! lock says 1.6.0\n\n1 tools · all on this machine\n" +
-			"jq: run agent-toolbed pin jq to follow this machine, or pin jq --keep\n", ""},
+			"jq: run toolbed pin jq to follow this machine, or pin jq --keep\n", ""},
 		{[]string{"doctor", "--dry-run"}, ExitError, "", ""},
 		{[]string{"doctor"}, ExitError, "Managers    ✓ 1 found: brew\n" +
-			"Links       ✗ agent-toolbed: no link → agent-toolbed doctor --fix\n" +
-			"            ✗ jq: no link → agent-toolbed doctor --fix\n" +
+			"Links       ✗ jq: no link → toolbed doctor --fix\n" +
+			"            ✗ toolbed: no link → toolbed doctor --fix\n" +
 			"            ✓ 0 of 2 commands have a link or a stub\n" +
-			"Versions    ✗ jq: 1.7.1 here, lock 1.6.0 → agent-toolbed pin jq\n" +
+			"Versions    ✗ jq: 1.7.1 here, lock 1.6.0 → toolbed pin jq\n" +
 			"Lock        ✓ 1 tools locked for " + string(toolbed.CurrentPlatform()) + "\n" +
-			"Collisions  ✓ none\nState       ✓ no state folders declared\nBinary      ✓ agent-toolbed devel\n\n" +
-			"3 problems, 0 notes. Run: agent-toolbed doctor --fix\n", ""},
-		{[]string{"doctor", "--fix"}, ExitError, "  ✓ fixed agent-toolbed: no link\n  ✓ fixed jq: no link\n", ""},
+			"Collisions  ✓ none\nState       ✓ no state folders declared\nBinary      ✓ toolbed devel\n\n" +
+			"3 problems, 0 notes. Run: toolbed doctor --fix\n", ""},
+		{[]string{"doctor", "--fix"}, ExitError, "  ✓ fixed jq: no link\n  ✓ fixed toolbed: no link\n", ""},
 		{[]string{"pin", "jq", "--keep"}, ExitError, "", "jq cannot keep 1.6.0"},
 		{[]string{"pin", "jq", "--dry-run"}, 0, "✓ lock: jq 1.6.0 → 1.7.1 (system)\n  other machines get 1.7.1 at their next sync\ndry run: nothing written\n", ""},
 		{[]string{"pin", "jq"}, 0, "✓ lock: jq 1.6.0 → 1.7.1 (system)\n  other machines get 1.7.1 at their next sync\n", ""},

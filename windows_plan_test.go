@@ -81,7 +81,7 @@ func TestChocoNeedsRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	line := "agent-toolbed: wezterm needs Chocolatey, and agent-toolbed never starts an admin process. Run in an admin terminal:\n  choco install wezterm --version 2024.2 -y"
+	line := "toolbed: wezterm needs Chocolatey, and toolbed never starts an admin process. Run in an admin terminal:\n  choco install wezterm --version 2024.2 -y"
 	if out.Exit != ExitNotFound || out.Line != line {
 		t.Fatalf("outcome = %+v", out)
 	}

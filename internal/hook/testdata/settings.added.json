@@ -22,7 +22,7 @@
           {
             "type": "command",
             "timeout": 5,
-            "command": ": agent-toolbed-hook=1; if [ -x '/opt/x/agent-toolbed' ]; then '/opt/x/agent-toolbed' hook session claude; else cat >/dev/null; fi"
+            "command": ": toolbed-hook=1; if [ -x '/opt/x/toolbed' ]; then '/opt/x/toolbed' hook session claude; else cat >/dev/null; fi"
           }
         ]
       }

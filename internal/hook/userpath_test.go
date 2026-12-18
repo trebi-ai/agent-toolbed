@@ -33,7 +33,7 @@ func (f *fakeValues) DeleteValue(name string) error {
 	return nil
 }
 
-const testBin = `C:\Users\u\.agent-toolbed\bin`
+const testBin = `C:\Users\u\.toolbed\bin`
 
 func TestUserPathAppend(t *testing.T) {
 	t.Parallel()
@@ -45,7 +45,7 @@ func TestUserPathAppend(t *testing.T) {
 	if err != nil || !changed {
 		t.Fatalf("Append = %v, %v", changed, err)
 	}
-	if want := old + `;%USERPROFILE%\.agent-toolbed\bin`; store.vals["Path"] != want || store.kinds["Path"] != RegExpandSZ {
+	if want := old + `;%USERPROFILE%\.toolbed\bin`; store.vals["Path"] != want || store.kinds["Path"] != RegExpandSZ {
 		t.Fatalf("Path = %q (%d)", store.vals["Path"], store.kinds["Path"])
 	}
 	if b, _ := os.ReadFile(filepath.Join(backups, "2026-12-08T09-00-00", "HKCU-Environment-Path.txt")); string(b) != old {
@@ -95,7 +95,7 @@ func TestUserPathPlainKind(t *testing.T) {
 func TestUserPathRemove(t *testing.T) {
 	t.Parallel()
 	store := newFakeValues()
-	store.vals["Path"], store.kinds["Path"] = `C:\USERS\U\.agent-toolbed\BIN\;C:\Other;%USERPROFILE%\.agent-toolbed\bin`, RegExpandSZ
+	store.vals["Path"], store.kinds["Path"] = `C:\USERS\U\.toolbed\BIN\;C:\Other;%USERPROFILE%\.toolbed\bin`, RegExpandSZ
 	p, _, _ := newTestUserPath(t, store)
 	if last, _ := p.Last(testBin); !last {
 		t.Fatal("Last is false")

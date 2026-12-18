@@ -112,7 +112,7 @@ func (c *Codex) Status(_ context.Context) (Status, error) {
 		return c.status(StateMissing), nil
 	case n > 1:
 		st := c.status(StateDuplicate)
-		st.Note = fmt.Sprintf("%d agent-toolbed blocks", n)
+		st.Note = fmt.Sprintf("%d toolbed blocks", n)
 		return st, nil
 	case body != c.body():
 		st := c.status(StateOutdated)

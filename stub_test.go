@@ -19,13 +19,13 @@ func TestRunStub(t *testing.T) {
 		line     string
 	}{
 		{"install", "sling", DarwinARM64, "", 0,
-			"agent-toolbed: installing sling 1.6.8 from github (slingdata-io/sling-cli) · sha256 ✓ · 10 B"},
+			"toolbed: installing sling 1.6.8 from github (slingdata-io/sling-cli) · sha256 ✓ · 10 B"},
 		{"auto install off", "sling", DarwinARM64, "auto_install: false\n", ExitNotFound,
-			"agent-toolbed: sling 1.6.8 is in your toolbed but not on this machine. Run: agent-toolbed sync"},
+			"toolbed: sling 1.6.8 is in your toolbed but not on this machine. Run: toolbed sync"},
 		{"needs root", "gimp", LinuxAMD64, "", ExitNotFound,
-			"agent-toolbed: gimp needs apt, and agent-toolbed does not run sudo. Run:\n  sudo apt-get install -y gimp"},
+			"toolbed: gimp needs apt, and toolbed does not run sudo. Run:\n  sudo apt-get install -y gimp"},
 		{"no source", "yq", LinuxARM64, "", ExitNotFound,
-			"agent-toolbed: yq is not on this machine: no source for linux-arm64: run `agent-toolbed add yq --from <source>`"},
+			"toolbed: yq is not on this machine: no source for linux-arm64: run `toolbed add yq --from <source>`"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

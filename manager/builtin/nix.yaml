@@ -1,4 +1,4 @@
-# Nix profiles. Read only: agent-toolbed does not install through nix.
+# Nix profiles. Read only: toolbed does not install through nix.
 name: nix
 label: Nix
 platforms: [darwin, linux]

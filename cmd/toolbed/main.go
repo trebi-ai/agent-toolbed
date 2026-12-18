@@ -1,4 +1,4 @@
-// Command agent-toolbed is the generic CLI of the tool ledger.
+// Command toolbed is the generic CLI of the tool ledger.
 package main
 
 import (
@@ -23,7 +23,7 @@ func main() {
 		self = []string{exe}
 	}
 	code := cli.Run(ctx, cli.Options{
-		Name:  "agent-toolbed",
+		Name:  "toolbed",
 		Home:  toolbed.DefaultDir(userHome, os.Getenv(toolbed.EnvHome)),
 		Build: build(),
 		Self:  self,

@@ -11,14 +11,14 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// RepoFile is .agent-toolbed.yaml at the root of a repository: the tools that
+// RepoFile is .toolbed.yaml at the root of a repository: the tools that
 // the repository needs. A needs file has the same format.
 type RepoFile struct {
 	Needs []string
 	file  *yamlFile
 }
 
-const RepoFileName = ".agent-toolbed.yaml"
+const RepoFileName = ".toolbed.yaml"
 
 // emptyRepoFile is the text of a repository file that does not exist yet.
 const emptyRepoFile = "needs: []\n"

@@ -12,7 +12,7 @@ func TestView(t *testing.T) {
 	t.Parallel()
 	m := newFakeMachine(t)
 	m.write(filepath.Join(m.home, "toolbed.yaml"), "version: 1\ntools:\n  jq:\n  rg:\n  sling:\n  imagemagick:\n")
-	b := m.open(Options{Self: []string{"/x/agent-toolbed"}})
+	b := m.open(Options{Self: []string{"/x/toolbed"}})
 	dir, err := b.View(t.Context(), []string{"sling", "jq", "jq"})
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +61,7 @@ func TestUninstall(t *testing.T) {
 	t.Parallel()
 	m := newFakeMachine(t)
 	m.write(filepath.Join(m.home, "toolbed.yaml"), "version: 1\ntools:\n  jq:\n")
-	b := m.open(Options{Self: []string{"/x/agent-toolbed"}})
+	b := m.open(Options{Self: []string{"/x/toolbed"}})
 	if _, err := b.Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}

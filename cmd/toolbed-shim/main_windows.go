@@ -1,10 +1,10 @@
 //go:build windows
 
-// Command agent-toolbed-shim is the shim executable of <home>\bin on
+// Command toolbed-shim is the shim executable of <home>\bin on
 // Windows. Each bin\<name>.exe is a hard link to one copy of it. It reads
 // bin\<name>.shim and runs the target with the raw command line of the
 // caller, in a job object, so the target stops when the shim stops. For a
-// stub (no target) it asks agent-toolbed to install the tool first.
+// stub (no target) it asks toolbed to install the tool first.
 package main
 
 import (
@@ -34,7 +34,7 @@ func main() {
 func run() int {
 	exe, err := os.Executable()
 	if err != nil {
-		return fail("agent-toolbed: shim: %v", err)
+		return fail("toolbed: shim: %v", err)
 	}
 	name := strings.TrimSuffix(filepath.Base(exe), filepath.Ext(exe))
 	side := strings.TrimSuffix(exe, filepath.Ext(exe)) + shimfile.Ext
@@ -46,11 +46,11 @@ func run() int {
 		s, err = shimfile.Read(side)
 	}
 	if err != nil || s.Target == "" {
-		return fail("agent-toolbed: shim %s has no target; run agent-toolbed doctor --fix", name)
+		return fail("toolbed: shim %s has no target; run toolbed doctor --fix", name)
 	}
 	code, err := start(s.Target, s.Args, tail(windows.UTF16PtrToString(windows.GetCommandLine())))
 	if err != nil {
-		return fail("agent-toolbed: shim %s: %v", name, err)
+		return fail("toolbed: shim %s: %v", name, err)
 	}
 	return code
 }
@@ -61,7 +61,7 @@ func run() int {
 func install(name string, s shimfile.Sidecar) int {
 	prog := s.Toolbed
 	if prog == "" {
-		prog = "agent-toolbed"
+		prog = "toolbed"
 	}
 	stub := s.Stub
 	if stub == "" {
@@ -75,7 +75,7 @@ func install(name string, s shimfile.Sidecar) int {
 		return ee.ExitCode()
 	}
 	if err != nil {
-		return fail("agent-toolbed: shim %s: %v", name, err)
+		return fail("toolbed: shim %s: %v", name, err)
 	}
 	return 0
 }

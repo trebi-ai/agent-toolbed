@@ -81,7 +81,7 @@ func TestPlan(t *testing.T) {
 				Argv: []string{"sudo", "apt-get", "install", "-y", "gimp"}}},
 		{"no asset for this platform", "yq", LinuxARM64,
 			Step{Tool: "yq", Action: ActionNoSource, Version: "4.44.3", Source: "aqua:mikefarah/yq",
-				Note: "no source for linux-arm64: run `agent-toolbed add yq --from <source>`"}},
+				Note: "no source for linux-arm64: run `toolbed add yq --from <source>`"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

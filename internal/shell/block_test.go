@@ -70,7 +70,7 @@ func TestBlockRemove(t *testing.T) {
 func TestEditorBackup(t *testing.T) {
 	t.Parallel()
 	home := t.TempDir()
-	backups := filepath.Join(home, ".agent-toolbed", "backups")
+	backups := filepath.Join(home, ".toolbed", "backups")
 	at := time.Date(2026, 12, 7, 10, 14, 5, 0, time.UTC)
 	ed := NewEditor(backups, home, func() time.Time { return at })
 	rc := filepath.Join(home, ".bashrc")

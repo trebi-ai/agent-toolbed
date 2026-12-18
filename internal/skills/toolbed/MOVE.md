@@ -13,32 +13,32 @@ The config `toolbed.yaml` and the lock `toolbed.lock` tell another machine which
 1. On the old machine, show the plan first. It lists each state folder, its size, the skipped paths, and the logins that do not move:
 
 ```bash
-agent-toolbed state pack --needs .agent-toolbed.yaml --dry-run
+toolbed state pack --needs .toolbed.yaml --dry-run
 ```
 
 2. Pack the state. Without `--needs`, the pack takes each declared tool. Name tools to pack only those:
 
 ```bash
-agent-toolbed state pack --needs .agent-toolbed.yaml -o tools-state.tgz
+toolbed state pack --needs .toolbed.yaml -o tools-state.tgz
 ```
 
 The file has mode 0600. Above 1 GB, the command asks first; `--yes` answers yes. To send the file over ssh with no copy on disk, use `-o -`:
 
 ```bash
-agent-toolbed state pack --needs .agent-toolbed.yaml -o - | ssh newmachine agent-toolbed state unpack -
+toolbed state pack --needs .toolbed.yaml -o - | ssh newmachine toolbed state unpack -
 ```
 
 3. Copy the file to the new machine over a private channel.
 4. On the new machine, unpack it, then install the tools of the lock:
 
 ```bash
-agent-toolbed state unpack tools-state.tgz
-agent-toolbed sync --locked
+toolbed state unpack tools-state.tgz
+toolbed sync --locked
 ```
 
-`state unpack --dry-run` reads the file and tells what changes, and writes nothing. Unpack writes each folder to the same `~/…` path. It keeps the other files of a folder that exists. It copies each file that it changes to `~/.agent-toolbed/backups/<time>/state/` first. A file that is newer on the new machine stays; `--overwrite-newer` replaces it. Unpack adds the lock entries that the new lock does not have, and never changes an entry that is there. It prints `lock differs` for a tool with another version; run `agent-toolbed pin` or `sync` for it.
+`state unpack --dry-run` reads the file and tells what changes, and writes nothing. Unpack writes each folder to the same `~/…` path. It keeps the other files of a folder that exists. It copies each file that it changes to `~/.toolbed/backups/<time>/state/` first. A file that is newer on the new machine stays; `--overwrite-newer` replaces it. Unpack adds the lock entries that the new lock does not have, and never changes an entry that is there. It prints `lock differs` for a tool with another version; run `toolbed pin` or `sync` for it.
 
-5. Do the last lines that unpack prints: `Next: agent-toolbed sync --locked …`, and a `Then:` line for each login, for example `gh auth login`. Ask the user before each login.
+5. Do the last lines that unpack prints: `Next: toolbed sync --locked …`, and a `Then:` line for each login, for example `gh auth login`. Ask the user before each login.
 
 ## Logins that do not move
 
@@ -50,4 +50,4 @@ A pack from macOS to Linux unpacks to the same `~/…` path. Some tools read ano
 
 ## Move only the tools
 
-Copy `~/.agent-toolbed/toolbed.yaml` and `~/.agent-toolbed/toolbed.lock` to the new machine, for example with a dotfiles repository. Then run `agent-toolbed setup` and `agent-toolbed sync --locked`. A repository lists its tools in `.agent-toolbed.yaml`. That file travels with `git clone`, so the new machine gets those needs too. Run `agent-toolbed doctor` to check the result.
+Copy `~/.toolbed/toolbed.yaml` and `~/.toolbed/toolbed.lock` to the new machine, for example with a dotfiles repository. Then run `toolbed setup` and `toolbed sync --locked`. A repository lists its tools in `.toolbed.yaml`. That file travels with `git clone`, so the new machine gets those needs too. Run `toolbed doctor` to check the result.

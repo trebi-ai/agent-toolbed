@@ -4,7 +4,7 @@
 // it does: args (default) prints the raw command line after the program
 // name; cat copies stdin to stdout; sleep writes its pid to ECHO_PID and
 // waits; ctrlc waits for Ctrl+C or Ctrl+Break. ECHO_EXIT is the exit
-// code. Called as "stub --no-run <name>", it is a fake agent-toolbed: it
+// code. Called as "stub --no-run <name>", it is a fake toolbed: it
 // writes the sidecar <ECHO_BIN>\<name>.shim with itself as the target.
 package main
 

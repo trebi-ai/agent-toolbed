@@ -18,9 +18,9 @@ import (
 // The live tests start a real harness with its real login. Run them by
 // hand only, never in CI:
 //
-//	AGENT_TOOLBED_LIVE_HOME=$HOME go test -tags live -run Live -v ./internal/hook
+//	TOOLBED_LIVE_HOME=$HOME go test -tags live -run Live -v ./internal/hook
 //
-// AGENT_TOOLBED_LIVE_CLAUDE and AGENT_TOOLBED_LIVE_CODEX give the path of
+// TOOLBED_LIVE_CLAUDE and TOOLBED_LIVE_CODEX give the path of
 // a harness program that is not in ~/.local/bin or the Homebrew folder.
 //
 // They write only in temporary folders: a project settings file for
@@ -41,7 +41,7 @@ func TestClaudeLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.CommandContext(t.Context(), prog, "-p",
-		"Run the command toolbed-probe with the Bash tool and give its output. Then quote the line of your context that names `agent-toolbed skills`, if there is one.",
+		"Run the command toolbed-probe with the Bash tool and give its output. Then quote the line of your context that names `toolbed skills`, if there is one.",
 		"--allowedTools", "Bash")
 	cmd.Dir = scratch
 	cmd.Env = []string{"HOME=" + home, "PATH=" + filepath.Dir(prog) + ":/usr/bin:/bin", "USER=" + os.Getenv("USER"), "TERM=dumb"}
@@ -109,14 +109,14 @@ func fileOK(p string) bool {
 // liveHome gives the real user home, or skips the test.
 func liveHome(t *testing.T, harness string) (string, string) {
 	t.Helper()
-	home := os.Getenv("AGENT_TOOLBED_LIVE_HOME")
+	home := os.Getenv("TOOLBED_LIVE_HOME")
 	if home == "" {
-		t.Skip("set AGENT_TOOLBED_LIVE_HOME to the real user home to start a real harness")
+		t.Skip("set TOOLBED_LIVE_HOME to the real user home to start a real harness")
 	}
 	for _, k := range []string{"HTTPS_PROXY", "HTTP_PROXY"} {
 		t.Setenv(k, "") // fakebin.Main sets a dead proxy
 	}
-	prog := os.Getenv("AGENT_TOOLBED_LIVE_" + strings.ToUpper(harness))
+	prog := os.Getenv("TOOLBED_LIVE_" + strings.ToUpper(harness))
 	for _, d := range []string{filepath.Join(home, ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"} {
 		if p := filepath.Join(d, harness); prog == "" && fileOK(p) {
 			prog = p
@@ -139,12 +139,12 @@ func probe(t *testing.T, dir string) {
 	}
 }
 
-// buildSelf builds the agent-toolbed binary into dir.
+// buildSelf builds the toolbed binary into dir.
 func buildSelf(t *testing.T, dir string) string {
 	t.Helper()
-	out := filepath.Join(dir, "agent-toolbed")
+	out := filepath.Join(dir, "toolbed")
 	goProg := filepath.Join(runtime.GOROOT(), "bin", "go") //nolint:staticcheck // the test PATH is empty; the root of this toolchain has go
-	cmd := exec.CommandContext(t.Context(), goProg, "build", "-o", out, "../../cmd/agent-toolbed")
+	cmd := exec.CommandContext(t.Context(), goProg, "build", "-o", out, "../../cmd/toolbed")
 	cmd.Env = append(os.Environ(), "GOWORK=off")
 	if b, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, b)

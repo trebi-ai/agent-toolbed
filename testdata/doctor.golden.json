@@ -16,7 +16,7 @@
       "area": "links",
       "subject": "himalaya",
       "text": "no link",
-      "fix": "agent-toolbed doctor --fix",
+      "fix": "toolbed doctor --fix",
       "level": "problem",
       "fixable": true
     },
@@ -24,7 +24,7 @@
       "area": "links",
       "subject": "jq",
       "text": "the link points to a missing file: $TMP/brew/bin/gone",
-      "fix": "agent-toolbed doctor --fix",
+      "fix": "toolbed doctor --fix",
       "level": "problem",
       "fixable": true
     },
@@ -32,7 +32,7 @@
       "area": "links",
       "subject": "gh",
       "text": "no link and no stub",
-      "fix": "agent-toolbed doctor --fix",
+      "fix": "toolbed doctor --fix",
       "level": "problem",
       "fixable": true
     },
@@ -40,7 +40,7 @@
       "area": "links",
       "subject": "sling",
       "text": "no link and no stub",
-      "fix": "agent-toolbed doctor --fix",
+      "fix": "toolbed doctor --fix",
       "level": "problem",
       "fixable": true
     },
@@ -53,14 +53,14 @@
       "area": "versions",
       "subject": "himalaya",
       "text": "3.0.0 here, lock 1.2.0",
-      "fix": "agent-toolbed pin himalaya",
+      "fix": "toolbed pin himalaya",
       "level": "problem"
     },
     {
       "area": "lock",
       "subject": "gh",
       "text": "no lock entry",
-      "fix": "agent-toolbed lock gh",
+      "fix": "toolbed lock gh",
       "level": "problem",
       "fixable": true
     },
@@ -88,8 +88,8 @@
     },
     {
       "area": "binary",
-      "text": "the lock was written by agent-toolbed 0.1.0, and this is agent-toolbed 1.0.0: two major versions read this home",
-      "fix": "use one major version of agent-toolbed on this machine",
+      "text": "the lock was written by toolbed 0.1.0, and this is toolbed 1.0.0: two major versions read this home",
+      "fix": "use one major version of toolbed on this machine",
       "level": "note"
     }
   ]

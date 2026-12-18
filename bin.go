@@ -37,7 +37,7 @@ type BinReport struct {
 
 // SelfCommand is the link to this program in <home>/bin. Reconcile keeps
 // it and never removes it, also when a product writes it.
-const SelfCommand = "agent-toolbed"
+const SelfCommand = "toolbed"
 
 func NewBin(dir string, self []string) Bin { return Bin{dir: dir, self: slices.Clone(self)} }
 

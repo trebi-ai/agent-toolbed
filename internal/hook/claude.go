@@ -40,8 +40,8 @@ const (
 	sessionEvent = "SessionStart"
 	// hookTimeout is the timeout of the handler, in seconds.
 	hookTimeout = 5
-	// hookMarker starts each command that agent-toolbed adds.
-	hookMarker = ": agent-toolbed-hook="
+	// hookMarker starts each command that toolbed adds.
+	hookMarker = ": toolbed-hook="
 )
 
 // ErrNoProgram means that the hook command has no absolute program path.
@@ -77,7 +77,7 @@ func (c *Claude) Add(_ context.Context) (Status, error) {
 	return st, nil
 }
 
-// Remove takes out only the handlers of agent-toolbed. An event with no
+// Remove takes out only the handlers of toolbed. An event with no
 // groups left and an empty hooks table go away.
 func (c *Claude) Remove(_ context.Context) (Status, error) {
 	if _, err := os.Stat(c.settings); errors.Is(err, fs.ErrNotExist) {
@@ -95,7 +95,7 @@ func (c *Claude) Remove(_ context.Context) (Status, error) {
 	return st, nil
 }
 
-// Status finds the handlers of agent-toolbed in hooks.SessionStart.
+// Status finds the handlers of toolbed in hooks.SessionStart.
 func (c *Claude) Status(_ context.Context) (Status, error) {
 	cfg, err := os.ReadFile(c.settings)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -112,7 +112,7 @@ func (c *Claude) Status(_ context.Context) (Status, error) {
 		return c.status(StateMissing), nil
 	case len(cmds) > 1:
 		st := c.status(StateDuplicate)
-		st.Note = fmt.Sprintf("%d agent-toolbed handlers", len(cmds))
+		st.Note = fmt.Sprintf("%d toolbed handlers", len(cmds))
 		return st, nil
 	case cmds[0] != c.Command():
 		return c.status(StateOutdated), nil
@@ -149,12 +149,12 @@ func harnessCommand(self []string, harness string) string {
 		hookMarker, HookVersion, prog, strings.Join(q, " "), harness)
 }
 
-// isOurs is true for a command that agent-toolbed added.
+// isOurs is true for a command that toolbed added.
 func isOurs(cmd string) bool { return strings.HasPrefix(strings.TrimSpace(cmd), hookMarker) }
 
 // editTable puts the handler with cmd in hooks.SessionStart, at the place
 // of the first old handler, else at the end. An empty cmd removes each
-// handler of agent-toolbed.
+// handler of toolbed.
 func editTable(cfg []byte, cmd string) ([]byte, error) {
 	cmds, err := ourCommands(cfg)
 	if err != nil {
@@ -238,7 +238,7 @@ func sessionGroups(hooks object) ([]json.RawMessage, error) {
 	return groups, nil
 }
 
-// ourCommands gives the commands of agent-toolbed in hooks.SessionStart.
+// ourCommands gives the commands of toolbed in hooks.SessionStart.
 func ourCommands(cfg []byte) ([]string, error) {
 	_, hooks, err := readTable(cfg)
 	if err != nil {
@@ -287,7 +287,7 @@ func handlersOf(group json.RawMessage) ([]handlerRef, error) {
 	return out, nil
 }
 
-// replaceOurs takes the handlers of agent-toolbed out of the groups. mine,
+// replaceOurs takes the handlers of toolbed out of the groups. mine,
 // when set, goes at the place of the first group with one of them, else at
 // the end. A group of the user that also holds one keeps its other
 // handlers.

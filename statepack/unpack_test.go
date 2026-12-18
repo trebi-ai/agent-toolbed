@@ -159,7 +159,7 @@ func TestUnpackMerges(t *testing.T) {
 	if read(filepath.Join(b, ".sling/bin/old")) != "keep" || read(filepath.Join(b, ".sling/env.yaml")) != "new" {
 		t.Fatal("the merge lost a file")
 	}
-	backup := filepath.Join(b, ".agent-toolbed/backups", fixedTime.Format(backupStamp), "state/sling/env.yaml")
+	backup := filepath.Join(b, ".toolbed/backups", fixedTime.Format(backupStamp), "state/sling/env.yaml")
 	if read(backup) != "old" || res.Backed != 1 {
 		t.Fatalf("backup = %q, result %+v", read(backup), res)
 	}
@@ -371,7 +371,7 @@ func slingManifest() *Manifest {
 }
 
 func newTestUnpacker(home string) *Unpacker {
-	u := NewUnpacker(home, filepath.Join(home, ".agent-toolbed", "backups"), nil)
+	u := NewUnpacker(home, filepath.Join(home, ".toolbed", "backups"), nil)
 	u.now = func() time.Time { return fixedTime }
 	u.goos = "linux"
 	return u

@@ -1,5 +1,5 @@
 # Build output
-/agent-toolbed
+/toolbed
 /build/
 *.exe
 *.test

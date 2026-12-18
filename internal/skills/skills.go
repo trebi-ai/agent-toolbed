@@ -1,4 +1,4 @@
-// Package skills prints the skills of agent-toolbed for an agent session.
+// Package skills prints the skills of toolbed for an agent session.
 // The text is part of the binary, so it always matches the version that
 // runs. It links nothing and writes no file.
 package skills
@@ -32,7 +32,7 @@ type Skill struct {
 // skillFile is the main file of each skill.
 const skillFile = "SKILL.md"
 
-//go:embed agent-toolbed/*.md
+//go:embed toolbed/*.md
 var files embed.FS
 
 var ErrUnknownRef = errors.New("skills: unknown ref")

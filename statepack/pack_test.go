@@ -207,7 +207,7 @@ func TestManifestContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := p.Manifest(plan, PackMeta{Needs: []string{"gh", "himalaya", "jq", "sling"}, NeedsFile: "~/work/repo/.agent-toolbed.yaml",
+	m := p.Manifest(plan, PackMeta{Needs: []string{"gh", "himalaya", "jq", "sling"}, NeedsFile: "~/work/repo/.toolbed.yaml",
 		ToolbedVersion: "0.1.0", Platform: "darwin-arm64"})
 	got, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {

@@ -1,21 +1,21 @@
 #!/bin/sh
-# Installs the agent-toolbed binary from a GitHub release.
-#   AGENT_TOOLBED_VERSION      a tag such as v0.1.0 (default: the newest release)
-#   AGENT_TOOLBED_INSTALL_DIR  the target folder (default: ~/.local/bin)
+# Installs the toolbed binary from a GitHub release.
+#   TOOLBED_VERSION      a tag such as v0.1.0 (default: the newest release)
+#   TOOLBED_INSTALL_DIR  the target folder (default: ~/.local/bin)
 set -eu
 
 repo="trebi-ai/agent-toolbed"
-dir="${AGENT_TOOLBED_INSTALL_DIR:-$HOME/.local/bin}"
+dir="${TOOLBED_INSTALL_DIR:-$HOME/.local/bin}"
 
 fail() {
-	echo "agent-toolbed install: $*" >&2
+	echo "toolbed install: $*" >&2
 	exit 1
 }
 
 case "$(uname -s)" in
 Darwin) os=darwin ;;
 Linux) os=linux ;;
-*) fail "no build for $(uname -s); use go install github.com/$repo/cmd/agent-toolbed@latest" ;;
+*) fail "no build for $(uname -s); use go install github.com/$repo/cmd/toolbed@latest" ;;
 esac
 case "$(uname -m)" in
 x86_64 | amd64) arch=amd64 ;;
@@ -41,7 +41,7 @@ else
 	fail "sha256sum or shasum is necessary"
 fi
 
-tag="${AGENT_TOOLBED_VERSION:-}"
+tag="${TOOLBED_VERSION:-}"
 if [ -z "$tag" ]; then
 	tag="$(final "https://github.com/$repo/releases/latest" | tr -d '\r')"
 	tag="${tag##*/}"
@@ -49,7 +49,7 @@ if [ -z "$tag" ]; then
 fi
 case "$tag" in v*) ;; *) tag="v$tag" ;; esac
 
-asset="agent-toolbed_${tag#v}_${os}_${arch}.tar.gz"
+asset="toolbed_${tag#v}_${os}_${arch}.tar.gz"
 base="https://github.com/$repo/releases/download/$tag"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -62,14 +62,14 @@ want="$(awk -v f="$asset" '$2 == f {print $1}' "$tmp/SHA256SUMS")"
 [ -n "$want" ] || fail "SHA256SUMS has no line for $asset"
 [ "$(sum "$tmp/$asset")" = "$want" ] || fail "the sha256 of $asset is not correct"
 
-tar -xzf "$tmp/$asset" -C "$tmp" agent-toolbed
+tar -xzf "$tmp/$asset" -C "$tmp" toolbed
 mkdir -p "$dir"
-mv -f "$tmp/agent-toolbed" "$dir/agent-toolbed"
-chmod 0755 "$dir/agent-toolbed"
+mv -f "$tmp/toolbed" "$dir/toolbed"
+chmod 0755 "$dir/toolbed"
 
-echo "Installed $tag in $dir/agent-toolbed"
+echo "Installed $tag in $dir/toolbed"
 case ":$PATH:" in
 *":$dir:"*) ;;
 *) echo "Add $dir to your PATH." ;;
 esac
-echo "Next: agent-toolbed setup"
+echo "Next: toolbed setup"

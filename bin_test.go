@@ -24,7 +24,7 @@ func TestReconcile(t *testing.T) {
 	m.write(filepath.Join(bin, "mine"), "#!/bin/sh\necho mine\n")
 	m.symlink("/elsewhere/tool", filepath.Join(bin, "elsewhere"))
 
-	rep, err := m.open(Options{Self: []string{"/x/agent-toolbed", "--home", m.home}}).Reconcile(t.Context())
+	rep, err := m.open(Options{Self: []string{"/x/toolbed", "--home", m.home}}).Reconcile(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func TestReconcile(t *testing.T) {
 		{"jq", filepath.Join(m.prefix, "bin", "jq"), ""},
 		{"magick", filepath.Join(m.prefix, "bin", "magick"), ""},
 		{"sling", "", "sling"},
-		{"agent-toolbed", "/x/agent-toolbed", ""},
+		{"toolbed", "/x/toolbed", ""},
 		{"elsewhere", "/elsewhere/tool", ""},
 		{"mine", "", ""},
 	}
@@ -60,10 +60,10 @@ func TestReconcile(t *testing.T) {
 		}
 	}
 	if !slices.Equal(rep.Removed, []string{"oldtool", "rg"}) || !slices.Equal(rep.Stubbed, []string{"sling"}) ||
-		!slices.Equal(rep.Linked, []string{"agent-toolbed", "convert", "jq", "magick"}) {
+		!slices.Equal(rep.Linked, []string{"convert", "jq", "magick", "toolbed"}) {
 		t.Fatalf("report = %+v", rep)
 	}
-	again, err := m.open(Options{Self: []string{"/x/agent-toolbed"}}).Reconcile(t.Context())
+	again, err := m.open(Options{Self: []string{"/x/toolbed"}}).Reconcile(t.Context())
 	if err != nil || len(again.Linked)+len(again.Stubbed)+len(again.Removed) != 0 {
 		t.Fatalf("second run = %+v, %v", again, err)
 	}

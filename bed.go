@@ -49,10 +49,10 @@ type Options struct {
 	// this build.
 	Platform Platform
 	// Name is the command line of the CLI in the hints, for example
-	// "agent-toolbed". Empty is agent-toolbed.
+	// "toolbed". Empty is toolbed.
 	Name string
 	// Self is the argv that a stub in <home>/bin runs. When the program is
-	// named agent-toolbed, <home>/bin/agent-toolbed links to it.
+	// named toolbed, <home>/bin/toolbed links to it.
 	Self []string
 	// HTTPClient downloads the pinned mise. Nil is http.DefaultClient.
 	HTTPClient *http.Client
@@ -223,7 +223,7 @@ var ErrReadOnly = errors.New("toolbed: read-only mode: this command changes noth
 func Open(_ context.Context, o Options) (*Bed, error) {
 	home := NewHome(o.Home)
 	b := &Bed{home: home, dryRun: o.DryRun, readOnly: o.ReadOnly, log: cmp.Or(o.Logger, slog.Default()),
-		platform: cmp.Or(o.Platform, CurrentPlatform()), name: cmp.Or(o.Name, "agent-toolbed"),
+		platform: cmp.Or(o.Platform, CurrentPlatform()), name: cmp.Or(o.Name, "toolbed"),
 		self: slices.Clone(o.Self), http: o.HTTPClient, miseProg: o.Mise, workDir: o.WorkDir, build: moduleVersion()}
 	b.log = b.log.With("source", "toolbed")
 	b.env = manager.Env{Home: o.UserHome, Path: filepath.SplitList(o.Path), GOOS: b.platform.OS(), Getenv: o.Getenv}

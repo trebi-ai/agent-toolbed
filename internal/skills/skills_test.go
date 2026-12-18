@@ -19,7 +19,7 @@ func TestMain(m *testing.M) { fakebin.Main(m) }
 func TestSkillsIndex(t *testing.T) {
 	t.Parallel()
 	var b bytes.Buffer
-	if err := Print(&b, "agent-toolbed", "0.1.0", nil); err != nil {
+	if err := Print(&b, "toolbed", "0.1.0", nil); err != nil {
 		t.Fatal(err)
 	}
 	p := filepath.Join("testdata", "index.golden")
@@ -44,27 +44,27 @@ func TestSkillsRefs(t *testing.T) {
 		starts []string
 		err    error
 	}{
-		{[]string{"agent-toolbed"}, []string{"# Skill: agent-toolbed (SKILL.md)\nSub-files: `agent-toolbed skills agent-toolbed/CONFIG.md`"}, nil},
-		{[]string{"agent-toolbed/MISSING.md"}, []string{"# Skill: agent-toolbed (MISSING.md)\n"}, nil},
-		{[]string{"agent-toolbed/MISSING.md", "agent-toolbed/VERSIONS.md"}, []string{"# Skill: agent-toolbed (MISSING.md)\n", "\n# Skill: agent-toolbed (VERSIONS.md)\n"}, nil},
+		{[]string{"toolbed"}, []string{"# Skill: toolbed (SKILL.md)\nSub-files: `toolbed skills toolbed/CONFIG.md`"}, nil},
+		{[]string{"toolbed/MISSING.md"}, []string{"# Skill: toolbed (MISSING.md)\n"}, nil},
+		{[]string{"toolbed/MISSING.md", "toolbed/VERSIONS.md"}, []string{"# Skill: toolbed (MISSING.md)\n", "\n# Skill: toolbed (VERSIONS.md)\n"}, nil},
 		{[]string{"nope"}, nil, ErrUnknownRef},
-		{[]string{"agent-toolbed/NOPE.md"}, nil, ErrUnknownRef},
+		{[]string{"toolbed/NOPE.md"}, nil, ErrUnknownRef},
 	}
 	for _, tt := range tests {
 		var b bytes.Buffer
-		err := Print(&b, "agent-toolbed", "", tt.refs)
+		err := Print(&b, "toolbed", "", tt.refs)
 		if !errors.Is(err, tt.err) {
 			t.Errorf("%v: err %v; want %v", tt.refs, err, tt.err)
 			continue
 		}
 		if err != nil {
-			if !strings.Contains(err.Error(), "agent-toolbed/MISSING.md") {
+			if !strings.Contains(err.Error(), "toolbed/MISSING.md") {
 				t.Errorf("%v: the error does not list the valid refs: %v", tt.refs, err)
 			}
 			continue
 		}
 		out := b.String()
-		if strings.Contains(out, "\nname: agent-toolbed") || strings.HasPrefix(out, "---") {
+		if strings.Contains(out, "\nname: toolbed") || strings.HasPrefix(out, "---") {
 			t.Errorf("%v: the front matter is in the output", tt.refs)
 		}
 		for _, s := range tt.starts {
@@ -85,7 +85,7 @@ func TestList(t *testing.T) {
 		t.Fatalf("List = %v, %v", all, err)
 	}
 	s := all[0]
-	if s.Name != "agent-toolbed" || !strings.HasPrefix(s.Description, "Find, add and check") || len(s.Files) != 6 {
+	if s.Name != "toolbed" || !strings.HasPrefix(s.Description, "Find, add and check") || len(s.Files) != 6 {
 		t.Fatalf("skill = %+v", s)
 	}
 	for _, f := range s.Files {

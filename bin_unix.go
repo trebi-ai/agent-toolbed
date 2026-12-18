@@ -14,7 +14,7 @@ import (
 )
 
 // stubMarker starts each stub. The number is the format of the stub.
-const stubMarker = "#!/bin/sh\n# agent-toolbed stub 1 tool="
+const stubMarker = "#!/bin/sh\n# toolbed stub 1 tool="
 
 func (b Bin) entries() ([]BinEntry, error) {
 	des, err := os.ReadDir(b.dir)
@@ -82,7 +82,7 @@ func (b Bin) file(command string) string { return filepath.Join(b.dir, command) 
 // prepare has nothing to do on unix.
 func (b Bin) prepare() {}
 
-// stubText runs self, else agent-toolbed from PATH when self is gone.
+// stubText runs self, else toolbed from PATH when self is gone.
 func (b Bin) stubText(command, tool string) []byte {
 	var s bytes.Buffer
 	s.WriteString(stubMarker + tool + "\n")

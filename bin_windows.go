@@ -19,10 +19,10 @@ import (
 // ShimProgram is the file name of the shim program. It is next to the
 // program of Self: the release zip holds both, and go install puts both
 // in one folder.
-const ShimProgram = "agent-toolbed-shim.exe"
+const ShimProgram = "toolbed-shim.exe"
 
 // forwarderMarker starts each .cmd forwarder. The number is the format.
-const forwarderMarker = "@rem agent-toolbed forwarder 1"
+const forwarderMarker = "@rem toolbed forwarder 1"
 
 // ErrNoShim means that the shim program is not next to this program.
 var ErrNoShim = errors.New("toolbed: no " + ShimProgram + " next to this program")

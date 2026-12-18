@@ -2,7 +2,7 @@
 
 ## The home
 
-The home is `~/.agent-toolbed`. The env var `AGENT_TOOLBED_HOME` changes it. It holds:
+The home is `~/.toolbed`. The env var `TOOLBED_HOME` changes it. It holds:
 
 - `toolbed.yaml`: the config of the user.
 - `toolbed.lock`: the lock. Do not edit it by hand.
@@ -28,11 +28,11 @@ tools:
     bins: [magick]   # the commands to link
 ```
 
-The config holds tool names, not local paths. `agent-toolbed add` and `agent-toolbed remove` keep the comments and the order of the file.
+The config holds tool names, not local paths. `toolbed add` and `toolbed remove` keep the comments and the order of the file.
 
 ## The repository file
 
-A repository lists the tools that it needs in `.agent-toolbed.yaml` at its root:
+A repository lists the tools that it needs in `.toolbed.yaml` at its root:
 
 ```yaml
 needs: [shellcheck, cliclick]
@@ -44,14 +44,14 @@ The layers, first wins: the file of the user, then a product layer, then the rep
 
 ## The lock
 
-The lock holds the version, the source, the commands and the download of each platform of each tool. `agent-toolbed lock` writes it. `agent-toolbed pin` changes one version.
+The lock holds the version, the source, the commands and the download of each platform of each tool. `toolbed lock` writes it. `toolbed pin` changes one version.
 
 ## Harness hooks
 
-`agent-toolbed setup` adds one marked block at the end of the shell file. The block puts `~/.agent-toolbed/bin` LAST on PATH. `agent-toolbed hook remove` removes only the marked lines.
+`toolbed setup` adds one marked block at the end of the shell file. The block puts `~/.toolbed/bin` LAST on PATH. `toolbed hook remove` removes only the marked lines.
 
 - Claude Code: a SessionStart hook in `~/.claude/settings.json` writes PATH to `$CLAUDE_ENV_FILE` and adds the version notes and the skills line to the session. Status: tested in a live session. `setup` adds it.
 - Codex: a block in `~/.codex/config.toml` sets `shell_environment_policy.set.PATH`. Codex cannot append to PATH, so the value is the PATH at the time of the change. Status: not tested yet.
-- Any other harness: run it through `agent-toolbed exec -- <harness>`. This always works.
+- Any other harness: run it through `toolbed exec -- <harness>`. This always works.
 
-`agent-toolbed hook status` shows each hook. `agent-toolbed uninstall` removes the hooks and the links, and keeps the config, the lock and each installed tool.
+`toolbed hook status` shows each hook. `toolbed uninstall` removes the hooks and the links, and keeps the config, the lock and each installed tool.

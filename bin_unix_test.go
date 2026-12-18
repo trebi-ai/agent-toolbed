@@ -14,16 +14,16 @@ func TestStubScript(t *testing.T) {
 		self []string
 		want string
 	}{
-		{[]string{"/x/agent-toolbed"}, "#!/bin/sh\n# agent-toolbed stub 1 tool=jq\n" +
-			"if [ -x '/x/agent-toolbed' ]; then exec '/x/agent-toolbed' stub 'jq' -- \"$@\"; fi\n" +
-			"exec agent-toolbed stub 'jq' -- \"$@\"\n"},
-		{[]string{"/x/prod", "toolbed"}, "#!/bin/sh\n# agent-toolbed stub 1 tool=jq\n" +
+		{[]string{"/x/toolbed"}, "#!/bin/sh\n# toolbed stub 1 tool=jq\n" +
+			"if [ -x '/x/toolbed' ]; then exec '/x/toolbed' stub 'jq' -- \"$@\"; fi\n" +
+			"exec toolbed stub 'jq' -- \"$@\"\n"},
+		{[]string{"/x/prod", "toolbed"}, "#!/bin/sh\n# toolbed stub 1 tool=jq\n" +
 			"if [ -x '/x/prod' ]; then exec '/x/prod' 'toolbed' stub 'jq' -- \"$@\"; fi\n" +
-			"exec agent-toolbed stub 'jq' -- \"$@\"\n"},
-		{[]string{"/Applications/My App/it's"}, "#!/bin/sh\n# agent-toolbed stub 1 tool=jq\n" +
+			"exec toolbed stub 'jq' -- \"$@\"\n"},
+		{[]string{"/Applications/My App/it's"}, "#!/bin/sh\n# toolbed stub 1 tool=jq\n" +
 			"if [ -x '/Applications/My App/it'\\''s' ]; then exec '/Applications/My App/it'\\''s' stub 'jq' -- \"$@\"; fi\n" +
-			"exec agent-toolbed stub 'jq' -- \"$@\"\n"},
-		{nil, "#!/bin/sh\n# agent-toolbed stub 1 tool=jq\nexec agent-toolbed stub 'jq' -- \"$@\"\n"},
+			"exec toolbed stub 'jq' -- \"$@\"\n"},
+		{nil, "#!/bin/sh\n# toolbed stub 1 tool=jq\nexec toolbed stub 'jq' -- \"$@\"\n"},
 	}
 	for _, tt := range tests {
 		if got := string(NewBin("/b", tt.self).stubText("jq", "jq")); got != tt.want {

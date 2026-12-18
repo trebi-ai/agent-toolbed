@@ -43,7 +43,7 @@ func TestDoctorFix(t *testing.T) {
 		t.Fatalf("fixed = %+v", rep.Fixed)
 	}
 	for _, f := range rep.Findings {
-		if f.Area == "versions" && f.Fix != "agent-toolbed pin himalaya" {
+		if f.Area == "versions" && f.Fix != "toolbed pin himalaya" {
 			t.Fatalf("version finding = %+v", f)
 		}
 	}
@@ -61,7 +61,7 @@ func TestDoctorExtra(t *testing.T) {
 	m := newVersionMachine(t, nil)
 	ran := false
 	extra := Check{Area: "shell", Run: func(context.Context) ([]Finding, error) {
-		f := Finding{Subject: "~/.bashrc", Level: LevelProblem, Text: "two blocks", Fix: "agent-toolbed hook add"}
+		f := Finding{Subject: "~/.bashrc", Level: LevelProblem, Text: "two blocks", Fix: "toolbed hook add"}
 		return []Finding{f.WithFix(func(context.Context) error { ran = true; return nil })}, nil
 	}}
 	rep, err := m.open(Options{}).Doctor(t.Context(), DoctorOptions{Extra: []Check{extra}})
@@ -112,7 +112,7 @@ func TestDoctorJSON(t *testing.T) {
 	m.write(filepath.Join(m.home, "managers", "broken.yaml"), "name: [\n")
 	b := m.open(Options{Logger: slog.New(slog.DiscardHandler)})
 	b.build = "1.0.0"
-	b.lock.WrittenBy = "agent-toolbed 0.1.0"
+	b.lock.WrittenBy = "toolbed 0.1.0"
 	rep, err := b.Doctor(t.Context(), DoctorOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -143,7 +143,7 @@ func TestLockWrittenBy(t *testing.T) {
 	if err := l.Save(); err != nil {
 		t.Fatal(err)
 	}
-	if got := readFile(t, l.Path()); got != "version: 1\nwritten_by: agent-toolbed 0.2.0\ntools: {}\n" {
+	if got := readFile(t, l.Path()); got != "version: 1\nwritten_by: toolbed 0.2.0\ntools: {}\n" {
 		t.Fatalf("lock = %q", got)
 	}
 }

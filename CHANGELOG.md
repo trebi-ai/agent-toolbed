@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Breaking: the binary, the home, the env vars, the repository file, the marked blocks, and the release assets use the name toolbed. There is no migration: run `toolbed setup` again and move the old config file to `~/.toolbed/toolbed.yaml` by hand.
+
 ## [v0.1.1] - 2026-12-08
 
 - A tool name can be an npm scoped package name, for example `@anthropic-ai/claude-code`. Before, `import` suggested these names and then failed to write them.
@@ -8,8 +12,8 @@
 
 - The commands `state ls`, `state pack`, and `state unpack` move the state folders of the tools to another machine. The file has mode 0600 and holds a manifest, the lock entries, and the needs names. Unpack merges, makes a backup of each changed file, keeps a newer file unless `--overwrite-newer` is given, refuses unsafe entries, and adds the missing lock entries. The new package `statepack` gives the plan, the pack, and the unpack to a product. The contract files `contract/state-manifest.v1.json` and `contract/state-plan.v1.json` show the manifest and the plan.
 - `Bed.LockText` and `Bed.MergeLock`: the lock text of some tools, and a merge that adds the missing entries and never changes an entry.
-- Windows: `setup` puts the tools folder last in the user PATH (`HKCU\Environment`) and adds a block to the profile of each PowerShell. `uninstall` restores both byte for byte. agent-toolbed never starts an admin process.
-- Windows: each command in `<home>\bin` is a hard link to the shim program `agent-toolbed-shim.exe` with a `<command>.shim` file. The shim runs the copy with the same command line, stdio, exit code, and Ctrl+C, in a job object. A `.cmd` or `.bat` copy gets a `.cmd` forwarder. The release zip has the shim.
+- Windows: `setup` puts the tools folder last in the user PATH (`HKCU\Environment`) and adds a block to the profile of each PowerShell. `uninstall` restores both byte for byte. toolbed never starts an admin process.
+- Windows: each command in `<home>\bin` is a hard link to the shim program `toolbed-shim.exe` with a `<command>.shim` file. The shim runs the copy with the same command line, stdio, exit code, and Ctrl+C, in a job object. A `.cmd` or `.bat` copy gets a `.cmd` forwarder. The release zip has the shim.
 - Manager files for winget, scoop, and chocolatey. chocolatey needs an admin terminal, so `sync` prints its command and exits 127. The files of npm, cargo, go, uv, pipx, and mise read their Windows folders.
 - Manager files: `detect` takes `{file: PATH}`, `pins_version` takes `partial`, `list` takes `file`, and `parse.format` takes `winget-export`, `scoop-apps`, and `pipe`. Owner patterns on Windows have no case.
 - The shell `pwsh` for `env`, `hook`, and `setup`. `env --strict` and `exec --strict` on Windows use the folders of `%SystemRoot%`. The block for bash on Windows uses the Git Bash form of a path (`/c/Users/...`).
@@ -19,10 +23,10 @@
 - The hidden command `stub --no-run <command>` installs the tool of a stub and does not run it. The shim uses it.
 - First version: the config, the repository file, the layers, and the lock, with edits that keep comments and blank lines.
 - Manager files for brew, apt, dnf, apk, pacman, nix, npm, pnpm, bun, uv, pipx, cargo, go, gem, mise, and nvm, with the owner lookup of a path.
-- The commands `add`, `remove`, `ls`, `which`, and `version`, as a library (`cli.Command`) and as the `agent-toolbed` binary.
+- The commands `add`, `remove`, `ls`, `which`, and `version`, as a library (`cli.Command`) and as the `toolbed` binary.
 - Release archives for darwin, linux, and windows, the install script, and the Homebrew formula.
-- The commands `lock` and `sync`: find the source of each tool, lock the download and the sha256 of each platform, and install the declared tools through one pinned mise release or a system manager. agent-toolbed never runs sudo: for a manager that needs root, `sync` prints the command and exits 127.
-- Links and stubs in `<home>/bin`. A stub installs its tool at the first call. `auto_install: false` turns this off. `bin/agent-toolbed` links to the binary, and a link there that a product writes stays.
+- The commands `lock` and `sync`: find the source of each tool, lock the download and the sha256 of each platform, and install the declared tools through one pinned mise release or a system manager. toolbed never runs sudo: for a manager that needs root, `sync` prints the command and exits 127.
+- Links and stubs in `<home>/bin`. A stub installs its tool at the first call. `auto_install: false` turns this off. `bin/toolbed` links to the binary, and a link there that a product writes stays.
 - The hidden commands `stub` and `hint` for the stubs and for a not-found hook of a shell.
 - `add` installs a tool that has no copy on this machine, unless `auto_install` is false. `AddOptions.NoInstall` only records it.
 - Manager files: `search` takes a mapping with `cmd` and `parse`, and `parse` takes `urls` (dot paths to the URLs of a package). A text value is still the command.

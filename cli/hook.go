@@ -261,9 +261,9 @@ func (a *app) hookText(op string, r hookRow, dry bool) (string, string) {
 	case op == "add":
 		return "✓", fmt.Sprintf("%s: the %s is already there%s", file, entry, untestedText(r.State))
 	case op == "remove" && r.Changed:
-		return "✓", fmt.Sprintf("%s: %sremoved the agent-toolbed %s only", file, strings.TrimSuffix(would, "be "), entry)
+		return "✓", fmt.Sprintf("%s: %sremoved the toolbed %s only", file, strings.TrimSuffix(would, "be "), entry)
 	case op == "remove":
-		return "·", fmt.Sprintf("%s: no agent-toolbed %s", file, entry)
+		return "·", fmt.Sprintf("%s: no toolbed %s", file, entry)
 	}
 	return stateMark(r.State), fmt.Sprintf("%s: %s%s", file, r.State, noteText(r.Note))
 }
@@ -383,7 +383,7 @@ func (a *app) shellFinding(ctx context.Context, sh, mine shell.Shell, t hook.Tar
 		if sh != mine {
 			return nil, nil
 		}
-		f.Level, f.Text, f.Fix = toolbed.LevelNote, "no agent-toolbed block: the tools folder is not on the PATH of your shell", a.opts.Name+" hook add"
+		f.Level, f.Text, f.Fix = toolbed.LevelNote, "no toolbed block: the tools folder is not on the PATH of your shell", a.opts.Name+" hook add"
 	case hook.StateInstalled:
 		f.Level, f.Text = toolbed.LevelOK, "one block"
 		out = a.profileFindings(sh)

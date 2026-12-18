@@ -12,14 +12,14 @@ func TestDefaultDir(t *testing.T) {
 	if got := DefaultDir("/home/a", "/custom"); got != "/custom" {
 		t.Fatalf("env set: %q", got)
 	}
-	if got, want := DefaultDir("/home/a", ""), filepath.Join("/home/a", ".agent-toolbed"); got != want {
+	if got, want := DefaultDir("/home/a", ""), filepath.Join("/home/a", ".toolbed"); got != want {
 		t.Fatalf("env empty: %q, want %q", got, want)
 	}
 }
 
 func TestHomeEnsureModes(t *testing.T) {
 	t.Parallel()
-	h := NewHome(filepath.Join(t.TempDir(), ".agent-toolbed"))
+	h := NewHome(filepath.Join(t.TempDir(), ".toolbed"))
 	if err := h.Ensure(); err != nil {
 		t.Fatal(err)
 	}

@@ -127,7 +127,7 @@ func write(path string, data []byte, mode fs.FileMode) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("make %s: %w", dir, err)
 	}
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".agent-toolbed.*")
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".toolbed.*")
 	if err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}

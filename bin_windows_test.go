@@ -165,7 +165,7 @@ func TestBinRefreshShim(t *testing.T) {
 func newWinBin(t *testing.T, src []byte) Bin {
 	t.Helper()
 	root := t.TempDir()
-	self := filepath.Join(root, "prog", "agent-toolbed.exe")
+	self := filepath.Join(root, "prog", "toolbed.exe")
 	if err := os.MkdirAll(filepath.Dir(self), 0o700); err != nil {
 		t.Fatal(err)
 	}

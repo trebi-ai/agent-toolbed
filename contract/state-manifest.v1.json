@@ -3,7 +3,7 @@
   "created": "2026-12-07T10:00:00Z",
   "platform": "darwin-arm64",
   "toolbed_version": "0.1.0",
-  "needs_file": "~/work/repo/.agent-toolbed.yaml",
+  "needs_file": "~/work/repo/.toolbed.yaml",
   "needs": [
     "gh",
     "himalaya",

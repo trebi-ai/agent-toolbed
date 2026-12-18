@@ -5,13 +5,13 @@
   ],
   "project_files": [
     {
-      "path": "/Users/u/src/a/.agent-toolbed.yaml",
+      "path": "/Users/u/src/a/.toolbed.yaml",
       "added": [
         "jq"
       ]
     },
     {
-      "path": "/Users/u/src/b/.agent-toolbed.yaml",
+      "path": "/Users/u/src/b/.toolbed.yaml",
       "added": [
         "jq"
       ]

@@ -36,11 +36,11 @@ const (
 )
 
 // prevHandler is the new name of a not-found handler that existed before.
-const prevHandler = "__agent_toolbed_prev_cnf"
+const prevHandler = "__toolbed_prev_cnf"
 
 // hintGuard is set when the handler is defined, so a second eval in the
 // same shell keeps the old handler.
-const hintGuard = "__agent_toolbed_hint"
+const hintGuard = "__toolbed_hint"
 
 var ErrUnknown = errors.New("shell: unknown shell; want bash, zsh, fish or pwsh")
 
@@ -181,8 +181,8 @@ func (s Shell) handler(self []string) string {
 			"  end\nend\n"
 	}
 	name, has, rename, msg := "command_not_found_handle", "declare -F %s >/dev/null",
-		"  __agent_toolbed_f=$(declare -f command_not_found_handle)\n"+
-			"  eval \""+prevHandler+"${__agent_toolbed_f#command_not_found_handle}\"\n  unset __agent_toolbed_f\n",
+		"  __toolbed_f=$(declare -f command_not_found_handle)\n"+
+			"  eval \""+prevHandler+"${__toolbed_f#command_not_found_handle}\"\n  unset __toolbed_f\n",
 		"bash: %s: command not found"
 	if s == Zsh {
 		name, has, rename, msg = "command_not_found_handler", "(( ${+functions[%s]} ))",
@@ -210,18 +210,18 @@ func (s Shell) present(self []string) string {
 	}
 	switch s {
 	case Pwsh:
-		return "Get-Command agent-toolbed -ErrorAction SilentlyContinue"
+		return "Get-Command toolbed -ErrorAction SilentlyContinue"
 	case Fish:
-		return "command -q agent-toolbed"
+		return "command -q toolbed"
 	}
-	return "command -v agent-toolbed >/dev/null 2>&1"
+	return "command -v toolbed >/dev/null 2>&1"
 }
 
-// call is self as quoted words, else agent-toolbed from PATH. PowerShell
+// call is self as quoted words, else toolbed from PATH. PowerShell
 // runs a quoted program with &.
 func (s Shell) call(self []string) string {
 	if len(self) == 0 {
-		return "agent-toolbed"
+		return "toolbed"
 	}
 	words := slices.Clone(self)
 	words[0] = s.program(words[0])

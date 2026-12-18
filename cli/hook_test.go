@@ -14,7 +14,7 @@ import (
 )
 
 // codeWord finds a command word in a code span or a code line.
-var codeWord = regexp.MustCompile(`agent-toolbed ([a-z][a-z-]*)`)
+var codeWord = regexp.MustCompile(`toolbed ([a-z][a-z-]*)`)
 
 func TestEnvCommand(t *testing.T) {
 	t.Parallel()
@@ -109,7 +109,7 @@ func TestSetupIdempotent(t *testing.T) {
 		if i == 0 && !strings.Contains(out, "Shell     ✓ ~/.bashrc: block added at the end. Your copies stay first.\n") {
 			t.Fatalf("setup output:\n%s", out)
 		}
-		if !strings.Contains(out, "Codex     · not tested yet; run: agent-toolbed exec -- codex") {
+		if !strings.Contains(out, "Codex     · not tested yet; run: toolbed exec -- codex") {
 			t.Fatalf("no codex note:\n%s", out)
 		}
 		des, _ := os.ReadDir(filepath.Join(m.root, "home", "bin"))
@@ -125,7 +125,7 @@ func TestSetupIdempotent(t *testing.T) {
 	if n, _ := shell.Count([]byte(readTestFile(t, filepath.Join(user, ".bashrc")))); n != 1 {
 		t.Fatalf("%d blocks", n)
 	}
-	if n := strings.Count(readTestFile(t, filepath.Join(user, ".claude", "settings.json")), "agent-toolbed-hook="); n != 1 {
+	if n := strings.Count(readTestFile(t, filepath.Join(user, ".claude", "settings.json")), "toolbed-hook="); n != 1 {
 		t.Fatalf("%d Claude handlers", n)
 	}
 	if strings.Contains(readTestFile(t, filepath.Join(user, ".codex", "config.toml")), shell.Begin) {
@@ -141,10 +141,10 @@ func TestSetupUntestedHarness(t *testing.T) {
 	m := hookMachine(t)
 	m.tested = map[string]bool{"claude": false}
 	code, out, _ := m.run("setup", "--yes")
-	if code != 0 || !strings.Contains(out, "Claude    · not tested yet; run: agent-toolbed exec -- claude") {
+	if code != 0 || !strings.Contains(out, "Claude    · not tested yet; run: toolbed exec -- claude") {
 		t.Fatalf("setup: %d\n%s", code, out)
 	}
-	if strings.Contains(readTestFile(t, filepath.Join(m.env["HOME"], ".claude", "settings.json")), "agent-toolbed") {
+	if strings.Contains(readTestFile(t, filepath.Join(m.env["HOME"], ".claude", "settings.json")), "toolbed") {
 		t.Fatal("setup added the untested Claude hook")
 	}
 	// --harness adds it anyway, with a note.
@@ -228,8 +228,8 @@ func TestSessionHook(t *testing.T) {
 		if code != 0 || errOut != "" {
 			t.Fatalf("session: %d %q", code, errOut)
 		}
-		if !strings.Contains(out, "agent-toolbed: jq is 1.7.1 here, the lock says 1.6.0") ||
-			!strings.HasSuffix(out, "For a missing or changed tool, run `agent-toolbed skills`.\n") {
+		if !strings.Contains(out, "toolbed: jq is 1.7.1 here, the lock says 1.6.0") ||
+			!strings.HasSuffix(out, "For a missing or changed tool, run `toolbed skills`.\n") {
 			t.Fatalf("session context:\n%s", out)
 		}
 	}
@@ -253,10 +253,10 @@ func TestDoctorHooks(t *testing.T) {
 	writeTestFile(t, filepath.Join(user, ".bashrc"), two)
 	_, out, _ := m.run("doctor")
 	for _, want := range []string{
-		"✗ ~/.bashrc: 2 agent-toolbed blocks → agent-toolbed hook add --shell bash",
-		"! ~/.zshrc: no agent-toolbed block",
-		"Claude      ✗ no hook → agent-toolbed hook add --harness claude",
-		"Codex       ! no hook; the hook is not tested yet → agent-toolbed exec -- codex",
+		"✗ ~/.bashrc: 2 toolbed blocks → toolbed hook add --shell bash",
+		"! ~/.zshrc: no toolbed block",
+		"Claude      ✗ no hook → toolbed hook add --harness claude",
+		"Codex       ! no hook; the hook is not tested yet → toolbed exec -- codex",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("doctor has no %q:\n%s", want, out)
@@ -278,7 +278,7 @@ func TestSkillsNameRealCommands(t *testing.T) {
 	}
 	for _, ref := range refs {
 		b.Reset()
-		if err := skills.Print(&b, "agent-toolbed", "", []string{ref}); err != nil {
+		if err := skills.Print(&b, "toolbed", "", []string{ref}); err != nil {
 			t.Fatal(err)
 		}
 		text := b.String()
@@ -293,7 +293,7 @@ func TestSkillsNameRealCommands(t *testing.T) {
 		for _, code := range codeParts(text) {
 			for _, w := range codeWord.FindAllStringSubmatch(code, -1) {
 				if root.Command(w[1]) == nil && !slices.Contains(later, w[1]) {
-					t.Errorf("%s: `agent-toolbed %s` is not a command and not on the \"Not built yet\" line", ref, w[1])
+					t.Errorf("%s: `toolbed %s` is not a command and not on the \"Not built yet\" line", ref, w[1])
 				}
 			}
 		}
@@ -310,15 +310,15 @@ func TestSkillsWriteNothing(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(ro, 0o700) }) // let the temp folder go
 	m.env["HOME"] = ro
 	var stdout, stderr bytes.Buffer
-	code := Run(t.Context(), Options{Home: filepath.Join(ro, ".agent-toolbed"), Stdout: &stdout, Stderr: &stderr,
-		Getenv: func(k string) string { return m.env[k] }}, []string{"agent-toolbed", "skills", "agent-toolbed/MISSING.md"})
-	if code != 0 || !strings.HasPrefix(stdout.String(), "# Skill: agent-toolbed (MISSING.md)") {
+	code := Run(t.Context(), Options{Home: filepath.Join(ro, ".toolbed"), Stdout: &stdout, Stderr: &stderr,
+		Getenv: func(k string) string { return m.env[k] }}, []string{"toolbed", "skills", "toolbed/MISSING.md"})
+	if code != 0 || !strings.HasPrefix(stdout.String(), "# Skill: toolbed (MISSING.md)") {
 		t.Fatalf("skills: %d %s %s", code, stdout.String(), stderr.String())
 	}
 	if des, _ := os.ReadDir(ro); len(des) != 0 {
 		t.Fatalf("skills wrote %v", des)
 	}
-	code = Run(t.Context(), Options{Stdout: &stdout, Stderr: &stderr}, []string{"agent-toolbed", "skills", "nope"})
+	code = Run(t.Context(), Options{Stdout: &stdout, Stderr: &stderr}, []string{"toolbed", "skills", "nope"})
 	if code != ExitUsage || !strings.Contains(stderr.String(), "valid refs") {
 		t.Fatalf("skills nope: %d %s", code, stderr.String())
 	}
@@ -380,7 +380,7 @@ func codeParts(text string) []string {
 		}
 		if in {
 			// A line of output starts with the program name and a colon.
-			if !strings.HasPrefix(l, "agent-toolbed:") {
+			if !strings.HasPrefix(l, "toolbed:") {
 				out = append(out, l)
 			}
 			continue

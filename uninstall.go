@@ -24,7 +24,7 @@ type UninstallReport struct {
 
 // Uninstall removes the entries that it wrote in <home>/bin, the folder
 // when it is empty, and the views. A link to a product in
-// bin/agent-toolbed and a file that it did not write stay. The config, the
+// bin/toolbed and a file that it did not write stay. The config, the
 // lock, the manager files, the backups and each installed tool stay. With
 // Purge, it removes each part of the home except backups/, which holds the
 // only copy of the shell files before the first edit. It never uninstalls

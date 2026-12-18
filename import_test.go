@@ -365,7 +365,7 @@ func TestPlanJSONContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan.Next = "agent-toolbed import --from brew --select gh,jq --yes"
+	plan.Next = "toolbed import --from brew --select gh,jq --yes"
 	data, err := json.MarshalIndent(plan, "", "  ")
 	if err != nil {
 		t.Fatal(err)

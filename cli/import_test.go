@@ -24,7 +24,7 @@ func TestImportJSONWritesNothing(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &plan); err != nil {
 		t.Fatal(err)
 	}
-	if len(plan.Candidates) != 2 || plan.Candidates[0].Group != "yours" || plan.Next != "agent-toolbed import --select gh,jq --yes" {
+	if len(plan.Candidates) != 2 || plan.Candidates[0].Group != "yours" || plan.Next != "toolbed import --select gh,jq --yes" {
 		t.Fatalf("plan = %s", out)
 	}
 	if _, err := os.Stat(filepath.Join(m.root, "home", "toolbed.yaml")); err == nil {
@@ -37,7 +37,7 @@ func TestImportNoTTYExits2(t *testing.T) {
 	m := importMachine(t)
 	code, out, errOut := m.run("import", "--from", "brew")
 	if code != ExitUsage || !strings.Contains(errOut, "run again with --select <names> --yes") ||
-		!strings.Contains(out, "next: agent-toolbed import --from brew --select gh,jq --yes") || !strings.HasPrefix(out, "9 sessions (claude, codex)") {
+		!strings.Contains(out, "next: toolbed import --from brew --select gh,jq --yes") || !strings.HasPrefix(out, "9 sessions (claude, codex)") {
 		t.Fatalf("code %d\n%s\n%s", code, out, errOut)
 	}
 }

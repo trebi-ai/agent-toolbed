@@ -10,8 +10,8 @@ vars:
   tmp: {env: TEMP}
   localappdata: {env: LOCALAPPDATA}
 list:
-  cmd: winget export --output {tmp}/agent-toolbed-winget.json --include-versions --accept-source-agreements --disable-interactivity
-  file: "{tmp}/agent-toolbed-winget.json"
+  cmd: winget export --output {tmp}/toolbed-winget.json --include-versions --accept-source-agreements --disable-interactivity
+  file: "{tmp}/toolbed-winget.json"
   parse: {format: winget-export}
 owner:
   path: ["{localappdata}/Microsoft/WinGet/Packages/{name}_*/"]

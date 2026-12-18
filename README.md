@@ -1,6 +1,8 @@
 # agent-toolbed
 
-agent-toolbed keeps one ledger of the tools that the agents of a machine use. It records which tools your agents need, which manager installed each tool on this machine, and where any other machine gets the same version.
+The command is `toolbed`.
+
+toolbed keeps one ledger of the tools that the agents of a machine use. It records which tools your agents need, which manager installed each tool on this machine, and where any other machine gets the same version.
 
 It is a ledger and a resolver, not a package manager. It does no dependency solving, it does not upgrade your managers, it never runs sudo, and it never starts an admin process on Windows. Homebrew, apt, npm, cargo, go, and the other managers keep their packages.
 
@@ -9,10 +11,10 @@ Status: early. This version reads the managers, keeps the config and the lock, t
 ## Install
 
 ```bash
-brew install trebi-ai/tap/agent-toolbed
+brew install trebi-ai/tap/toolbed
 ```
 
-Or use the install script of a release. It checks the sha256 and puts the binary in `~/.local/bin` (`AGENT_TOOLBED_INSTALL_DIR` changes it, `AGENT_TOOLBED_VERSION` picks a version):
+Or use the install script of a release. It checks the sha256 and puts the binary in `~/.local/bin` (`TOOLBED_INSTALL_DIR` changes it, `TOOLBED_VERSION` picks a version):
 
 ```bash
 curl -fsSL https://github.com/trebi-ai/agent-toolbed/releases/latest/download/install.sh | sh
@@ -21,30 +23,30 @@ curl -fsSL https://github.com/trebi-ai/agent-toolbed/releases/latest/download/in
 Or use Go:
 
 ```bash
-go install github.com/trebi-ai/agent-toolbed/cmd/agent-toolbed@latest
+go install github.com/trebi-ai/agent-toolbed/cmd/toolbed@latest
 ```
 
-On Windows, unzip the release zip `agent-toolbed_<version>_windows_<arch>.zip` into one folder, for example `%LOCALAPPDATA%\Programs\agent-toolbed`. Keep `agent-toolbed-shim.exe` next to `agent-toolbed.exe`. With Go, install both:
+On Windows, unzip the release zip `toolbed_<version>_windows_<arch>.zip` into one folder, for example `%LOCALAPPDATA%\Programs\toolbed`. Keep `toolbed-shim.exe` next to `toolbed.exe`. With Go, install both:
 
 ```powershell
-go install github.com/trebi-ai/agent-toolbed/cmd/agent-toolbed@latest
-go install github.com/trebi-ai/agent-toolbed/cmd/agent-toolbed-shim@latest
+go install github.com/trebi-ai/agent-toolbed/cmd/toolbed@latest
+go install github.com/trebi-ai/agent-toolbed/cmd/toolbed-shim@latest
 ```
 
 The Windows binaries have no signature. SmartScreen can stop the first start of a downloaded file: select More info, then Run anyway.
 
-Then run `agent-toolbed setup`. It finds the managers of this machine, adds a marked block to your shell file, and makes the links in `~/.agent-toolbed/bin`. Run it again at any time: a second run changes nothing.
+Then run `toolbed setup`. It finds the managers of this machine, adds a marked block to your shell file, and makes the links in `~/.toolbed/bin`. Run it again at any time: a second run changes nothing.
 
 ## Your copies stay first on PATH
 
-agent-toolbed does not take tools away from your managers. Your own copies stay first in your shell. The folder `~/.agent-toolbed/bin` goes last on PATH and holds only links to the one copy of each tool, so your terminal and your agents run the same binary.
+toolbed does not take tools away from your managers. Your own copies stay first in your shell. The folder `~/.toolbed/bin` goes last on PATH and holds only links to the one copy of each tool, so your terminal and your agents run the same binary.
 
 ## Config
 
-You write tool names. agent-toolbed finds the version, the manager, and the source, and writes them to the lock. `add` and `remove` keep your comments, your blank lines, and your order.
+You write tool names. toolbed finds the version, the manager, and the source, and writes them to the lock. `add` and `remove` keep your comments, your blank lines, and your order.
 
 ```yaml
-# ~/.agent-toolbed/toolbed.yaml
+# ~/.toolbed/toolbed.yaml
 version: 1
 version_match: minor # exact | minor | major
 tools:
@@ -61,13 +63,13 @@ tools:
     version_match: exact # optional: for this tool only
 ```
 
-The config holds no local path, because a folder can be in another place on another machine. A repository can list what it needs in `.agent-toolbed.yaml` at its root. That file travels with `git clone`:
+The config holds no local path, because a folder can be in another place on another machine. A repository can list what it needs in `.toolbed.yaml` at its root. That file travels with `git clone`:
 
 ```yaml
 needs: [shellcheck, cliclick]
 ```
 
-The lock `~/.agent-toolbed/toolbed.lock` holds the version, the source, the commands, and the download of each platform. It never holds which manager installed a tool here: `ls` checks that live.
+The lock `~/.toolbed/toolbed.lock` holds the version, the source, the commands, and the download of each platform. It never holds which manager installed a tool here: `ls` checks that live.
 
 ```yaml
 version: 1
@@ -78,23 +80,23 @@ tools:
     bins: [sling]
 ```
 
-Layers, first wins: your file, then a product layer (only the product writes it; also `~/.agent-toolbed/layers/*.yaml`), then the repository file, then a needs file.
+Layers, first wins: your file, then a product layer (only the product writes it; also `~/.toolbed/layers/*.yaml`), then the repository file, then a needs file.
 
 ## Install the declared tools
 
 `sync` makes a machine match the lock. For each declared tool, in this order:
 
-1. A copy is on this machine at the locked version: agent-toolbed uses it.
-2. The lock has an exact source (`github:`, `aqua:`, `go:`, `cargo:`, `npm:`, `pypi:`) and a download for this platform: agent-toolbed installs that version in your user space through mise and checks the sha256.
-3. The lock says `source: system`: a system manager installs the tool. Homebrew installs with no root, but it gives its current version, so `sync` says "close version". For apt, dnf, apk, and pacman, `sync` prints the `sudo` command and exits 127. agent-toolbed never runs sudo.
+1. A copy is on this machine at the locked version: toolbed uses it.
+2. The lock has an exact source (`github:`, `aqua:`, `go:`, `cargo:`, `npm:`, `pypi:`) and a download for this platform: toolbed installs that version in your user space through mise and checks the sha256.
+3. The lock says `source: system`: a system manager installs the tool. Homebrew installs with no root, but it gives its current version, so `sync` says "close version". For apt, dnf, apk, and pacman, `sync` prints the `sudo` command and exits 127. toolbed never runs sudo.
 4. No source for this platform: `sync` prints the `add --from` command and exits 127.
 
-agent-toolbed does not bundle mise. When it must install a tool, it downloads one pinned mise release into `cache/mise/` and checks its sha256. It never uses the mise of your PATH, and it keeps your global mise tools out. The installs go to the default mise data folder, so your own mise sees them too.
+toolbed does not bundle mise. When it must install a tool, it downloads one pinned mise release into `cache/mise/` and checks its sha256. It never uses the mise of your PATH, and it keeps your global mise tools out. The installs go to the default mise data folder, so your own mise sees them too.
 
 `lock` finds the source of each tool and writes the download and the sha256 of each platform: the `from:` of the config, then the source of the manager of your copy (cargo, npm, go, and others), then a GitHub URL of the Homebrew formula or the mise registry, else `system`. A raw `github:` source that no registry lists gives a warning.
 
 ```text
-$ agent-toolbed sync --locked
+$ toolbed sync --locked
 ✓  sling 1.6.8     github release  exact
 ✓  gh 2.102.0      aqua            exact
 ✓  jq 1.7.1        Homebrew        your copy
@@ -104,16 +106,16 @@ bin: 3 linked · 0 stubbed · 0 removed
 
 ## Version mismatches
 
-`<home>/bin` links to the one copy of each tool on this machine, so a mismatch can exist only between this machine and the lock. An example: `brew upgrade himalaya` moves this machine to 3.0.0, and the lock keeps 1.2.0. agent-toolbed shows a mismatch, and it never resolves one without you. `version_match` (`exact`, `minor`, or `major`; the default is `minor`) says how close the local version must be. A tool entry can set its own `version_match`.
+`<home>/bin` links to the one copy of each tool on this machine, so a mismatch can exist only between this machine and the lock. An example: `brew upgrade himalaya` moves this machine to 3.0.0, and the lock keeps 1.2.0. toolbed shows a mismatch, and it never resolves one without you. `version_match` (`exact`, `minor`, or `major`; the default is `minor`) says how close the local version must be. A tool entry can set its own `version_match`.
 
-The check is cheap. agent-toolbed keeps the real path, the size, and the mtime of each copy in `cache/machine.json`, and runs a manager only when a copy changed. You can delete that file: the next call makes it again, and a mismatch shows one more time.
+The check is cheap. toolbed keeps the real path, the size, and the mtime of each copy in `cache/machine.json`, and runs a manager only when a copy changed. You can delete that file: the next call makes it again, and a mismatch shows one more time.
 
 ```text
-$ agent-toolbed ls himalaya
+$ toolbed ls himalaya
 TOOL      VERSION  INSTALLED BY  SOURCE                    STATE  NOTE
 himalaya  3.0.0    Homebrew      github:pimalaya/himalaya  -      ! lock says 1.2.0
 
-$ agent-toolbed pin himalaya
+$ toolbed pin himalaya
 ✓ lock: himalaya 1.2.0 → 3.0.0 (github:pimalaya/himalaya, 4 platforms)
   other machines get 3.0.0 at their next sync
 ```
@@ -121,7 +123,7 @@ $ agent-toolbed pin himalaya
 - `pin <tool>` follows this machine: the lock moves to the local version and locks the downloads again. Other machines get the new version at their next `sync`.
 - `pin <tool> --keep` keeps the locked version: the pinned mise installs it as a second copy, and the link in `<home>/bin` points to it for strict runs. Your shell keeps its own copy first. `ls` shows "two copies" until you run `pin` with no `--keep`. A tool with `source: system` cannot keep an old version, because a system manager gives only its current version.
 
-Collisions are notes, and agent-toolbed changes none of them: two copies of a command on PATH (the first wins), a folder pin (`mise.toml`, `.tool-versions`, `.nvmrc`, `.node-version`, `.python-version`, `.ruby-version`) that differs from the lock (the folder pin wins for that runtime), two tools that give one command (set `bins:` in one entry; until then the tool of the higher layer gets the link), and two builds of one version with a different `--version` output.
+Collisions are notes, and toolbed changes none of them: two copies of a command on PATH (the first wins), a folder pin (`mise.toml`, `.tool-versions`, `.nvmrc`, `.node-version`, `.python-version`, `.ruby-version`) that differs from the lock (the folder pin wins for that runtime), two tools that give one command (set `bins:` in one entry; until then the tool of the higher layer gets the link), and two builds of one version with a different `--version` output.
 
 A library caller gets one line for each new mismatch from `Bed.Notices` with `Once`, for example at each shell start.
 
@@ -130,14 +132,14 @@ A library caller gets one line for each new mismatch from `Bed.Notices` with `On
 `doctor` checks the managers, the links in `<home>/bin`, the versions, the lock, the collisions, the state folders, and the binary that wrote the lock. It exits 1 when a problem is left. `doctor --fix` fixes the links and the lock entries, and leaves the notes and the version mismatches for you. `doctor --dry-run` lists the fixes and runs none.
 
 ```text
-$ agent-toolbed doctor
+$ toolbed doctor
 Managers    ✓ 2 found: brew, npm
 Links       ✓ 12 of 12 commands have a link or a stub
-Versions    ✗ himalaya: 3.0.0 here, lock 1.2.0 → agent-toolbed pin himalaya
+Versions    ✗ himalaya: 3.0.0 here, lock 1.2.0 → toolbed pin himalaya
 Lock        ✓ 12 tools locked for darwin-arm64
 Collisions  ! node: the folder pin wins for node: 22 in ~/src/web/.nvmrc; the lock has 20.11.0
 State       ✓ ~/.sling: present
-Binary      ✓ agent-toolbed 0.1.0
+Binary      ✓ toolbed 0.1.0
 
 1 problem, 1 note.
 ```
@@ -146,37 +148,37 @@ A user manager file that does not parse stays out, and `doctor` shows it as a pr
 
 ## Missing tools
 
-`~/.agent-toolbed/bin` holds a link for each command of a declared tool, and a stub for a command that is not on this machine yet. The first call of a stub installs the tool, prints one line on stderr, and runs it. Then a link replaces the stub. `auto_install: false` in the config turns this off: the stub prints the `sync` command and exits 127.
+`~/.toolbed/bin` holds a link for each command of a declared tool, and a stub for a command that is not on this machine yet. The first call of a stub installs the tool, prints one line on stderr, and runs it. Then a link replaces the stub. `auto_install: false` in the config turns this off: the stub prints the `sync` command and exits 127.
 
 ```text
 $ jq .name package.json
-agent-toolbed: installing jq 1.7.1 from aqua (jqlang/jq) · sha256 ✓ · 1.1 MB
+toolbed: installing jq 1.7.1 from aqua (jqlang/jq) · sha256 ✓ · 1.1 MB
 ```
 
-A command that no layer declares never installs. `agent-toolbed hint <cmd>` tells where the managers of this machine have it and exits 127. A shell hook can call it when a command is not found.
+A command that no layer declares never installs. `toolbed hint <cmd>` tells where the managers of this machine have it and exits 127. A shell hook can call it when a command is not found.
 
 ## Shells and agents
 
-`setup` and `hook add` put one marked block at the end of your shell file (`~/.bashrc`, `~/.zshrc`, or `~/.config/fish/config.fish`). The block puts `~/.agent-toolbed/bin` last on PATH and adds a not-found hook that calls `agent-toolbed hint`. When the binary is not there, the block does nothing and prints nothing. It runs no manager and uses no network at shell start. An old not-found hook of your shell still runs after the hint.
+`setup` and `hook add` put one marked block at the end of your shell file (`~/.bashrc`, `~/.zshrc`, or `~/.config/fish/config.fish`). The block puts `~/.toolbed/bin` last on PATH and adds a not-found hook that calls `toolbed hint`. When the binary is not there, the block does nothing and prints nothing. It runs no manager and uses no network at shell start. An old not-found hook of your shell still runs after the hint.
 
 ```text
-# >>> agent-toolbed >>> managed; remove with `agent-toolbed hook remove`
-if [ -x '/opt/homebrew/bin/agent-toolbed' ]; then eval "$('/opt/homebrew/bin/agent-toolbed' env --shell bash)"; fi
-# <<< agent-toolbed <<<
+# >>> toolbed >>> managed; remove with `toolbed hook remove`
+if [ -x '/opt/homebrew/bin/toolbed' ]; then eval "$('/opt/homebrew/bin/toolbed' env --shell bash)"; fi
+# <<< toolbed <<<
 ```
 
-Before each change of a shell file or an agent config, agent-toolbed copies the file to `~/.agent-toolbed/backups/<time>/`. `hook remove` and `uninstall` remove only the marked lines, so the file is the same as before, byte for byte.
+Before each change of a shell file or an agent config, toolbed copies the file to `~/.toolbed/backups/<time>/`. `hook remove` and `uninstall` remove only the marked lines, so the file is the same as before, byte for byte.
 
 | Agent | Entry | State |
 |---|---|---|
 | Claude Code | A `SessionStart` hook in `~/.claude/settings.json` (`CLAUDE_CONFIG_DIR` moves it). It appends the PATH line to `$CLAUDE_ENV_FILE` and prints the version notices. Hooks of other tools in the file stay. | Tested in a live session |
 | Codex | A marked `[shell_environment_policy.set]` block with `PATH` in `~/.codex/config.toml` (`CODEX_HOME` moves it). When your file sets that table already, add the PATH by hand. | Not tested in a live session yet |
 
-`setup` adds an agent entry only when it is tested: the Claude Code entry now, the Codex entry later. For Codex it prints `agent-toolbed exec -- codex`, which starts the agent with the tools on PATH. `doctor` reports a missing, outdated, or duplicate block.
+`setup` adds an agent entry only when it is tested: the Claude Code entry now, the Codex entry later. For Codex it prints `toolbed exec -- codex`, which starts the agent with the tools on PATH. `doctor` reports a missing, outdated, or duplicate block.
 
-`env` prints the lines of the block for your shell. `exec -- <cmd>` runs a command with the tools last on PATH. With `--strict`, PATH is only the tools and the system folders. With `--needs FILE`, PATH has only the tools of that needs file, through a view in `~/.agent-toolbed/cache/views/`. `doctor --fix` removes a view that is older than a week.
+`env` prints the lines of the block for your shell. `exec -- <cmd>` runs a command with the tools last on PATH. With `--strict`, PATH is only the tools and the system folders. With `--needs FILE`, PATH has only the tools of that needs file, through a view in `~/.toolbed/cache/views/`. `doctor --fix` removes a view that is older than a week.
 
-`skills` prints the skill for agents on stdout: the index, a skill, or a sub-file (`agent-toolbed skills agent-toolbed/MISSING.md`). It writes no file.
+`skills` prints the skill for agents on stdout: the index, a skill, or a sub-file (`toolbed skills toolbed/MISSING.md`). It writes no file.
 
 `uninstall` removes the blocks, the agent entries, the links and stubs, and the views. Your config, your lock, the backups, and each installed tool stay. `uninstall --purge` also removes the home, except `backups/`.
 
@@ -185,18 +187,18 @@ Before each change of a shell file or an agent config, agent-toolbed copies the 
 The config and the lock move the tools. `state pack` moves their state: the folders that the `state:` entries name, with their skip lists. The file is a gzip tar with a manifest, the lock entries of the selected tools, and the needs names, so `sync --locked` works on a machine with no lock yet.
 
 ```text
-$ agent-toolbed state pack --needs ~/work/repo/.agent-toolbed.yaml -o tools-state.tgz
+$ toolbed state pack --needs ~/work/repo/.toolbed.yaml -o tools-state.tgz
 sling     ~/.sling                                148 MB  skipped bin 6.5 GB, logs 281 MB
 himalaya  ~/Library/Application Support/himalaya  24 KB
 gh        keychain → log in again on the new machine (gh auth login)
 tools-state.tgz holds logins and secrets of these tools. Send it only over a private channel.
 
-new$ agent-toolbed state unpack tools-state.tgz && agent-toolbed sync --locked
+new$ toolbed state unpack tools-state.tgz && toolbed sync --locked
 ```
 
-- The file holds logins and secrets, and has no encryption. It has mode 0600. Send it only over a private channel, or pipe it: `agent-toolbed state pack -o - | ssh new agent-toolbed state unpack -`.
+- The file holds logins and secrets, and has no encryption. It has mode 0600. Send it only over a private channel, or pipe it: `toolbed state pack -o - | ssh new toolbed state unpack -`.
 - A state folder must be below your home folder. The manifest keeps it as `~/…`, so another user name on the new machine works.
-- Unpack merges. It keeps the other files of a folder that exists, and copies each file that it changes to `~/.agent-toolbed/backups/<time>/state/` first. A file that is newer on the new machine stays, unless you give `--overwrite-newer`.
+- Unpack merges. It keeps the other files of a folder that exists, and copies each file that it changes to `~/.toolbed/backups/<time>/state/` first. A file that is newer on the new machine stays, unless you give `--overwrite-newer`.
 - Unpack refuses an archive entry with an absolute name, with `..`, or with a link out of its folder.
 - Unpack adds the lock entries that this lock does not have, and never changes one that is there. It prints `lock differs` for a tool with another version.
 - A login in the keychain of the system (for example the token of `gh`) does not move. `state ls` and `state pack` name it, and `unpack` prints the command that logs in again.
@@ -208,7 +210,7 @@ The package `statepack` gives the same plan, pack, and unpack to a product.
 
 `setup` on Windows does three things in place of the shell block:
 
-- It puts `%USERPROFILE%\.agent-toolbed\bin` last in the user PATH (`HKCU\Environment`). Each new program gets it, also a program that no shell starts. Open a new terminal after `setup`. It never changes the machine PATH and never asks for an admin.
+- It puts `%USERPROFILE%\.toolbed\bin` last in the user PATH (`HKCU\Environment`). Each new program gets it, also a program that no shell starts. Open a new terminal after `setup`. It never changes the machine PATH and never asks for an admin.
 - It adds a marked block to the "current user, all hosts" profile of each PowerShell: `Documents\WindowsPowerShell\profile.ps1`, and `Documents\PowerShell\profile.ps1` when PowerShell 7 is there. `--shell bash` adds the block for Git Bash to `~/.bashrc`.
 - It makes `bin\<command>.exe` for each command. Windows links need an admin, so each `.exe` is a hard link to one small shim program, and `bin\<command>.shim` names the copy. The shim gives the arguments, stdin, stdout, the exit code, and Ctrl+C to the copy. When the shim stops, the copy stops. A `.cmd` or `.bat` copy gets a `.cmd` file in place of the shim.
 
@@ -216,7 +218,7 @@ The package `statepack` gives the same plan, pack, and unpack to a product.
 
 ## Home
 
-The home is `~/.agent-toolbed` (`%USERPROFILE%\.agent-toolbed` on Windows). `AGENT_TOOLBED_HOME` and `--home` change it.
+The home is `~/.toolbed` (`%USERPROFILE%\.toolbed` on Windows). `TOOLBED_HOME` and `--home` change it.
 
 ```text
 toolbed.yaml   # yours
@@ -230,7 +232,7 @@ cache/         # downloads, views, and the write lock
 
 ## Managers
 
-agent-toolbed reads the managers through YAML manager files: brew, apt (dpkg), dnf (rpm), apk, pacman, nix (read only), npm, pnpm, bun, uv, pipx, cargo, go, gem, mise, and nvm, and on Windows winget, scoop, and chocolatey. Put your own file in `~/.agent-toolbed/managers/`. A file with the same name replaces the built-in file.
+toolbed reads the managers through YAML manager files: brew, apt (dpkg), dnf (rpm), apk, pacman, nix (read only), npm, pnpm, bun, uv, pipx, cargo, go, gem, mise, and nvm, and on Windows winget, scoop, and chocolatey. Put your own file in `~/.toolbed/managers/`. A file with the same name replaces the built-in file.
 
 ```yaml
 name: brew
@@ -281,31 +283,31 @@ Each command takes `--json`, `--yes`, and `--config PATH`. Each command that wri
 Planned: `audit` and `export container`.
 
 ```text
-$ agent-toolbed which jq
+$ toolbed which jq
 jq → /opt/homebrew/bin/jq 1.7.1 (Homebrew jq, the one copy)
   declared as jq in toolbed.yaml (yours) · no source
 ```
 
 Exit codes: 0 on success, 1 on an error, 2 on a usage error or on a question with no terminal and no `--yes`, and 127 when a tool is not on this machine and nothing installed it (it needs root, or it has no source).
 
-`AGENT_TOOLBED_READ_ONLY=1` makes each command that writes fail. Use it for an agent that must not change the ledger.
+`TOOLBED_READ_ONLY=1` makes each command that writes fail. Use it for an agent that must not change the ledger.
 
 ## Import from session logs
 
 `import` reads the session logs of Claude Code and Codex from the last 30 days. It groups each command by the repository of its work folder, finds the manager and the source of each tool, and puts each tool in one group: yours (many repositories), project (one repository), base (a tool that each machine has), ad-hoc (few sessions), noise (a common word), or declared (already in a layer). Shell history is read only with `--used-by shell`.
 
 ```text
-$ agent-toolbed import --from brew
+$ toolbed import --from brew
 9 sessions (claude, codex) · 9 files · 2 packages · grouped by repository root
 
 yours: 3 or more projects → tools:
 gh  2.0.0  9 sessions  a 3, b 3, c 3  github:cli/cli
 jq  1.7.1  9 sessions  a 3, b 3, c 3  aqua:jqlang/jq
 
-next: agent-toolbed import --from brew --select gh,jq --yes
+next: toolbed import --from brew --select gh,jq --yes
 ```
 
-On a terminal, a picker shows the groups and asks once for the base tools. Without a terminal, `import` prints the plan and exits 2: run it again with `--select <names> --yes`. `--json` prints the plan and writes nothing. A project tool goes into `.agent-toolbed.yaml` at the repository root with `--project-file`. `import` never installs a tool. The package `sessionlog` reads the logs and is public.
+On a terminal, a picker shows the groups and asks once for the base tools. Without a terminal, `import` prints the plan and exits 2: run it again with `--select <names> --yes`. `--json` prints the plan and writes nothing. A project tool goes into `.toolbed.yaml` at the repository root with `--project-file`. `import` never installs a tool. The package `sessionlog` reads the logs and is public.
 
 ## Use it as a library
 

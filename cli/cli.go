@@ -1,4 +1,4 @@
-// Package cli is the command tree of agent-toolbed. A product mounts it
+// Package cli is the command tree of toolbed. A product mounts it
 // under its own binary with its own home.
 package cli
 
@@ -23,7 +23,7 @@ import (
 
 // Options configures the command tree.
 type Options struct {
-	// Name is the command name. Empty is "agent-toolbed".
+	// Name is the command name. Empty is "toolbed".
 	Name string
 	// Usage is the one-line help. Empty uses a generic text.
 	Usage string
@@ -34,10 +34,10 @@ type Options struct {
 	// Layers are the layer files of a product. The CLI never writes them.
 	Layers []toolbed.LayerFile
 	// Self is the argv that runs this tree, for example
-	// ["/opt/homebrew/bin/agent-toolbed"].
+	// ["/opt/homebrew/bin/toolbed"].
 	Self []string
 	// ReadOnly refuses each command that writes. The env var
-	// AGENT_TOOLBED_READ_ONLY also sets it.
+	// TOOLBED_READ_ONLY also sets it.
 	ReadOnly bool
 	Stdin    io.Reader
 	Stdout   io.Writer
@@ -94,7 +94,7 @@ var ErrNeedsAnswer = errors.New("cli: needs an answer; run with --yes")
 // Command gives the command tree.
 func Command(opts Options) *cli.Command {
 	a := &app{opts: opts}
-	a.opts.Name = cmp.Or(a.opts.Name, "agent-toolbed")
+	a.opts.Name = cmp.Or(a.opts.Name, "toolbed")
 	a.opts.Usage = cmp.Or(a.opts.Usage, "Keep one ledger of the tools that the agents of this machine use")
 	if a.opts.Stdin == nil {
 		a.opts.Stdin = os.Stdin
@@ -275,7 +275,7 @@ func (a *app) versionCommand() *cli.Command {
 func (a *app) skillsCommand() *cli.Command {
 	return &cli.Command{
 		Name:      "skills",
-		Usage:     "Print the agent-toolbed skills for the current agent session",
+		Usage:     "Print the toolbed skills for the current agent session",
 		ArgsUsage: "[refs...]",
 		Action: func(_ context.Context, cmd *cli.Command) error {
 			err := skills.Print(a.opts.Stdout, a.opts.Name, a.opts.Build, cmd.Args().Slice())

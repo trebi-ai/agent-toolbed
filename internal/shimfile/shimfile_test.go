@@ -16,7 +16,7 @@ func TestSidecarRoundTrip(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "jq.shim")
 	for _, s := range []Sidecar{
 		{Target: `C:\Program Files\a=b\jq.exe`, Tool: "jq"},
-		{Tool: "convert", Toolbed: `C:\Users\u\go\bin\agent-toolbed.exe`, Stub: "stub"},
+		{Tool: "convert", Toolbed: `C:\Users\u\go\bin\toolbed.exe`, Stub: "stub"},
 		{Target: `D:/x/y.exe`, Args: `--flag "a b"`},
 	} {
 		if err := s.Write(p); err != nil {

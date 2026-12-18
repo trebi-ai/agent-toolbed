@@ -113,9 +113,9 @@ func TestAddLsWhichRemove(t *testing.T) {
 		{[]string{"ls"}, 0, "TOOL   VERSION  INSTALLED BY  SOURCE                         STATE\n" +
 			"jq     1.7.1    Homebrew      ?                              -\n" +
 			"sling  1.6.8    mise          github:slingdata-io/sling-cli  ~/.sling\n\n" +
-			"2 tools · all on this machine\njq has no source for other machines: agent-toolbed add jq --from <source>\n"},
+			"2 tools · all on this machine\njq has no source for other machines: toolbed add jq --from <source>\n"},
 		{[]string{"which", "jq"}, 0, "jq → $TMP/brew/bin/jq 1.7.1 (Homebrew jq, the one copy)\n  linked from $TMP/home/bin/jq\n  declared as jq in toolbed.yaml (yours) · no source\n"},
-		{[]string{"which", "nope"}, 0, "nope: not on PATH\n  not declared: it runs in your shell, not in a strict run\n  to add it: agent-toolbed add nope\n"},
+		{[]string{"which", "nope"}, 0, "nope: not on PATH\n  not declared: it runs in your shell, not in a strict run\n  to add it: toolbed add nope\n"},
 		{[]string{"remove", "jq"}, 0, "removed jq from toolbed.yaml; lock: jq removed\n"},
 		{[]string{"remove", "jq"}, 1, ""},
 	}
@@ -157,7 +157,7 @@ func TestExitCodes(t *testing.T) {
 func TestReadOnly(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
-	m.env["AGENT_TOOLBED_READ_ONLY"] = "1"
+	m.env["TOOLBED_READ_ONLY"] = "1"
 	if code, _, errOut := m.run("add", "jq"); code != ExitError || !strings.Contains(errOut, "read-only") {
 		t.Fatalf("add: code %d, %s", code, errOut)
 	}
@@ -216,8 +216,8 @@ func TestSyncLockStubHint(t *testing.T) {
 		{[]string{"stub", "sling", "--", "-v", "--json"}, 3, "", ""},
 		{[]string{"stub", "--no-run", "sling"}, 0, "", ""},
 		{[]string{"add", "nope", "--from", "aqua:x/nope"}, ExitNotFound, "", ""},
-		{[]string{"hint", "ffmpeg"}, ExitNotFound, "", "ffmpeg is not in your toolbed. Found: registry (none)\n  agent-toolbed add ffmpeg && agent-toolbed sync\n"},
-		{[]string{"stub", "nope"}, ExitNotFound, "", "agent-toolbed: nope is not on this machine: no version in the lock"},
+		{[]string{"hint", "ffmpeg"}, ExitNotFound, "", "ffmpeg is not in your toolbed. Found: registry (none)\n  toolbed add ffmpeg && toolbed sync\n"},
+		{[]string{"stub", "nope"}, ExitNotFound, "", "toolbed: nope is not on this machine: no version in the lock"},
 	}
 	for _, s := range steps {
 		code, out, errOut := m.run(s.args...)
@@ -297,8 +297,8 @@ func (m *machine) run(args ...string) (int, string, string) {
 		Getenv:        func(k string) string { return m.env[k] },
 		Getwd:         func() (string, error) { return m.wd, nil },
 		Mise:          filepath.Join(m.mise.Path(), "mise"),
-		Self:          []string{"/x/agent-toolbed"},
+		Self:          []string{"/x/toolbed"},
 		Exec:          run,
-	}, append([]string{"agent-toolbed"}, args...))
+	}, append([]string{"toolbed"}, args...))
 	return code, strings.ReplaceAll(stdout.String(), m.root, "$TMP"), stderr.String()
 }

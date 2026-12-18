@@ -23,9 +23,9 @@ func TestHintNeverInstalls(t *testing.T) {
 	}
 	want := []string{
 		"ffmpeg is not in your toolbed. Found: aqua (FFmpeg/FFmpeg), apt ffmpeg 7:6.1.1-3ubuntu5, brew ffmpeg 7.1",
-		"  agent-toolbed add ffmpeg && agent-toolbed sync",
+		"  toolbed add ffmpeg && toolbed sync",
 	}
-	if got := h.Text("agent-toolbed"); !slices.Equal(got, want) {
+	if got := h.Text("toolbed"); !slices.Equal(got, want) {
 		t.Fatalf("text =\n%q\nwant\n%q", got, want)
 	}
 }
@@ -41,7 +41,7 @@ func TestHintNoDownload(t *testing.T) {
 	if h.Registry || len(h.Found) != 0 {
 		t.Fatalf("hint = %+v", h)
 	}
-	if got := h.Text("agent-toolbed"); got[0] != "nope is not in your toolbed." {
+	if got := h.Text("toolbed"); got[0] != "nope is not in your toolbed." {
 		t.Fatalf("text = %q", got)
 	}
 	d, err := m.open(Options{}).Hint(t.Context(), "jq")

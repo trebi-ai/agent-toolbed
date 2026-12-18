@@ -19,7 +19,7 @@ func TestMain(m *testing.M) { fakebin.Main(m) }
 func TestClaudeAddKeepsVisor(t *testing.T) {
 	t.Parallel()
 	home, ed := setup(t, "settings.in.json", ".claude/settings.json")
-	c := NewClaude(filepath.Join(home, ".claude"), []string{"/opt/x/agent-toolbed"}, ed, true)
+	c := NewClaude(filepath.Join(home, ".claude"), []string{"/opt/x/toolbed"}, ed, true)
 	p := filepath.Join(home, ".claude", "settings.json")
 	before, _ := os.ReadFile(p)
 	st, err := c.Add(t.Context())
@@ -46,7 +46,7 @@ func TestClaudeAddTwice(t *testing.T) {
 	t.Parallel()
 	home, ed := setup(t, "settings.in.json", ".claude/settings.json")
 	dir := filepath.Join(home, ".claude")
-	c := NewClaude(dir, []string{"/opt/x/agent-toolbed"}, ed, false)
+	c := NewClaude(dir, []string{"/opt/x/toolbed"}, ed, false)
 	if _, err := c.Add(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestClaudeAddTwice(t *testing.T) {
 	}
 	// A new program path makes the handler outdated, and Add replaces it in
 	// place.
-	moved := NewClaude(dir, []string{"/new/agent-toolbed"}, ed, true)
+	moved := NewClaude(dir, []string{"/new/toolbed"}, ed, true)
 	if st, _ := moved.Status(t.Context()); st.State != StateOutdated {
 		t.Fatalf("Status = %+v", st)
 	}
@@ -68,10 +68,10 @@ func TestClaudeAddTwice(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, _ = os.ReadFile(filepath.Join(dir, "settings.json"))
-	if strings.Count(string(data), hookMarker) != 1 || !strings.Contains(string(data), "/new/agent-toolbed") {
+	if strings.Count(string(data), hookMarker) != 1 || !strings.Contains(string(data), "/new/toolbed") {
 		t.Fatalf("settings =\n%s", data)
 	}
-	if _, err := NewClaude(dir, []string{"agent-toolbed"}, ed, true).Add(t.Context()); err == nil {
+	if _, err := NewClaude(dir, []string{"toolbed"}, ed, true).Add(t.Context()); err == nil {
 		t.Fatal("a relative program path works")
 	}
 }
@@ -80,7 +80,7 @@ func TestClaudeNewFile(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(t.TempDir(), ".claude")
 	ed := shell.NewEditor(filepath.Join(dir, "b"), dir, nil)
-	c := NewClaude(dir, []string{"/opt/x/agent-toolbed"}, ed, true)
+	c := NewClaude(dir, []string{"/opt/x/toolbed"}, ed, true)
 	if _, err := c.Add(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestClaudeNewFile(t *testing.T) {
           {
             "type": "command",
             "timeout": 5,
-            "command": ": agent-toolbed-hook=1; if [ -x '/opt/x/agent-toolbed' ]; then '/opt/x/agent-toolbed' hook session claude; else cat >/dev/null; fi"
+            "command": ": toolbed-hook=1; if [ -x '/opt/x/toolbed' ]; then '/opt/x/toolbed' hook session claude; else cat >/dev/null; fi"
           }
         ]
       }
@@ -112,14 +112,14 @@ func TestCodexBlock(t *testing.T) {
 	dir := filepath.Join(home, ".codex")
 	p := filepath.Join(dir, "config.toml")
 	before, _ := os.ReadFile(p)
-	c := NewCodex(dir, "/usr/bin:/bin:/h/.agent-toolbed/bin", ed, false)
+	c := NewCodex(dir, "/usr/bin:/bin:/h/.toolbed/bin", ed, false)
 	st, err := c.Add(t.Context())
 	if err != nil || !st.Changed || st.State != StateUntested {
 		t.Fatalf("Add = %+v, %v", st, err)
 	}
 	after, _ := os.ReadFile(p)
-	want := string(before) + shell.Begin + " managed; remove with `agent-toolbed hook remove`\n" +
-		"[shell_environment_policy.set]\nPATH = '/usr/bin:/bin:/h/.agent-toolbed/bin'\n" + shell.End + "\n"
+	want := string(before) + shell.Begin + " managed; remove with `toolbed hook remove`\n" +
+		"[shell_environment_policy.set]\nPATH = '/usr/bin:/bin:/h/.toolbed/bin'\n" + shell.End + "\n"
 	if string(after) != want {
 		t.Fatalf("config =\n%s\nwant\n%s", after, want)
 	}
@@ -167,7 +167,7 @@ func TestShellFileRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	ed := shell.NewEditor(filepath.Join(home, "backups"), home, nil)
-	f := NewShellFile(shell.Zsh, rc, []string{"/opt/x/agent-toolbed"}, ed)
+	f := NewShellFile(shell.Zsh, rc, []string{"/opt/x/toolbed"}, ed)
 	if st, err := f.Add(t.Context()); err != nil || !st.Changed {
 		t.Fatalf("Add = %+v, %v", st, err)
 	}
@@ -211,7 +211,7 @@ func setup(t *testing.T, name, dst string) (string, *shell.Editor) {
 		t.Fatal(err)
 	}
 	now := func() time.Time { return time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC) }
-	return home, shell.NewEditor(filepath.Join(home, ".agent-toolbed", "backups"), home, now)
+	return home, shell.NewEditor(filepath.Join(home, ".toolbed", "backups"), home, now)
 }
 
 func golden(t *testing.T, name string, got []byte) {

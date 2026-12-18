@@ -137,7 +137,7 @@ type SourceFinder interface {
 	FindSource(ctx context.Context, p manager.Package) (Source, error)
 }
 
-// ToolAdder adds one tool, as agent-toolbed add does.
+// ToolAdder adds one tool, as toolbed add does.
 type ToolAdder interface {
 	Add(ctx context.Context, name string, o AddOptions) (Change, error)
 }

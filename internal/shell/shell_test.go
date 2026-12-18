@@ -19,10 +19,10 @@ func TestMain(m *testing.M) { fakebin.Main(m) }
 func TestEnvText(t *testing.T) {
 	t.Parallel()
 	o := EnvOptions{
-		Bin:     "/home/u/.agent-toolbed/bin",
-		Self:    []string{"/opt/homebrew/bin/agent-toolbed"},
+		Bin:     "/home/u/.toolbed/bin",
+		Self:    []string{"/opt/homebrew/bin/toolbed"},
 		Hint:    true,
-		Notices: []string{"agent-toolbed: jq is 1.8.0 here, the lock says 1.7.1. Run: agent-toolbed pin jq (or pin --keep)", "it's a second notice"},
+		Notices: []string{"toolbed: jq is 1.8.0 here, the lock says 1.7.1. Run: toolbed pin jq (or pin --keep)", "it's a second notice"},
 	}
 	for _, s := range All() {
 		got := s.Env(o)
@@ -52,7 +52,7 @@ func TestEnvText(t *testing.T) {
 
 func TestEnvBashRuns(t *testing.T) {
 	t.Parallel()
-	bin := "/tmp/a b/.agent-toolbed/bin"
+	bin := "/tmp/a b/.toolbed/bin"
 	for _, s := range []Shell{Bash, Zsh} {
 		prog := shellProgram(t, s)
 		if prog == "" {
@@ -80,7 +80,7 @@ func TestEnvBashRuns(t *testing.T) {
 
 func TestHintHandlerChains(t *testing.T) {
 	t.Parallel()
-	self := filepath.Join(t.TempDir(), "agent-toolbed")
+	self := filepath.Join(t.TempDir(), "toolbed")
 	if err := os.WriteFile(self, []byte("#!/bin/sh\necho \"toolbed $1 $2\" >&2\nexit 127\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -112,28 +112,28 @@ func TestHintHandlerChains(t *testing.T) {
 
 func TestLine(t *testing.T) {
 	t.Parallel()
-	self := []string{"/opt/x/agent-toolbed"}
+	self := []string{"/opt/x/toolbed"}
 	tests := map[Shell]string{
-		Bash: `if [ -x '/opt/x/agent-toolbed' ]; then eval "$('/opt/x/agent-toolbed' env --shell bash)"; fi`,
-		Zsh:  `if [ -x '/opt/x/agent-toolbed' ]; then eval "$('/opt/x/agent-toolbed' env --shell zsh)"; fi`,
-		Fish: `if test -x '/opt/x/agent-toolbed'; '/opt/x/agent-toolbed' env --shell fish | source; end`,
+		Bash: `if [ -x '/opt/x/toolbed' ]; then eval "$('/opt/x/toolbed' env --shell bash)"; fi`,
+		Zsh:  `if [ -x '/opt/x/toolbed' ]; then eval "$('/opt/x/toolbed' env --shell zsh)"; fi`,
+		Fish: `if test -x '/opt/x/toolbed'; '/opt/x/toolbed' env --shell fish | source; end`,
 	}
 	for s, want := range tests {
 		if got := s.Line(self); got != want {
 			t.Errorf("%s: %s; want %s", s, got, want)
 		}
 	}
-	if got := Bash.Line(nil); got != `if command -v agent-toolbed >/dev/null 2>&1; then eval "$(agent-toolbed env --shell bash)"; fi` {
+	if got := Bash.Line(nil); got != `if command -v toolbed >/dev/null 2>&1; then eval "$(toolbed env --shell bash)"; fi` {
 		t.Errorf("no self: %s", got)
 	}
-	win := []string{`C:\Users\it's\agent-toolbed.exe`}
-	if got := Bash.Line(win); got != `if [ -x '/c/Users/it'\''s/agent-toolbed.exe' ]; then eval "$('/c/Users/it'\''s/agent-toolbed.exe' env --shell bash)"; fi` {
+	win := []string{`C:\Users\it's\toolbed.exe`}
+	if got := Bash.Line(win); got != `if [ -x '/c/Users/it'\''s/toolbed.exe' ]; then eval "$('/c/Users/it'\''s/toolbed.exe' env --shell bash)"; fi` {
 		t.Errorf("bash with a Windows path: %s", got)
 	}
-	if got := Pwsh.Line(win); got != `if (Test-Path -LiteralPath 'C:\Users\it''s\agent-toolbed.exe') { & 'C:\Users\it''s\agent-toolbed.exe' env --shell pwsh | Out-String | Invoke-Expression }` {
+	if got := Pwsh.Line(win); got != `if (Test-Path -LiteralPath 'C:\Users\it''s\toolbed.exe') { & 'C:\Users\it''s\toolbed.exe' env --shell pwsh | Out-String | Invoke-Expression }` {
 		t.Errorf("pwsh: %s", got)
 	}
-	if got := Pwsh.Line(nil); got != `if (Get-Command agent-toolbed -ErrorAction SilentlyContinue) { agent-toolbed env --shell pwsh | Out-String | Invoke-Expression }` {
+	if got := Pwsh.Line(nil); got != `if (Get-Command toolbed -ErrorAction SilentlyContinue) { toolbed env --shell pwsh | Out-String | Invoke-Expression }` {
 		t.Errorf("pwsh with no self: %s", got)
 	}
 	// The block does nothing when the program is gone.
@@ -141,7 +141,7 @@ func TestLine(t *testing.T) {
 	if prog == "" {
 		t.Skip("no bash on this machine")
 	}
-	out, stderr := runShell(t, prog, "/usr/bin:/bin", Bash.Line([]string{"/nope/agent-toolbed"})+"; echo ok")
+	out, stderr := runShell(t, prog, "/usr/bin:/bin", Bash.Line([]string{"/nope/toolbed"})+"; echo ok")
 	if out != "ok\n" || stderr != "" {
 		t.Errorf("gone: stdout %q, stderr %q", out, stderr)
 	}
@@ -149,9 +149,9 @@ func TestLine(t *testing.T) {
 
 func TestEnvPwsh(t *testing.T) {
 	t.Parallel()
-	bin := `C:\Users\o'neil\.agent-toolbed\bin`
+	bin := `C:\Users\o'neil\.toolbed\bin`
 	got := Pwsh.Env(EnvOptions{Bin: bin, Hint: true, Notices: []string{"it's new"}})
-	want := `if (-not (($env:Path -split [IO.Path]::PathSeparator) -contains 'C:\Users\o''neil\.agent-toolbed\bin')) { $env:Path += [IO.Path]::PathSeparator + 'C:\Users\o''neil\.agent-toolbed\bin' }` + "\n" +
+	want := `if (-not (($env:Path -split [IO.Path]::PathSeparator) -contains 'C:\Users\o''neil\.toolbed\bin')) { $env:Path += [IO.Path]::PathSeparator + 'C:\Users\o''neil\.toolbed\bin' }` + "\n" +
 		"[Console]::Error.WriteLine('it''s new')\n"
 	if got != want {
 		t.Errorf("env =\n%s\nwant\n%s", got, want)
@@ -164,14 +164,14 @@ func TestEnvPwsh(t *testing.T) {
 
 func TestEnvBashWindowsForm(t *testing.T) {
 	t.Parallel()
-	if got := MSYSPath(`C:\Users\u\.agent-toolbed\bin`); got != "/c/Users/u/.agent-toolbed/bin" {
+	if got := MSYSPath(`C:\Users\u\.toolbed\bin`); got != "/c/Users/u/.toolbed/bin" {
 		t.Errorf("MSYSPath = %s", got)
 	}
 	if got := MSYSPath("/home/u"); got != "/home/u" {
 		t.Errorf("a unix path changed: %s", got)
 	}
-	env := Bash.Env(EnvOptions{Bin: `C:\Users\u\.agent-toolbed\bin`})
-	if !strings.Contains(env, `*:'/c/Users/u/.agent-toolbed/bin':*`) {
+	env := Bash.Env(EnvOptions{Bin: `C:\Users\u\.toolbed\bin`})
+	if !strings.Contains(env, `*:'/c/Users/u/.toolbed/bin':*`) {
 		t.Errorf("env = %s", env)
 	}
 }

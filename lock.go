@@ -41,7 +41,7 @@ type LockEntry struct {
 
 // Lock is toolbed.lock. The tool writes it, sorted, with no comments.
 // WrittenBy is the program and the version of the last build that saved it,
-// for example "agent-toolbed 0.1.0".
+// for example "toolbed 0.1.0".
 type Lock struct {
 	Version   int                  `yaml:"version"`
 	WrittenBy string               `yaml:"written_by,omitempty"`
@@ -78,7 +78,7 @@ const (
 const sourceSystem Source = "system"
 
 // writtenByName starts the written_by line of the lock.
-const writtenByName = "agent-toolbed"
+const writtenByName = "toolbed"
 
 var (
 	sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)

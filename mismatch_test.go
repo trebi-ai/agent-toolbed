@@ -150,7 +150,7 @@ func TestNoticesOnce(t *testing.T) {
 		return ns
 	}
 	first := notices(true)
-	want := "agent-toolbed: himalaya is 3.0.0 here, the lock says 1.2.0. Run: agent-toolbed pin himalaya (or pin --keep)"
+	want := "toolbed: himalaya is 3.0.0 here, the lock says 1.2.0. Run: toolbed pin himalaya (or pin --keep)"
 	if len(first) != 1 || first[0].Text != want || first[0].ID != "himalaya 1.2.0→3.0.0" {
 		t.Fatalf("first = %+v", first)
 	}

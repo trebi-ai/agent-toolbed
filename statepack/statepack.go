@@ -131,7 +131,7 @@ const LargeBytes int64 = 1 << 30
 
 // Names in the archive.
 const (
-	archiveRoot  = "agent-toolbed-state/"
+	archiveRoot  = "toolbed-state/"
 	manifestName = archiveRoot + "manifest.json"
 	lockName     = archiveRoot + "lock.yaml"
 	filesPrefix  = archiveRoot + "files/"

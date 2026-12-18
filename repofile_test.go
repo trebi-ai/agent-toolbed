@@ -33,11 +33,11 @@ func TestRepoFileFind(t *testing.T) {
 		want  string
 		ok    bool
 	}{
-		{"file at the root", []string{"repo/.git/HEAD.x", "repo/.agent-toolbed.yaml"}, "repo", "repo/.agent-toolbed.yaml", true},
-		{"call from a sub-folder", []string{"repo/.git/HEAD.x", "repo/.agent-toolbed.yaml", "repo/a/b"}, "repo/a/b", "repo/.agent-toolbed.yaml", true},
-		{"worktree with a .git file", []string{".wt/task/repo/.git", ".wt/task/repo/.agent-toolbed.yaml", ".wt/task/repo/src"}, ".wt/task/repo/src", ".wt/task/repo/.agent-toolbed.yaml", true},
+		{"file at the root", []string{"repo/.git/HEAD.x", "repo/.toolbed.yaml"}, "repo", "repo/.toolbed.yaml", true},
+		{"call from a sub-folder", []string{"repo/.git/HEAD.x", "repo/.toolbed.yaml", "repo/a/b"}, "repo/a/b", "repo/.toolbed.yaml", true},
+		{"worktree with a .git file", []string{".wt/task/repo/.git", ".wt/task/repo/.toolbed.yaml", ".wt/task/repo/src"}, ".wt/task/repo/src", ".wt/task/repo/.toolbed.yaml", true},
 		{"no repository", []string{"plain/a"}, "plain/a", "", false},
-		{"file above the repository root", []string{".agent-toolbed.yaml", "repo/.git/HEAD.x"}, "repo", "repo/.agent-toolbed.yaml", false},
+		{"file above the repository root", []string{".toolbed.yaml", "repo/.git/HEAD.x"}, "repo", "repo/.toolbed.yaml", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

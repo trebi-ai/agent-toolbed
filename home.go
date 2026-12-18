@@ -17,18 +17,18 @@ type Home struct {
 
 const (
 	// EnvHome overrides the default home.
-	EnvHome = "AGENT_TOOLBED_HOME"
+	EnvHome = "TOOLBED_HOME"
 	// EnvReadOnly set to a value that is not empty refuses each command that writes.
-	EnvReadOnly = "AGENT_TOOLBED_READ_ONLY"
+	EnvReadOnly = "TOOLBED_READ_ONLY"
 )
 
-// DefaultDir gives env when it is not empty, else <userHome>/.agent-toolbed.
+// DefaultDir gives env when it is not empty, else <userHome>/.toolbed.
 // The caller reads the env var once.
 func DefaultDir(userHome, env string) string {
 	if env != "" {
 		return env
 	}
-	return filepath.Join(userHome, ".agent-toolbed")
+	return filepath.Join(userHome, ".toolbed")
 }
 
 func NewHome(dir string) Home { return Home{dir: dir} }

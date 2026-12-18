@@ -131,7 +131,7 @@ func (f *ShellFile) Status(_ context.Context) (Status, error) {
 		return f.status(StateMissing), nil
 	case n > 1:
 		st := f.status(StateDuplicate)
-		st.Note = fmt.Sprintf("%d agent-toolbed blocks", n)
+		st.Note = fmt.Sprintf("%d toolbed blocks", n)
 		return st, nil
 	case body != f.shell.Line(f.self)+"\n":
 		return f.status(StateOutdated), nil

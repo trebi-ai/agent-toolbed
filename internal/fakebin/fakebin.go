@@ -31,13 +31,13 @@ FAKE_DIR=${0%/*}
 `
 
 // Main runs the tests of a package with a temporary HOME,
-// AGENT_TOOLBED_HOME, an empty PATH and a proxy that refuses each request.
+// TOOLBED_HOME, an empty PATH and a proxy that refuses each request.
 func Main(m *testing.M) {
 	fail := func(err error) {
 		fmt.Fprintln(os.Stderr, "fakebin:", err)
 		os.Exit(2)
 	}
-	tmp, err := os.MkdirTemp("", "agent-toolbed-test-")
+	tmp, err := os.MkdirTemp("", "toolbed-test-")
 	if err != nil {
 		fail(err)
 	}
@@ -53,7 +53,7 @@ func Main(m *testing.M) {
 	}
 	for k, v := range map[string]string{
 		"HOME": filepath.Join(tmp, "home"), "USERPROFILE": filepath.Join(tmp, "home"),
-		"AGENT_TOOLBED_HOME": filepath.Join(tmp, "home", ".agent-toolbed"), "PATH": empty,
+		"TOOLBED_HOME": filepath.Join(tmp, "home", ".toolbed"), "PATH": empty,
 		envDispatch: script,
 		// A request that a test forgets to fake fails at once. Go never
 		// sends a loopback request to the proxy, so a test server works.

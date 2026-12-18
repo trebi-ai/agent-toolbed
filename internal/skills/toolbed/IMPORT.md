@@ -7,7 +7,7 @@
 1. Find the tools. This step writes nothing:
 
 ```bash
-agent-toolbed import --from brew --used-since 30d --json
+toolbed import --from brew --used-since 30d --json
 ```
 
 2. Show the groups to the user. Give the name, the sessions, and the projects of each tool.
@@ -16,17 +16,17 @@ agent-toolbed import --from brew --used-since 30d --json
 5. Add the tools that the user agrees to. Use the same scan flags as in step 1:
 
 ```bash
-agent-toolbed import --from brew --used-since 30d --select jq,gh,sling --yes
+toolbed import --from brew --used-since 30d --select jq,gh,sling --yes
 ```
 
 6. Tell the user what changed. When a repository file changed, tell the user to commit it with git.
 
-Do not run `agent-toolbed sync` or a manager install after an import, unless the user asks.
+Do not run `toolbed sync` or a manager install after an import, unless the user asks.
 
 ## Groups
 
 - yours: the tool ran in 3 or more projects, with at least `--min-sessions` sessions in each. It goes to `tools:` in `toolbed.yaml`. It is selected.
-- project: the tool ran in 1 or 2 such projects. It goes to `tools:`, or with `--project-file` to `.agent-toolbed.yaml` of each repository. It is selected.
+- project: the tool ran in 1 or 2 such projects. It goes to `tools:`, or with `--project-file` to `.toolbed.yaml` of each repository. It is selected.
 - base: git, python, go, coreutils, and other tools that most machines have. Not selected. Ask once.
 - ad-hoc: the tool ran in fewer than `--min-sessions` sessions, or in no project with that many. Not selected and not locked.
 - declared: a layer declares the tool already. Import skips it.

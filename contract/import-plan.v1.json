@@ -125,5 +125,5 @@
       "warnings": []
     }
   ],
-  "next": "agent-toolbed import --from brew --select gh,jq --yes"
+  "next": "toolbed import --from brew --select gh,jq --yes"
 }

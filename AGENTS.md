@@ -2,7 +2,7 @@
 
 Instructions for humans and coding agents working in this repository.
 
-agent-toolbed is a public Go library and a binary. It is the ledger of the tools that the agents of one machine use: it records which tools they need, which manager installed each tool on this machine, and where another machine gets the same version. It is a ledger and a resolver, not a package manager: it does no dependency solving, it does not upgrade a manager of the user, it never runs sudo, and it never starts an admin process on Windows.
+toolbed is a public Go library and a binary. It is the ledger of the tools that the agents of one machine use: it records which tools they need, which manager installed each tool on this machine, and where another machine gets the same version. It is a ledger and a resolver, not a package manager: it does no dependency solving, it does not upgrade a manager of the user, it never runs sudo, and it never starts an admin process on Windows.
 
 This file is the design contract. When this file and the code disagree, check the code, then fix this file.
 
@@ -15,7 +15,7 @@ Prefer types that own behavior. Prefer fewer, denser files. Prefer explicit wiri
 - **Copy**: one file on PATH that a manager installed, or that a person put there. The first copy on PATH is the one that runs.
 - **Manager**: a package manager of the machine (Homebrew, apt, npm, cargo, go, mise, and others).
 - **Manager file**: a YAML file that tells how to detect a manager, list its packages, find the owner of a path, and give its install command. The built-in files are in `manager/builtin/`. A file in `<home>/managers/` with the same name replaces a built-in file.
-- **Layer**: one source of tool names. In the order of priority: yours (`toolbed.yaml`), product (a file that only a product writes, also `<home>/layers/*.yaml`), repo (`.agent-toolbed.yaml` at the root of a repository), needs (a needs file). For each field, the first layer that sets it wins.
+- **Layer**: one source of tool names. In the order of priority: yours (`toolbed.yaml`), product (a file that only a product writes, also `<home>/layers/*.yaml`), repo (`.toolbed.yaml` at the root of a repository), needs (a needs file). For each field, the first layer that sets it wins.
 - **Lock entry**: the version, the source, the commands, and the assets of one tool in `toolbed.lock`. It holds no local path and not the manager that installed the tool here. "Installed by" is always checked live.
 - **Source**: where any machine gets the exact version: `github:`, `aqua:`, `go:`, `cargo:`, `npm:`, `pypi:`, `conda:`, or `system`.
 - **Platform**: an os and an arch, for example `darwin-arm64`.
@@ -23,9 +23,9 @@ Prefer types that own behavior. Prefer fewer, denser files. Prefer explicit wiri
 
 ## Boundaries
 
-- agent-toolbed is product neutral. Do not put a product name, a product env var, or product policy in the code, the docs, or a commit. A product gives its layer files and its command path through `cli.Options`. The organization path `trebi-ai/` is the only exception. `TestNoProductWords` checks this.
+- toolbed is product neutral. Do not put a product name, a product env var, or product policy in the code, the docs, or a commit. A product gives its layer files and its command path through `cli.Options`. The organization path `trebi-ai/` is the only exception. `TestNoProductWords` checks this.
 - No vendor knowledge of a harness, except the hook entries that the hook commands write.
-- The library reads no env var. The caller gives the PATH, the work folder, the user home, and `Getenv`. `cmd/agent-toolbed` reads `AGENT_TOOLBED_HOME` once.
+- The library reads no env var. The caller gives the PATH, the work folder, the user home, and `Getenv`. `cmd/toolbed` reads `TOOLBED_HOME` once.
 - Any harness can use it. It does not import agent-wire or agent-visor.
 
 ## Repository structure
@@ -38,9 +38,9 @@ sessionlog/          # the session logs of Claude Code and Codex, shell history,
 cli/                 # the exported command tree; a product mounts it under its own binary
 statepack/           # pack and unpack of the state folders of the tools; the login table (embedded)
 contract/            # JSON fixtures of the state manifest and the state plan for products
-cmd/agent-toolbed/   # thin main
-cmd/agent-toolbed-shim/ # the shim program of <home>\bin on Windows
-contract/            # the sidecar format that the shim and agent-toolbed share
+cmd/toolbed/   # thin main
+cmd/toolbed-shim/ # the shim program of <home>\bin on Windows
+contract/            # the sidecar format that the shim and toolbed share
 internal/mise/       # the pinned mise release (a zip with mise.exe on Windows), its private config root, mise.lock
 internal/shimfile/   # the .shim sidecar: read and write
 internal/fakebin/    # test isolation, fake manager programs, and a fake mise
@@ -54,7 +54,7 @@ The root package is named `toolbed`, not `agenttoolbed`, so a call site reads `t
 Dependency direction is one way:
 
 ```text
-cmd/agent-toolbed ──▶ cli ──▶ toolbed ──▶ manager
+cmd/toolbed ──▶ cli ──▶ toolbed ──▶ manager
 ```
 
 - `manager` imports only the leaf `internal/shimfile`, to follow a `.shim` file to its copy. `statepack`, `sessionlog`, `internal/mise`, and `internal/shimfile` import nothing from this repository. `cli` maps a config `state:` entry to a `statepack.Entry`. The root package uses `sessionlog` for `import`, and `internal/mise` and `internal/shimfile`.
@@ -72,10 +72,10 @@ cmd/agent-toolbed ──▶ cli ──▶ toolbed ──▶ manager
 - Never change the PATH order of the user: the toolbed folder goes last.
 - Never run sudo, and never start an admin process on Windows. For a manager that needs root, print the command and exit 127. Never run an uninstall command of a manager.
 - On Windows, write the user PATH (`HKCU\Environment\Path`) only through `internal/hook`, with a backup of the old value. Never write the machine PATH. Tests use a fake of the registry value.
-- Each command takes `--json`, `--yes`, and `--config PATH`. Each command that writes takes `--dry-run`. In the read-only mode (`AGENT_TOOLBED_READ_ONLY` or `cli.Options.ReadOnly`), each command that writes fails.
+- Each command takes `--json`, `--yes`, and `--config PATH`. Each command that writes takes `--dry-run`. In the read-only mode (`TOOLBED_READ_ONLY` or `cli.Options.ReadOnly`), each command that writes fails.
 - Exit codes: 0 on success, 1 on an error, 2 on a usage error or on a question with no terminal and no `--yes`, 127 when a tool is not on this machine and nothing installed it.
 - Install only through the pinned mise (`internal/mise`) or a manager that needs no root. Never use the mise of the user PATH. Never put mise shims on PATH: a link in `<home>/bin` points to the install folder.
-- `<home>/bin/agent-toolbed` belongs to the binary or to a product. Reconcile never removes it, and never touches a file that it did not write.
+- `<home>/bin/toolbed` belongs to the binary or to a product. Reconcile never removes it, and never touches a file that it did not write.
 
 ## State files
 
@@ -118,7 +118,7 @@ One file per type or per topic, not one file per function.
 
 - No package-level mutable state. Allowed package-level vars: sentinel errors, `regexp.MustCompile`, `//go:embed` contents, and `version`. Anything else needs `//nolint:gochecknoglobals` with a reason on the same line.
 - No `init()`.
-- Read env vars once, in `cmd/agent-toolbed` or in the product.
+- Read env vars once, in `cmd/toolbed` or in the product.
 
 ## Context, errors, concurrency
 
@@ -136,11 +136,11 @@ The library takes `Options.Logger`. When it is nil, the library uses `slog.Defau
 ## Tests
 
 - Table-driven tests next to the code that they cover. Use `t.Parallel()` when the test has no shared mutable state.
-- Each test package has `func TestMain(m *testing.M) { fakebin.Main(m) }`. It sets a temporary `HOME` and `AGENT_TOOLBED_HOME` and an empty `PATH`.
+- Each test package has `func TestMain(m *testing.M) { fakebin.Main(m) }`. It sets a temporary `HOME` and `TOOLBED_HOME` and an empty `PATH`.
 - A test never runs a real manager, a real mise, or a real harness, and never reaches the network. `fakebin.Main` sets a proxy that refuses each request; use a local `httptest` server for a download. `fakebin.Dir.Mise` makes a fake mise. The test with the build tag `live` downloads the real pinned mise; run it only by hand.
 - Fake manager programs come from `fakebin.New(t)` on a temporary PATH that the test gives in `Options.Path`. They are links to one script, because some systems check each new program file at its first run, which is slow.
 - The fake programs are sh scripts, so these tests skip on Windows. The other tests run there.
-- The shim tests start real child processes. They have the build tag `windows_shim`: `go test -tags windows_shim ./cmd/agent-toolbed-shim/`.
+- The shim tests start real child processes. They have the build tag `windows_shim`: `go test -tags windows_shim ./cmd/toolbed-shim/`.
 - Golden files live in `testdata/`. Write them again with `go test -run <Test> -update`, then read the diff.
 - Run `go test -race ./...`.
 
@@ -164,7 +164,7 @@ See `.golangci.yaml`. It has the standard rules plus `bodyclose`, `errorlint`, `
 
 ## Releases
 
-A tag `vX.Y.Z` runs `.github/workflows/release.yml`. It builds the binary for darwin, linux, and windows (amd64 and arm64), puts `agent-toolbed-shim.exe` in each Windows zip, uploads the archives, `SHA256SUMS`, and `install.sh`, and writes `Formula/agent-toolbed.rb` in `trebi-ai/homebrew-tap`.
+A tag `vX.Y.Z` runs `.github/workflows/release.yml`. It builds the binary for darwin, linux, and windows (amd64 and arm64), puts `toolbed-shim.exe` in each Windows zip, uploads the archives, `SHA256SUMS`, and `install.sh`, and writes `Formula/toolbed.rb` in `trebi-ai/homebrew-tap`.
 
 ## Prose
 

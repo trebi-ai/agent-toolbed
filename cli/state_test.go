@@ -47,7 +47,7 @@ func TestStatePackNeedsFile(t *testing.T) {
 		t.Fatalf("stdout =\n%s\nwant\n%s", stdout, want)
 	}
 	man := readArchive(t, out).Manifest()
-	if len(man.Items) != 1 || man.Items[0].Tool != "sling" || man.NeedsFile != "~/repo/.agent-toolbed.yaml" ||
+	if len(man.Items) != 1 || man.Items[0].Tool != "sling" || man.NeedsFile != "~/repo/.toolbed.yaml" ||
 		strings.Join(man.Needs, ",") != "sling,jq" {
 		t.Fatalf("manifest = %+v", man)
 	}
@@ -97,8 +97,8 @@ func TestStateUnpackAddsLockEntries(t *testing.T) {
 	if !strings.Contains(string(lock), "sling:") || !strings.Contains(string(lock), `version: "1.7"`) {
 		t.Fatalf("lock =\n%s", lock)
 	}
-	for _, w := range []string{"✓ lock: added sling 1.6.8\n", "! lock differs: jq 1.7 vs 1.6; run agent-toolbed pin or sync\n",
-		"! sling is not declared here: agent-toolbed add sling\n"} {
+	for _, w := range []string{"✓ lock: added sling 1.6.8\n", "! lock differs: jq 1.7 vs 1.6; run toolbed pin or sync\n",
+		"! sling is not declared here: toolbed add sling\n"} {
 		if !strings.Contains(out, w) {
 			t.Errorf("output has no %q:\n%s", w, out)
 		}
@@ -123,7 +123,7 @@ func TestStateUnpackNextStep(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("unpack: code %d, %s %s", code, out, errOut)
 	}
-	want := "Next: agent-toolbed sync --locked --needs ~/repo/.agent-toolbed.yaml\nThen: gh auth login\n"
+	want := "Next: toolbed sync --locked --needs ~/repo/.toolbed.yaml\nThen: gh auth login\n"
 	if !strings.HasSuffix(out, want) || !strings.Contains(out, "gh     keychain → log in again on this machine (gh auth login)") {
 		t.Fatalf("output =\n%s", out)
 	}
@@ -165,7 +165,7 @@ func TestStateLsAndReadOnly(t *testing.T) {
 	if code != 0 || out != want {
 		t.Fatalf("ls: code %d,\n%s\nwant\n%s%s", code, out, want, errOut)
 	}
-	m.env["AGENT_TOOLBED_READ_ONLY"] = "1"
+	m.env["TOOLBED_READ_ONLY"] = "1"
 	if code, _, errOut := m.run("state", "pack", "-o", filepath.Join(m.root, "x.tgz")); code != ExitError || !strings.Contains(errOut, "read-only") {
 		t.Fatalf("read-only pack: code %d, %s", code, errOut)
 	}
@@ -209,11 +209,11 @@ func stateMachine(t *testing.T) (*machine, string) {
 	m.bin.Program("security", "exit 0")
 	user := m.env["HOME"]
 	files := map[string]string{
-		filepath.Join(m.root, "home", "toolbed.yaml"):      stateConfig,
-		filepath.Join(m.root, "home", "toolbed.lock"):      stateLock,
-		filepath.Join(user, ".sling", "env.yaml"):          "secret: 1\n",
-		filepath.Join(user, ".sling", "bin", "sling"):      "binary",
-		filepath.Join(user, "repo", ".agent-toolbed.yaml"): "needs: [sling, jq]\n",
+		filepath.Join(m.root, "home", "toolbed.yaml"): stateConfig,
+		filepath.Join(m.root, "home", "toolbed.lock"): stateLock,
+		filepath.Join(user, ".sling", "env.yaml"):     "secret: 1\n",
+		filepath.Join(user, ".sling", "bin", "sling"): "binary",
+		filepath.Join(user, "repo", ".toolbed.yaml"):  "needs: [sling, jq]\n",
 	}
 	for p, text := range files {
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
@@ -223,7 +223,7 @@ func stateMachine(t *testing.T) (*machine, string) {
 			t.Fatal(err)
 		}
 	}
-	return m, filepath.Join(user, "repo", ".agent-toolbed.yaml")
+	return m, filepath.Join(user, "repo", ".toolbed.yaml")
 }
 
 func readArchive(t *testing.T, p string) *statepack.Archive {
