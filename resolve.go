@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/trebi-ai/agent-toolbed/harness"
 	"github.com/trebi-ai/agent-toolbed/internal/mise"
 	"github.com/trebi-ai/agent-toolbed/manager"
 )
@@ -49,6 +51,10 @@ type SyncOptions struct {
 	Tools []string
 	// DryRun gives the plan and changes nothing.
 	DryRun bool
+	// Parts limits the parts that Sync handles. Empty is all parts.
+	Parts []Part
+	// Harnesses limits the harnesses of the skill links.
+	Harnesses []harness.ID
 }
 
 // Result is the outcome of one step. Path is the file that the command of
@@ -61,10 +67,11 @@ type Result struct {
 
 // SyncReport is the outcome of Sync.
 type SyncReport struct {
-	Results     []Result  `json:"results"`
-	LockChanged bool      `json:"lock_changed"`
-	Warnings    []string  `json:"warnings,omitempty"`
-	Bin         BinReport `json:"bin"`
+	Results     []Result      `json:"results"`
+	LockChanged bool          `json:"lock_changed"`
+	Warnings    []string      `json:"warnings,omitempty"`
+	Bin         BinReport     `json:"bin"`
+	Skills      []SkillResult `json:"skills,omitempty"`
 }
 
 const (
@@ -105,6 +112,9 @@ func (b *Bed) Plan(ctx context.Context, o SyncOptions) (Plan, error) {
 		return plan, err
 	}
 	for _, d := range set.Tools() {
+		if !d.Spec.HasCommands(d.Name) {
+			continue
+		}
 		e, locked := b.lock.Entry(d.Name)
 		if o.Locked && !locked {
 			return plan, fmt.Errorf("%w: %s; run `%s lock %s`", ErrNotLocked, d.Name, b.name, d.Name)
@@ -137,25 +147,44 @@ func (b *Bed) Sync(ctx context.Context, o SyncOptions) (SyncReport, error) {
 func (b *Bed) sync(ctx context.Context, o SyncOptions) (SyncReport, error) {
 	rep := SyncReport{Results: []Result{}}
 	dry := o.DryRun || b.dryRun
-	if !o.Locked && !dry && !b.readOnly {
-		if err := b.lockMissing(ctx, o, &rep); err != nil {
+	if hasPart(o.Parts, PartCommands) {
+		if err := b.syncCommands(ctx, o, &rep, dry); err != nil {
 			return rep, err
+		}
+	}
+	if hasPart(o.Parts, PartSkills) {
+		set, err := b.selected(o.Needs, o.Tools)
+		if err != nil {
+			return rep, err
+		}
+		if err := b.syncSkills(ctx, set, o, &rep); err != nil {
+			return rep, err
+		}
+	}
+	return rep, nil
+}
+
+// syncCommands runs the commands part of sync.
+func (b *Bed) syncCommands(ctx context.Context, o SyncOptions, rep *SyncReport, dry bool) error {
+	if !o.Locked && !dry && !b.readOnly {
+		if err := b.lockMissing(ctx, o, rep); err != nil {
+			return err
 		}
 	}
 	plan, err := b.Plan(ctx, o)
 	if err != nil {
-		return rep, err
+		return err
 	}
 	if dry {
 		for _, s := range plan.Steps {
 			rep.Results = append(rep.Results, Result{Step: s, Path: s.Copy})
 		}
 		b.emitSync(rep.Results)
-		return rep, nil
+		return nil
 	}
 	rep.Results = b.run(ctx, plan)
 	if rep.Bin, err = b.Reconcile(ctx); err != nil {
-		return rep, err
+		return err
 	}
 	for i, r := range rep.Results {
 		if r.Err == nil && r.Path == "" {
@@ -163,7 +192,12 @@ func (b *Bed) sync(ctx context.Context, o SyncOptions) (SyncReport, error) {
 		}
 	}
 	b.emitSync(rep.Results)
-	return rep, nil
+	return nil
+}
+
+// hasPart is true when parts is empty or holds p.
+func hasPart(parts []Part, p Part) bool {
+	return len(parts) == 0 || slices.Contains(parts, p)
 }
 
 // emitSync sends a step and a done event for each install step.
@@ -343,6 +377,9 @@ func (b *Bed) unlocked(o SyncOptions) ([]string, error) {
 	}
 	var out []string
 	for _, d := range set.Tools() {
+		if !d.Spec.HasCommands(d.Name) {
+			continue
+		}
 		e, ok := b.lock.Entry(d.Name)
 		if !ok || e.Version == "" || (e.Source.binary() && !e.hasAsset(b.platform) && !e.emulated(b.platform)) {
 			out = append(out, d.Name)

@@ -30,6 +30,8 @@ const (
 	EventProgress EventKind = "progress"
 	EventNote     EventKind = "note"
 	EventWarn     EventKind = "warn"
+	// EventSkillChanged is a new hash of an own or local skill copy.
+	EventSkillChanged EventKind = "skill_changed"
 )
 
 // Event is one line of progress from a Bed command. Command is the name of

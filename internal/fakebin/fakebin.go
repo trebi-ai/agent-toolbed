@@ -4,10 +4,13 @@
 package fakebin
 
 import (
+	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -116,6 +119,27 @@ func (d *Dir) File(name, text string) {
 	if err := os.WriteFile(p, []byte(strings.TrimPrefix(text, "\n")), 0o600); err != nil {
 		d.t.Fatal(err)
 	}
+}
+
+// SkillCLI makes a fake program with the skill standard. "skills --setup
+// <dir>" writes <dir>/<skill>/SKILL.md for each skill. "skills --json"
+// prints an index. Each other call exits 2. The texts are in
+// .out/skills/<name>/.
+func (d *Dir) SkillCLI(name string, skills map[string]string) {
+	d.t.Helper()
+	names := slices.Sorted(maps.Keys(skills))
+	var b strings.Builder
+	b.WriteString("case \"$1 $2\" in\n")
+	index, _ := json.Marshal(map[string][]string{"skills": names}) // never fails for strings
+	b.WriteString("\"skills --json\") echo '" + string(index) + "';;\n")
+	b.WriteString("\"skills --setup\")\ndir=\"$3\"\n")
+	for _, n := range names {
+		d.File(filepath.Join("skills", name, n), skills[n])
+		b.WriteString("/bin/mkdir -p \"$dir/" + n + "\"\n")
+		b.WriteString("/bin/cat \"$FAKE_DIR/.out/skills/" + name + "/" + n + "\" >\"$dir/" + n + "/SKILL.md\"\n")
+	}
+	b.WriteString(";;\n*) exit 2;;\nesac")
+	d.Program(name, b.String())
 }
 
 // Mise makes a fake mise in this folder and gives its path. Put the folder

@@ -151,6 +151,9 @@ func (b *Bed) wantBinTools(ctx context.Context, ms []*manager.Manager, tools []D
 		want[SelfCommand] = BinEntry{Command: SelfCommand, Target: b.self[0]}
 	}
 	for _, d := range tools {
+		if !d.Spec.HasCommands(d.Name) {
+			continue
+		}
 		cmds := b.binCommands(d)
 		if len(cmds) == 1 && cmds[0] == d.Name && len(b.env.FindAll(d.Name, b.home.Bin())) == 0 {
 			if bins := b.packageBins(ctx, ms, d.Name); len(bins) > 0 {

@@ -23,7 +23,7 @@ func TestHomeEnsureModes(t *testing.T) {
 	if err := h.Ensure(); err != nil {
 		t.Fatal(err)
 	}
-	for _, d := range []string{h.Dir(), h.Managers(), h.Layers(), h.Bin(), h.Backups(), h.Cache()} {
+	for _, d := range []string{h.Dir(), h.Managers(), h.Layers(), h.Bin(), h.Backups(), h.Cache(), h.Skills()} {
 		st, err := os.Stat(d)
 		if err != nil || !st.IsDir() {
 			t.Fatalf("%s: %v", d, err)
@@ -34,5 +34,23 @@ func TestHomeEnsureModes(t *testing.T) {
 	}
 	if filepath.Base(h.Config()) != "toolbed.yaml" || filepath.Base(h.Lock()) != "toolbed.lock" {
 		t.Fatal("file names")
+	}
+}
+
+func TestHomeSkills(t *testing.T) {
+	t.Parallel()
+	h := NewHome(filepath.Join(t.TempDir(), ".toolbed"))
+	if got, want := h.Skills(), filepath.Join(h.Dir(), "skills"); got != want {
+		t.Fatalf("Skills = %q, want %q", got, want)
+	}
+	if err := h.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(h.Skills())
+	if err != nil || !st.IsDir() {
+		t.Fatalf("Skills folder: %v", err)
+	}
+	if runtime.GOOS != "windows" && st.Mode().Perm() != 0o700 {
+		t.Fatalf("mode = %v, want 0700", st.Mode().Perm())
 	}
 }

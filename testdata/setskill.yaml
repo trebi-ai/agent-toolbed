@@ -1,0 +1,12 @@
+# top
+version: 1
+
+tools:
+  # json
+  jq:
+    skills: {command: [jq, skills, --setup, '{dir}']}
+  slack-cli:
+    from: github:owner/repo
+    skills: {from: 'github:owner/repo/skills/slack-cli'}
+  report:
+    skills: {from: 'local:~/notes/skills/report', harnesses: [grok]}

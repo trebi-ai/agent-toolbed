@@ -45,6 +45,9 @@ func (h Home) Cache() string    { return filepath.Join(h.dir, "cache") }
 // Placed is the record of the entries that the tool writes outside the home.
 func (h Home) Placed() string { return filepath.Join(h.dir, "cache", "placed.json") }
 
+// Skills is the one copy of each skill.
+func (h Home) Skills() string { return filepath.Join(h.dir, "skills") }
+
 // Views is the folder of the views for strict PATHs.
 func (h Home) Views() string { return filepath.Join(h.dir, "cache", "views") }
 
@@ -53,7 +56,7 @@ func (h Home) Machine() string { return filepath.Join(h.dir, "cache", "machine.j
 
 // Ensure makes the home and its folders with mode 0700.
 func (h Home) Ensure() error {
-	for _, d := range []string{h.dir, h.Managers(), h.Layers(), h.Bin(), h.Backups(), h.Cache()} {
+	for _, d := range []string{h.dir, h.Managers(), h.Layers(), h.Bin(), h.Backups(), h.Cache(), h.Skills()} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return fmt.Errorf("make %s: %w", d, err)
 		}

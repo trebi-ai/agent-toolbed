@@ -1,6 +1,7 @@
 package toolbed
 
 import (
+	"path/filepath"
 	"slices"
 	"sort"
 )
@@ -31,6 +32,9 @@ type Declared struct {
 	Spec   ToolSpec    `json:"spec"`
 	Layer  LayerName   `json:"layer"`
 	Layers []LayerName `json:"layers"`
+	// Base is the folder of the layer file that set Skills, for a ./
+	// source.
+	Base string `json:"base,omitempty"`
 }
 
 // Set is the merged layers.
@@ -84,6 +88,9 @@ func (s Set) Lookup(name string) (Declared, bool) {
 		if !slices.Contains(d.Layers, l.Name) {
 			d.Layers = append(d.Layers, l.Name)
 		}
+		if d.Spec.Skills == nil && spec.Skills != nil && l.Path != "" {
+			d.Base = filepath.Dir(l.Path)
+		}
 		d.Spec = fillSpec(d.Spec, spec)
 	}
 	return d, d.Layer != ""
@@ -131,6 +138,9 @@ func fillSpec(have, low ToolSpec) ToolSpec {
 	}
 	if have.VersionMatch == "" {
 		have.VersionMatch = low.VersionMatch
+	}
+	if have.Skills == nil {
+		have.Skills = low.Skills
 	}
 	return have
 }

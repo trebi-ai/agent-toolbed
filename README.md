@@ -82,6 +82,35 @@ tools:
 
 Layers, first wins: your file, then a product layer (only the product writes it; also `~/.toolbed/layers/*.yaml`), then the repository file, then a needs file.
 
+## Skills
+
+A tool entry can have a `skills:` part. It names one source: the skill standard of the CLI, a git folder, an own copy, or a local folder. `sync` gets the skills into one copy in `<home>/skills/<name>/` and keeps the content hash in the lock. A new hash is never silent: for a command or git source it is a note and the store keeps the locked copy; for an own or local source it follows the copy and reports the change.
+
+```yaml
+tools:
+  slack-cli:
+    skills: {command: [slack-cli, skills, --setup, "{dir}"]}
+  humanizer:
+    skills: {from: "github:blader/humanizer/skills/humanizer"}
+  report-style:
+    skills: own
+  grok-notes:
+    skills: {from: "local:~/notes/skills/grok-notes", harnesses: [grok]}
+```
+
+```yaml
+# toolbed.lock
+tools:
+  slack-cli:
+    version: 0.31.0
+    skills: {slack-cli: "sha256:4f1c…"}
+  humanizer:
+    skills:
+      humanizer: {sha256: "sha256:9a0e…", commit: a1b2c3d4e5f6…}
+```
+
+`SyncOptions.Parts` limits `sync` to the parts that it handles and `SyncOptions.Harnesses` limits the harnesses of the skill links. `SyncReport.Skills` gives one result for each skill. With `DryRun`, `sync` runs no command and fetches nothing: it gives `SkillSkipped` with the note "dry run".
+
 ## Install the declared tools
 
 `sync` makes a machine match the lock. For each declared tool, in this order:

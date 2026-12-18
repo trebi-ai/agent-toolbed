@@ -31,5 +31,12 @@
     "command": "sync",
     "text": "no source for other machines",
     "at": "2026-12-18T00:00:04Z"
+  },
+  {
+    "kind": "skill_changed",
+    "command": "sync",
+    "tool": "report-style",
+    "text": "report-style: new content, the own copy changed",
+    "at": "2026-12-18T00:00:05Z"
   }
 ]

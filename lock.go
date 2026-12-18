@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"regexp"
 	"runtime"
@@ -32,11 +33,12 @@ type Asset struct {
 // LockEntry is the locked version of one tool. It holds no local path and
 // not the manager that installed the tool on this machine.
 type LockEntry struct {
-	Version string             `yaml:"version" json:"version"`
-	Source  Source             `yaml:"source,omitempty" json:"source,omitempty"`
-	Bins    []string           `yaml:"bins,omitempty,flow" json:"bins,omitempty"`
-	Assets  map[Platform]Asset `yaml:"assets,omitempty" json:"assets,omitempty"`
-	System  map[string]string  `yaml:"system,omitempty,flow" json:"system,omitempty"`
+	Version string               `yaml:"version,omitempty" json:"version,omitempty"`
+	Source  Source               `yaml:"source,omitempty" json:"source,omitempty"`
+	Bins    []string             `yaml:"bins,omitempty,flow" json:"bins,omitempty"`
+	Assets  map[Platform]Asset   `yaml:"assets,omitempty" json:"assets,omitempty"`
+	System  map[string]string    `yaml:"system,omitempty,flow" json:"system,omitempty"`
+	Skills  map[string]LockSkill `yaml:"skills,omitempty" json:"skills,omitempty"`
 }
 
 // Lock is toolbed.lock. The tool writes it, sorted, with no comments.
@@ -82,6 +84,8 @@ const writtenByName = "toolbed"
 
 var (
 	sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	skillHex  = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	commitHex = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	repoName  = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 )
 
@@ -353,6 +357,9 @@ func (l *Lock) validate() error {
 }
 
 func (e LockEntry) validate() error {
+	if e.Version == "" && len(e.Skills) == 0 {
+		return fmt.Errorf("%w: an entry needs a version or skills", ErrInvalid)
+	}
 	if e.Source != "" {
 		if _, err := ParseSource(string(e.Source)); err != nil {
 			return err
@@ -364,6 +371,15 @@ func (e LockEntry) validate() error {
 		}
 		if !sha256Hex.MatchString(a.SHA256) {
 			return fmt.Errorf("%w: %s: sha256 must be 64 hex characters", ErrInvalid, p)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(e.Skills)) {
+		sk := e.Skills[name]
+		if !skillHex.MatchString(sk.SHA256) {
+			return fmt.Errorf("%w: skill %s: sha256 must be sha256: and 64 hex characters", ErrInvalid, name)
+		}
+		if sk.Commit != "" && !commitHex.MatchString(sk.Commit) {
+			return fmt.Errorf("%w: skill %s: commit must be 40 hex characters", ErrInvalid, name)
 		}
 	}
 	return nil

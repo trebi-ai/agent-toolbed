@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/trebi-ai/agent-toolbed/harness"
 )
 
 func TestConfigKeepsComments(t *testing.T) {
@@ -165,6 +167,167 @@ func TestConfigSaveNoChange(t *testing.T) {
 	}
 	if !st.ModTime().Equal(old) {
 		t.Fatalf("mtime = %v, want %v", st.ModTime(), old)
+	}
+}
+
+func TestDecodeToolSkills(t *testing.T) {
+	t.Parallel()
+	good := map[string]SkillSpec{
+		"own":     {From: SkillSource("own")},
+		"command": {Command: []string{"slack-cli", "skills", "--setup", "{dir}"}},
+		"git":     {From: "github:owner/repo/skills/x"},
+		"local":   {From: "local:~/notes/skills/x"},
+	}
+	for name, want := range good {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			text := "version: 1\ntools:\n  x:\n    skills: "
+			switch name {
+			case "own":
+				text += "own\n"
+			case "command":
+				text += "{command: [slack-cli, skills, --setup, \"{dir}\"]}\n"
+			case "git":
+				text += "{from: \"github:owner/repo/skills/x\"}\n"
+			case "local":
+				text += "{from: \"local:~/notes/skills/x\"}\n"
+			}
+			p := writeTemp(t, "toolbed.yaml", text)
+			c, err := LoadConfig(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := c.Tools["x"].Skills; got == nil || !reflect.DeepEqual(*got, want) {
+				t.Fatalf("skills = %+v, want %+v", got, want)
+			}
+		})
+	}
+	p := writeTemp(t, "toolbed.yaml", "version: 1\ntools:\n  x:\n    skills:\n      command: [cli, skills]\n")
+	_, err := LoadConfig(p)
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), p) || !strings.Contains(err.Error(), "line 5") {
+		t.Fatalf("err = %v, want ErrInvalid with the file and line", err)
+	}
+}
+
+func TestConfigSetSkill(t *testing.T) {
+	t.Parallel()
+	in := `# top
+version: 1
+
+tools:
+  # json
+  jq:
+  slack-cli:
+    from: github:owner/repo
+`
+	p := writeTemp(t, "toolbed.yaml", in)
+	c, err := LoadConfig(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := []struct {
+		tool string
+		spec SkillSpec
+	}{
+		{"jq", SkillSpec{Command: []string{"jq", "skills", "--setup", "{dir}"}}},
+		{"slack-cli", SkillSpec{From: "github:owner/repo/skills/slack-cli"}},
+		{"report", SkillSpec{From: "local:~/notes/skills/report", Harnesses: []harness.ID{"grok"}}},
+	}
+	for _, s := range set {
+		changed, err := c.SetSkill(s.tool, s.spec)
+		if err != nil || !changed {
+			t.Fatalf("SetSkill(%s) = %v, %v", s.tool, changed, err)
+		}
+	}
+	if changed, err := c.SetSkill("jq", set[0].spec); err != nil || changed {
+		t.Fatalf("SetSkill same = %v, %v", changed, err)
+	}
+	if err := c.Save(); err != nil {
+		t.Fatal(err)
+	}
+	golden := "testdata/setskill.yaml"
+	if *update {
+		if err := os.WriteFile(golden, []byte(readFile(t, p)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, want := readFile(t, p), readFile(t, golden); got != want {
+		t.Fatalf("file =\n%s\nwant\n%s", got, want)
+	}
+	if _, err := c.SetSkill("bad/name", SkillSpec{From: SkillSource("own")}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("bad name: %v", err)
+	}
+	if _, err := c.SetSkill("jq", SkillSpec{}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("empty spec: %v", err)
+	}
+}
+
+func TestConfigRemoveSkill(t *testing.T) {
+	t.Parallel()
+	in := `version: 1
+tools:
+  jq:
+    skills: {command: [jq, skills, --setup, "{dir}"]}
+  gh:
+    from: aqua:cli/cli
+    skills: own
+  rbw:
+    skills: own
+`
+	p := writeTemp(t, "toolbed.yaml", in)
+	c, err := LoadConfig(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"jq", "gh", "rbw"} {
+		if changed, err := c.RemoveSkill(n); err != nil || !changed {
+			t.Fatalf("RemoveSkill(%s) = %v, %v", n, changed, err)
+		}
+	}
+	if err := c.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := c.RemoveSkill("rbw"); err != nil || changed {
+		t.Fatalf("RemoveSkill again = %v, %v", changed, err)
+	}
+	if changed, err := c.RemoveSkill("nope"); err != nil || changed {
+		t.Fatalf("RemoveSkill missing = %v, %v", changed, err)
+	}
+	want := `version: 1
+tools:
+  jq:
+  gh:
+    from: aqua:cli/cli
+  rbw:
+`
+	if got := readFile(t, p); got != want {
+		t.Fatalf("file =\n%s\nwant\n%s", got, want)
+	}
+	if _, err := c.Add("jq", ToolSpec{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHasCommands(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		tool string
+		spec ToolSpec
+		want bool
+	}{
+		{"from", "x", ToolSpec{From: "cargo:x"}, true},
+		{"bins", "x", ToolSpec{Bins: []string{"x"}}, true},
+		{"state", "x", ToolSpec{State: &StateSpec{Path: "~/x"}}, true},
+		{"command of the tool", "x", ToolSpec{Skills: &SkillSpec{Command: []string{"x", "skills", "--setup", "{dir}"}}}, true},
+		{"command of another tool", "x", ToolSpec{Skills: &SkillSpec{Command: []string{"y", "skills", "--setup", "{dir}"}}}, false},
+		{"own", "x", ToolSpec{Skills: &SkillSpec{From: SkillSource("own")}}, false},
+		{"no parts", "x", ToolSpec{}, true},
+	}
+	for _, tt := range tests {
+		if got := tt.spec.HasCommands(tt.tool); got != tt.want {
+			t.Errorf("%s: HasCommands = %v, want %v", tt.name, got, tt.want)
+		}
 	}
 }
 

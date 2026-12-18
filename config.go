@@ -32,6 +32,7 @@ type ToolSpec struct {
 	State        *StateSpec `json:"state,omitempty"`
 	Bins         []string   `json:"bins,omitempty"`
 	VersionMatch Match      `json:"version_match,omitempty"`
+	Skills       *SkillSpec `json:"skills,omitempty"`
 }
 
 // StateSpec is a folder that holds the state of a tool. The path keeps "~",
@@ -169,6 +170,92 @@ func (c *Config) Remove(name string) (bool, error) {
 	return true, c.edit(func() error { return c.file.deleteEntry(tools, i) })
 }
 
+// SetSkill sets or replaces the skills part of a tool. It adds the entry
+// when it is not there. It gives false when nothing changes.
+func (c *Config) SetSkill(tool string, s SkillSpec) (bool, error) {
+	if err := checkName(tool); err != nil {
+		return false, err
+	}
+	if err := s.validate(); err != nil {
+		return false, fmt.Errorf("%w: %s", ErrInvalid, detail(err))
+	}
+	node := s.node()
+	top := c.file.top()
+	ti := keyIndex(top, "tools")
+	if ti < 0 {
+		v := &yaml.Node{}
+		mergeSpec(v, ToolSpec{Skills: &s})
+		tools := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{scalar(tool), v}}
+		return true, c.edit(func() error { return c.file.appendTop(scalar("tools"), tools) })
+	}
+	tools := top.Content[ti+1]
+	if tools.Kind != yaml.MappingNode {
+		*tools = yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	}
+	i := keyIndex(tools, tool)
+	if i >= 0 {
+		entry := tools.Content[i+1]
+		if entry.Kind == yaml.ScalarNode && entry.Tag == "!!null" {
+			entry = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+			tools.Content[i+1] = entry
+		}
+		if !setKey(entry, "skills", node) {
+			return false, nil
+		}
+		return true, c.edit(func() error { return c.file.setEntry(tools, i) })
+	}
+	v := &yaml.Node{}
+	mergeSpec(v, ToolSpec{Skills: &s})
+	if len(tools.Content) == 0 || tools.Style == yaml.FlowStyle {
+		tools.Content = append(tools.Content, scalar(tool), v)
+		return true, c.edit(func() error { return c.file.setEntry(top, ti) })
+	}
+	return true, c.edit(func() error { return c.file.appendEntry(tools, scalar(tool), v) })
+}
+
+// RemoveSkill removes the skills part of a tool. An entry that is empty
+// after it stays as a declared name. It gives false when the part is not
+// there.
+func (c *Config) RemoveSkill(tool string) (bool, error) {
+	top := c.file.top()
+	ti := keyIndex(top, "tools")
+	if ti < 0 {
+		return false, nil
+	}
+	tools := top.Content[ti+1]
+	if tools.Kind != yaml.MappingNode {
+		return false, nil
+	}
+	i := keyIndex(tools, tool)
+	if i < 0 {
+		return false, nil
+	}
+	entry := tools.Content[i+1]
+	if entry.Kind != yaml.MappingNode {
+		return false, nil
+	}
+	si := keyIndex(entry, "skills")
+	if si < 0 {
+		return false, nil
+	}
+	entry.Content = slices.Delete(entry.Content, si, si+2)
+	if len(entry.Content) == 0 {
+		tools.Content[i+1] = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null"}
+	}
+	return true, c.edit(func() error { return c.file.setEntry(tools, i) })
+}
+
+// HasCommands is true when the entry gives commands of its own.
+func (s ToolSpec) HasCommands(tool string) bool {
+	if s.From != "" || len(s.Bins) > 0 || s.State != nil {
+		return true
+	}
+	if s.Skills != nil {
+		return len(s.Skills.Command) > 0 && s.Skills.Command[0] == tool
+	}
+	return true
+}
+
 // Save writes the file when its bytes change.
 func (c *Config) Save() error { return c.file.save() }
 
@@ -295,6 +382,11 @@ func (c *Config) decodeTool(v *yaml.Node) (ToolSpec, error) {
 				return spec, f.errorf(val, "%s", detail(err))
 			}
 			spec.VersionMatch = Match(val.Value)
+		case "skills":
+			spec.Skills = &SkillSpec{}
+			if err := spec.Skills.UnmarshalYAML(val); err != nil {
+				return spec, f.errorf(val, "skills: %s", detail(err))
+			}
 		default:
 			return spec, f.errorf(k, "unknown key %q in a tool entry", k.Value)
 		}
@@ -321,6 +413,9 @@ func mergeSpec(v *yaml.Node, spec ToolSpec) bool {
 	}
 	if spec.VersionMatch != "" {
 		fields = append(fields, scalar("version_match"), scalar(string(spec.VersionMatch)))
+	}
+	if spec.Skills != nil {
+		fields = append(fields, scalar("skills"), spec.Skills.node())
 	}
 	changed := false
 	for i := 0; i < len(fields); i += 2 {

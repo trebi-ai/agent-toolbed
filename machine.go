@@ -20,15 +20,25 @@ type linkStamp struct {
 	Manager string    `json:"manager,omitempty"`
 }
 
+// skillSeen is the fresh hash of one skill at the last sync.
+type skillSeen struct {
+	Tool    string    `json:"tool"`
+	Fresh   string    `json:"fresh"`
+	Version string    `json:"version,omitempty"`
+	At      time.Time `json:"at"`
+}
+
 // machineState is <home>/cache/machine.json: the facts of this machine
 // only. Links are the stamps of the local copies, Seen the mismatches that
-// a notice showed, and Kept the locked version that pin --keep kept for
-// each tool. The file is safe to delete: the next call makes it again.
+// a notice showed, Kept the locked version that pin --keep kept for each
+// tool, and Skills the fresh hash of each skill at the last sync. The file
+// is safe to delete: the next call makes it again.
 type machineState struct {
 	Version int                  `json:"version"`
 	Links   map[string]linkStamp `json:"links"`
 	Seen    map[string]time.Time `json:"seen"`
 	Kept    map[string]string    `json:"kept"`
+	Skills  map[string]skillSeen `json:"skills,omitempty"`
 	path    string
 	dirty   bool
 }
@@ -57,7 +67,20 @@ func loadMachine(path string) (*machineState, error) {
 	if m.Kept == nil {
 		m.Kept = map[string]string{}
 	}
+	if m.Skills == nil {
+		m.Skills = map[string]skillSeen{}
+	}
 	return m, nil
+}
+
+// seeSkill records the fresh hash of a skill at the last sync.
+func (m *machineState) seeSkill(skill string, s skillSeen) {
+	s.At = s.At.UTC()
+	if old, ok := m.Skills[skill]; ok && old.Tool == s.Tool && old.Fresh == s.Fresh && old.Version == s.Version {
+		return
+	}
+	m.Skills[skill] = s
+	m.dirty = true
 }
 
 // save writes the state when it changed.

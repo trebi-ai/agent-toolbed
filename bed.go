@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/trebi-ai/agent-toolbed/harness"
 	"github.com/trebi-ai/agent-toolbed/manager"
@@ -71,6 +72,9 @@ type Options struct {
 	// Build is the version for the state manifest and the lock written_by.
 	// Empty is the module version.
 	Build string
+	// GitHubAPI is the GitHub API root for the skill part. Empty is
+	// https://api.github.com. The token comes from Getenv("GITHUB_TOKEN").
+	GitHubAPI string
 }
 
 // Bed is the tools of this machine: the layers, the lock and the managers.
@@ -101,6 +105,10 @@ type Bed struct {
 	badManagers error
 	// build is the version of this build of the module, or empty.
 	build string
+	// githubAPI is the GitHub API root of the skill part.
+	githubAPI string
+	// skillTimeout bounds one skill command. Zero is 20 seconds.
+	skillTimeout time.Duration
 
 	msOnce sync.Once
 	ms     []*manager.Manager
@@ -239,7 +247,8 @@ func Open(_ context.Context, o Options) (*Bed, error) {
 	b := &Bed{home: home, dryRun: o.DryRun, readOnly: o.ReadOnly, log: cmp.Or(o.Logger, slog.Default()),
 		platform: cmp.Or(o.Platform, CurrentPlatform()), name: cmp.Or(o.Name, "toolbed"),
 		self: slices.Clone(o.Self), http: o.HTTPClient, miseProg: o.Mise, workDir: o.WorkDir,
-		build: cmp.Or(o.Build, moduleVersion()), asker: o.Asker, events: o.Events, hookOpts: o.Hooks}
+		build: cmp.Or(o.Build, moduleVersion()), asker: o.Asker, events: o.Events, hookOpts: o.Hooks,
+		githubAPI: cmp.Or(o.GitHubAPI, "https://api.github.com")}
 	b.log = b.log.With("source", "toolbed")
 	b.env = manager.Env{Home: o.UserHome, Path: filepath.SplitList(o.Path), GOOS: b.platform.OS(), Getenv: o.Getenv}
 	cfgPath := cmp.Or(o.Config, home.Config())

@@ -76,6 +76,65 @@ func TestLockRejects(t *testing.T) {
 	}
 }
 
+func TestLockEntrySkillOnly(t *testing.T) {
+	t.Parallel()
+	sha := "sha256:" + strings.Repeat("ab", 32)
+	text := "version: 1\ntools:\n  x:\n    skills: {x: \"" + sha + "\"}\n"
+	l, err := LoadLock(writeTemp(t, "toolbed.lock", text))
+	if err != nil {
+		t.Fatalf("skill-only entry: %v", err)
+	}
+	if e, ok := l.Entry("x"); !ok || e.Skills["x"].SHA256 != sha {
+		t.Fatalf("entry = %+v, %v", e, ok)
+	}
+	if _, err := LoadLock(writeTemp(t, "toolbed.lock", "version: 1\ntools:\n  x: {}\n")); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("empty entry err = %v, want ErrInvalid", err)
+	}
+}
+
+func TestLockSkillFormat(t *testing.T) {
+	t.Parallel()
+	tests := map[string]string{
+		"bad hash":     "version: 1\ntools:\n  tool:\n    skills: {s: \"sha256:xyz\"}\n",
+		"short commit": "version: 1\ntools:\n  tool:\n    skills: {s: {sha256: \"" + "sha256:" + strings.Repeat("a", 64) + "\", commit: abc}}\n",
+	}
+	for name, text := range tests {
+		_, err := LoadLock(writeTemp(t, "toolbed.lock", text))
+		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "tool") {
+			t.Errorf("%s: err = %v, want ErrInvalid with the tool name", name, err)
+		}
+	}
+}
+
+func TestMergeLockSkills(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	sha := "sha256:" + strings.Repeat("cd", 32)
+	commit := strings.Repeat("ab", 20)
+	m.write(filepath.Join(m.home, "toolbed.lock"), "version: 1\ntools: {}\n")
+	b := m.open(Options{})
+	text := []byte("version: 1\ntools:\n  humanizer:\n    skills:\n      humanizer: {sha256: \"" + sha + "\", commit: " + commit + "}\n")
+	res, err := b.MergeLock(t.Context(), text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Added) != 1 || res.Added[0].Tool != "humanizer" {
+		t.Fatalf("merge = %+v", res)
+	}
+	l, err := LoadLock(filepath.Join(m.home, "toolbed.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, ok := l.Entry("humanizer")
+	if !ok || e.Skills["humanizer"].SHA256 != sha || e.Skills["humanizer"].Commit != commit {
+		t.Fatalf("entry = %+v, %v", e, ok)
+	}
+	lt, err := b.LockText([]string{"humanizer"})
+	if err != nil || !strings.Contains(string(lt), sha) {
+		t.Fatalf("LockText = %s, %v", lt, err)
+	}
+}
+
 func TestParseSource(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

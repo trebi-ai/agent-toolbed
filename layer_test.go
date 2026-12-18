@@ -50,6 +50,28 @@ func TestMerge(t *testing.T) {
 	}
 }
 
+func TestFillSpecSkills(t *testing.T) {
+	t.Parallel()
+	yoursSkills := &SkillSpec{From: SkillSource("own")}
+	productSkills := &SkillSpec{From: "github:o/r/skills/x"}
+	yours := Layer{Name: LayerYours, Path: "/home/u/.toolbed/toolbed.yaml", Tools: map[string]ToolSpec{
+		"x": {Skills: yoursSkills},
+	}}
+	product := Layer{Name: LayerProduct, Path: "/home/u/.toolbed/layers/p.yaml", Tools: map[string]ToolSpec{
+		"x": {Skills: productSkills},
+		"y": {Skills: productSkills},
+	}}
+	set := Merge(yours, product)
+	got, _ := set.Lookup("x")
+	if !reflect.DeepEqual(got.Spec.Skills, yoursSkills) || got.Base != "/home/u/.toolbed" {
+		t.Fatalf("x = %+v, base %q", got.Spec.Skills, got.Base)
+	}
+	got, _ = set.Lookup("y")
+	if !reflect.DeepEqual(got.Spec.Skills, productSkills) || got.Base != "/home/u/.toolbed/layers" {
+		t.Fatalf("y = %+v, base %q", got.Spec.Skills, got.Base)
+	}
+}
+
 func TestSetHonorsConfigLayers(t *testing.T) {
 	t.Parallel()
 	home := t.TempDir()
