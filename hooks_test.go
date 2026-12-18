@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/trebi-ai/agent-toolbed/harness"
 )
 
 func TestSession(t *testing.T) {
@@ -39,7 +41,7 @@ func TestSessionFallback(t *testing.T) {
 	if len(rep.Lines) != 1 || rep.Lines[0] != "For a missing or changed tool, run `toolbed skills`." {
 		t.Fatalf("lines = %q", rep.Lines)
 	}
-	if got := readTestText(t, envFile); !strings.Contains(got, home.Bin()) {
+	if got := readTestText(t, envFile); !strings.Contains(got, harness.EnvLine(home.Bin())) {
 		t.Fatalf("env file = %q", got)
 	}
 }

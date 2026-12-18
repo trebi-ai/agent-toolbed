@@ -110,7 +110,7 @@ func TestDoctorJSON(t *testing.T) {
 	m.write(filepath.Join(m.home, "toolbed.yaml"), "version: 1\ntools:\n  himalaya:\n  jq:\n  sling:\n    state: ~/.sling\n  gh:\n    state: ~/.config/gh\n")
 	m.write(filepath.Join(m.user, ".sling", "env.yaml"), "x: 1\n")
 	m.write(filepath.Join(m.home, "managers", "broken.yaml"), "name: [\n")
-	b := m.open(Options{Logger: slog.New(slog.DiscardHandler)})
+	b := m.open(Options{Logger: slog.New(slog.DiscardHandler), Getenv: func(string) string { return "" }})
 	b.build = "1.0.0"
 	b.lock.WrittenBy = "toolbed 0.1.0"
 	rep, err := b.Doctor(t.Context(), DoctorOptions{})
