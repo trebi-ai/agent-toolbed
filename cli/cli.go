@@ -291,7 +291,7 @@ func (a *app) skillsCommand() *cli.Command {
 			&cli.StringFlag{Name: "setup", Usage: "write the pointer skills to this folder"},
 			&cli.StringFlag{Name: "export", Usage: "write the full skills to this folder"},
 		},
-		Commands: []*cli.Command{a.skillsLsCommand()},
+		Commands: []*cli.Command{a.skillsLsCommand(), a.skillsScanCommand()},
 		Action: func(_ context.Context, cmd *cli.Command) error {
 			return a.skillsDo(cmd)
 		},

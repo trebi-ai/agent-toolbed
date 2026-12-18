@@ -169,3 +169,38 @@ func TestMergeLoginCheck(t *testing.T) {
 		t.Fatalf("config =\n%s\nwant\n%s", text, want)
 	}
 }
+
+func TestLayerFileSkillsDir(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	prod := filepath.Join(dir, "product.yaml")
+	skills := filepath.Join(dir, "product-skills")
+	if err := os.WriteFile(prod, []byte("version: 1\ntools: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b, err := Open(t.Context(), Options{Home: t.TempDir(), Layers: []LayerFile{{
+		Name: LayerProduct, Label: "Product", Path: prod, SkillsDir: skills,
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, l := range b.products {
+		if l.Name != LayerProduct || l.Path != absPath(prod) {
+			continue
+		}
+		found = true
+		if l.SkillsDir != absPath(skills) || l.Label != "Product" {
+			t.Fatalf("product layer = %+v, want SkillsDir %q", l, absPath(skills))
+		}
+	}
+	if !found {
+		t.Fatal("the product layer did not reach the bed")
+	}
+	for _, l := range b.allLayers() {
+		if l.Name == LayerProduct && l.SkillsDir == absPath(skills) {
+			return
+		}
+	}
+	t.Fatal("SkillsDir is not in the merged layers")
+}

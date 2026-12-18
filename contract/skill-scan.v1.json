@@ -1,0 +1,73 @@
+{
+  "folders": [
+    {
+      "path": "/Users/u/.claude/skills",
+      "readers": [
+        "claude",
+        "opencode",
+        "omp"
+      ],
+      "own": "claude",
+      "vendor": [
+        "synced",
+        ".trash"
+      ]
+    }
+  ],
+  "groups": [
+    {
+      "name": "docs",
+      "kind": "same",
+      "entries": [
+        {
+          "path": "/Users/u/.claude/skills/docs",
+          "folder": "/Users/u/.claude/skills",
+          "harnesses": [
+            "claude",
+            "opencode",
+            "omp"
+          ],
+          "kind": "folder",
+          "real": "/Users/u/.claude/skills/docs",
+          "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "name": "docs",
+          "pointer": "sling",
+          "files": 2,
+          "bytes": 1234,
+          "mod_time": "2026-12-18T00:00:00Z"
+        },
+        {
+          "path": "/Users/u/.agents/skills/docs",
+          "folder": "/Users/u/.agents/skills",
+          "harnesses": [
+            "codex",
+            "omp"
+          ],
+          "kind": "link",
+          "target": "../../.claude/skills/docs",
+          "real": "/Users/u/.claude/skills/docs",
+          "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "name": "docs",
+          "mod_time": "2026-12-18T00:00:00Z"
+        }
+      ],
+      "hashes": [
+        "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "harnesses": [
+        "claude",
+        "codex",
+        "opencode",
+        "omp"
+      ],
+      "twice": [
+        "opencode"
+      ],
+      "pointer": "sling",
+      "note": "one note"
+    }
+  ],
+  "counts": {
+    "same": 1
+  }
+}

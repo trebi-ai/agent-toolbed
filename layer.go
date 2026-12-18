@@ -16,15 +16,19 @@ type LayerFile struct {
 	Name  LayerName
 	Label string
 	Path  string
+	// SkillsDir is the folder where the product keeps its skills. Empty
+	// is none.
+	SkillsDir string
 }
 
 // Layer is the tools of one layer.
 type Layer struct {
-	Name   LayerName
-	Label  string
-	Path   string
-	Parent string
-	Tools  map[string]ToolSpec
+	Name      LayerName
+	Label     string
+	Path      string
+	Parent    string
+	SkillsDir string
+	Tools     map[string]ToolSpec
 }
 
 // Declared is one tool of the merged layers. Layer is the layer that wins.

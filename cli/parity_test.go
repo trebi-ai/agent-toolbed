@@ -51,6 +51,7 @@ var commandMethods = map[string]string{
 	"token":          "Logins().Token",
 	"login":          "Logins().Login",
 	"skills ls":      "SkillList",
+	"skills scan":    "ScanSkills",
 	"which skill":    "WhichSkill",
 	"which mcp":      "WhichMCP",
 	"diff":           "SkillDiff",

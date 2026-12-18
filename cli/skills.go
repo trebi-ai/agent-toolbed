@@ -22,6 +22,7 @@ func (a *app) skillsLsCommand() *cli.Command {
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "harness", Usage: "show the skills of one harness"},
 			&cli.BoolFlag{Name: "project", Usage: "add the skills of the repository of the work folder"},
+			&cli.BoolFlag{Name: "all", Usage: "also show the skill entries that toolbed does not manage"},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			if err := args(cmd, 0, "no arguments"); err != nil {
@@ -43,6 +44,12 @@ func (a *app) skillsLsCommand() *cli.Command {
 			if err != nil {
 				return err
 			}
+			if cmd.Bool("all") {
+				rows, err = a.allSkillRows(ctx, b, rows, cmd.Bool("project"))
+				if err != nil {
+					return err
+				}
+			}
 			p := a.out(cmd)
 			if p.json {
 				return p.JSON(rows)
@@ -50,6 +57,112 @@ func (a *app) skillsLsCommand() *cli.Command {
 			return a.printSkillRows(ctx, b, p, rows)
 		},
 	}
+}
+
+func (a *app) skillsScanCommand() *cli.Command {
+	return &cli.Command{
+		Name:      "scan",
+		Usage:     "Group the skills that the harness folders hold; change nothing",
+		ArgsUsage: "[--project]",
+		Flags: []cli.Flag{
+			&cli.BoolFlag{Name: "project", Usage: "add the skills of the repository of the work folder"},
+		},
+		Action: func(ctx context.Context, cmd *cli.Command) error {
+			if err := args(cmd, 0, "no arguments"); err != nil {
+				return err
+			}
+			b, err := a.open(ctx, cmd, false)
+			if err != nil {
+				return err
+			}
+			scan, err := b.ScanSkills(ctx, toolbed.ScanOptions{Project: cmd.Bool("project")})
+			if err != nil {
+				return err
+			}
+			p := a.out(cmd)
+			if p.json {
+				return p.JSON(scan)
+			}
+			return a.printSkillScan(p, scan)
+		},
+	}
+}
+
+// printSkillScan writes one line for each group kind, then the hint.
+func (a *app) printSkillScan(p printer, scan toolbed.SkillScan) error {
+	importable := false
+	for _, kind := range toolbed.SkillGroupKinds() {
+		n := scan.Counts[kind]
+		if n == 0 {
+			continue
+		}
+		if kind != toolbed.GroupVendor && kind != toolbed.GroupManaged {
+			importable = true
+		}
+		names := firstGroupNames(scan.Groups, kind, 4)
+		if err := p.Line("%-11s %3d  %s", kind, n, strings.Join(names, ", ")); err != nil {
+			return err
+		}
+	}
+	if importable {
+		return p.Line("Run: %s import --from harnesses", a.opts.Name)
+	}
+	return nil
+}
+
+// firstGroupNames gives up to n names of groups of kind, else a count.
+func firstGroupNames(groups []toolbed.SkillGroup, kind toolbed.SkillGroupKind, n int) []string {
+	var names []string
+	for _, g := range groups {
+		if g.Kind == kind && len(names) < n {
+			names = append(names, g.Name)
+		}
+	}
+	var count int
+	for _, g := range groups {
+		if g.Kind == kind {
+			count++
+		}
+	}
+	if count > len(names) {
+		names = append(names, fmt.Sprintf("and %d more", count-len(names)))
+	}
+	return names
+}
+
+// allSkillRows adds the scan groups that toolbed does not manage.
+func (a *app) allSkillRows(ctx context.Context, b *toolbed.Bed, rows []toolbed.SkillRow, project bool) ([]toolbed.SkillRow, error) {
+	scan, err := b.ScanSkills(ctx, toolbed.ScanOptions{Project: project})
+	if err != nil {
+		return nil, err
+	}
+	declared := map[string]bool{}
+	for _, r := range rows {
+		declared[r.Name] = true
+	}
+	for _, g := range scan.Groups {
+		if g.Kind == toolbed.GroupManaged || declared[g.Name] {
+			continue
+		}
+		row := toolbed.SkillRow{
+			Name:      g.Name,
+			Source:    "",
+			Harnesses: slices.Clone(g.Harnesses),
+			Placed:    map[harness.ID]bool{},
+			Status:    toolbed.SkillStatus(g.Kind),
+		}
+		if len(g.Entries) > 0 {
+			row.Path = g.Entries[0].Real
+		}
+		rows = append(rows, row)
+	}
+	slices.SortFunc(rows, func(x, y toolbed.SkillRow) int {
+		if c := strings.Compare(x.Name, y.Name); c != 0 {
+			return c
+		}
+		return strings.Compare(x.Tool, y.Tool)
+	})
+	return rows, nil
 }
 
 func (a *app) printSkillRows(ctx context.Context, b *toolbed.Bed, p printer, rows []toolbed.SkillRow) error {

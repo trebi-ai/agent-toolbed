@@ -1,0 +1,188 @@
+{
+  "folders": [
+    {
+      "path": "$TMP/user/.claude/skills",
+      "readers": [
+        "claude"
+      ],
+      "own": "claude",
+      "vendor": [
+        "synced",
+        ".trash"
+      ]
+    },
+    {
+      "path": "$TMP/user/.codex/skills",
+      "readers": [
+        "codex"
+      ],
+      "own": "codex",
+      "vendor": [
+        ".system"
+      ]
+    },
+    {
+      "path": "$TMP/user/.agents/skills",
+      "readers": [
+        "codex"
+      ]
+    },
+    {
+      "path": "$TMP/user/.grok/skills",
+      "readers": [
+        "grok"
+      ],
+      "own": "grok"
+    }
+  ],
+  "groups": [
+    {
+      "name": "conflict",
+      "kind": "conflict",
+      "entries": [
+        {
+          "path": "$TMP/user/.claude/skills/conflict",
+          "folder": "$TMP/user/.claude/skills",
+          "harnesses": [
+            "claude"
+          ],
+          "kind": "folder",
+          "real": "$TMP/user/.claude/skills/conflict",
+          "hash": "sha256:57c26e405ee9a655132a3484125c719219e135bd7266761e9330466ec154aa1a",
+          "files": 1,
+          "bytes": 6,
+          "mod_time": "2026-12-18T00:00:00Z"
+        },
+        {
+          "path": "$TMP/user/.codex/skills/conflict",
+          "folder": "$TMP/user/.codex/skills",
+          "harnesses": [
+            "codex"
+          ],
+          "kind": "folder",
+          "real": "$TMP/user/.codex/skills/conflict",
+          "hash": "sha256:9423ff55e31673c90b03e0eab8cb41a64984d24f390119a9923748b41f25581e",
+          "files": 1,
+          "bytes": 6,
+          "mod_time": "2026-12-18T00:00:00Z"
+        }
+      ],
+      "hashes": [
+        "sha256:57c26e405ee9a655132a3484125c719219e135bd7266761e9330466ec154aa1a",
+        "sha256:9423ff55e31673c90b03e0eab8cb41a64984d24f390119a9923748b41f25581e"
+      ],
+      "harnesses": [
+        "claude",
+        "codex"
+      ]
+    },
+    {
+      "name": "empty",
+      "kind": "not_skill",
+      "entries": [
+        {
+          "path": "$TMP/user/.claude/skills/empty",
+          "folder": "$TMP/user/.claude/skills",
+          "harnesses": [
+            "claude"
+          ],
+          "kind": "not_skill",
+          "real": "$TMP/user/.claude/skills/empty",
+          "mod_time": "2026-12-18T00:00:00Z"
+        }
+      ],
+      "harnesses": [
+        "claude"
+      ]
+    },
+    {
+      "name": "shared",
+      "kind": "same",
+      "entries": [
+        {
+          "path": "$TMP/user/.agents/skills/shared",
+          "folder": "$TMP/user/.agents/skills",
+          "harnesses": [
+            "codex"
+          ],
+          "kind": "folder",
+          "real": "$TMP/user/.agents/skills/shared",
+          "hash": "sha256:4df09c90982982ca31b70bf590fca2d89c5606557109776402ed8990e4f8d649",
+          "files": 1,
+          "bytes": 9,
+          "mod_time": "2026-12-18T00:00:00Z"
+        },
+        {
+          "path": "$TMP/user/.claude/skills/shared",
+          "folder": "$TMP/user/.claude/skills",
+          "harnesses": [
+            "claude"
+          ],
+          "kind": "folder",
+          "real": "$TMP/user/.claude/skills/shared",
+          "hash": "sha256:4df09c90982982ca31b70bf590fca2d89c5606557109776402ed8990e4f8d649",
+          "files": 1,
+          "bytes": 9,
+          "mod_time": "2026-12-18T00:00:00Z"
+        }
+      ],
+      "hashes": [
+        "sha256:4df09c90982982ca31b70bf590fca2d89c5606557109776402ed8990e4f8d649"
+      ],
+      "harnesses": [
+        "claude",
+        "codex"
+      ]
+    },
+    {
+      "name": "solo",
+      "kind": "one_harness",
+      "entries": [
+        {
+          "path": "$TMP/user/.grok/skills/solo",
+          "folder": "$TMP/user/.grok/skills",
+          "harnesses": [
+            "grok"
+          ],
+          "kind": "folder",
+          "real": "$TMP/user/.grok/skills/solo",
+          "hash": "sha256:1703c1c51b2741b7704b9ef174a4ebb5de004b15961c14d822b3d77c3b06c39d",
+          "files": 1,
+          "bytes": 7,
+          "mod_time": "2026-12-18T00:00:00Z"
+        }
+      ],
+      "hashes": [
+        "sha256:1703c1c51b2741b7704b9ef174a4ebb5de004b15961c14d822b3d77c3b06c39d"
+      ],
+      "harnesses": [
+        "grok"
+      ]
+    },
+    {
+      "name": "synced",
+      "kind": "vendor",
+      "entries": [
+        {
+          "path": "$TMP/user/.claude/skills/synced",
+          "folder": "$TMP/user/.claude/skills",
+          "harnesses": [
+            "claude"
+          ],
+          "kind": "vendor",
+          "mod_time": "2026-12-18T00:00:00Z"
+        }
+      ],
+      "harnesses": [
+        "claude"
+      ]
+    }
+  ],
+  "counts": {
+    "conflict": 1,
+    "not_skill": 1,
+    "one_harness": 1,
+    "same": 1,
+    "vendor": 1
+  }
+}

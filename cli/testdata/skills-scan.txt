@@ -1,0 +1,6 @@
+same          1  shared
+conflict      1  conflict
+one_harness   1  solo
+not_skill     1  empty
+vendor        1  synced
+Run: toolbed import --from harnesses

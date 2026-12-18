@@ -1,0 +1,32 @@
+# action	folder	name	detail
+install	claude
+install	codex
+install	opencode
+install	omp
+install	grok
+install	cursor
+folder	.claude/skills	shared	same body
+folder	.agents/skills	shared	same body
+folder	.claude/skills	stash	same body
+folder	.agents/skills	stash	same body
+folder	.claude/skills	conflict	version one
+folder	.agents/skills	conflict	version two
+folder	.codex/skills	conflict	version three
+folder	.agents/skills	stubbed	stub body
+stub	.claude/skills	stubbed	.agents/skills/stubbed/SKILL.md
+folder	.agents/skills	linked	link body
+link	.claude/skills	linked	../../.agents/skills/linked
+folder	.grok/skills	solo	solo body
+folder	proj/skills	looked	link body
+link	.grok/skills	looked	../../proj/skills/looked
+empty	.claude/skills	empty
+link	.codex/skills	gone	missing-target
+vendor	.claude/skills	synced
+vendor	.claude/skills	.trash
+vendor	.codex/skills	.system
+vendoronly	.cursor/skills-cursor
+folder	.store/skills	held	held body
+link	.claude/skills	held	../../.store/skills/held
+placed	.claude/skills	held
+folder	product-skills/made	made	product body
+link	.claude/skills	made	../../product-skills/made

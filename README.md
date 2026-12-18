@@ -125,6 +125,8 @@ tools:
 
 `sync` places each skill in the smallest set of skill folders of the installed harnesses and records each link in `cache/placed.json`. A variant (`for:`) goes into a folder that only its harness reads, and an entry of the user always wins. Use `skills --setup` for the pointer form; toolbed never uses `--export` at sync.
 
+`toolbed skills scan [--project]` reads each skill folder of each installed harness and changes no file. It follows links and one-line stubs, hashes the content, finds pointer skills, and groups each name as `same`, `conflict`, `one_harness`, `product`, `broken`, `not_skill`, `vendor`, or `managed`. `--json` gives the `SkillScan` shape. `toolbed skills ls --all` adds the groups that toolbed does not manage.
+
 A repository can ask for skills in `.toolbed.yaml`. `sync` asks once before it links a repository skill, records the consent in `trust.json`, and writes the marked block to `.git/info/exclude` so the links stay out of `git status`. `toolbed trust` trusts the repository without a question, and `toolbed trust --revoke` removes the trust.
 
 ```text
@@ -418,6 +420,7 @@ Each command takes `--json`, `--yes`, and `--config PATH`. Each command that wri
 | `add <set file or URL>` | Shows the set, asks one time, unpacks it under `sets/`, adds one include, merges the lock, and runs a sync. | `--name NAME` `--dry-run` |
 | `remove set:<name>` | Removes the include, the set folder after a backup, the skill links, and the tool lock entries. Never uninstalls a copy or deletes a login. | |
 | `skills [ref]` | Prints the skill for agents. `--setup` writes pointer skills and `--export` writes the full text. | `--setup DIR` `--export DIR` |
+| `skills scan` | Groups the skill entries of the installed harness folders without changing a file. | `--project` |
 | `version` | Prints the build. | |
 
 Planned: `audit` and `export container`.

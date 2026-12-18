@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"encoding/json"
 	"flag"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	toolbed "github.com/trebi-ai/agent-toolbed"
 	"github.com/trebi-ai/agent-toolbed/harness"
@@ -124,6 +126,76 @@ func TestWhichSkill(t *testing.T) {
 	}
 }
 
+func TestSkillsScanText(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	scanFixture(t, m)
+	code, out, errOut := m.run("skills", "scan")
+	if code != 0 {
+		t.Fatalf("code %d: %s", code, errOut)
+	}
+	golden(t, filepath.Join("testdata", "skills-scan.txt"), []byte(out), *updateSkills)
+	if !strings.Contains(out, "Run: toolbed import --from harnesses") {
+		t.Fatalf("no import hint in %q", out)
+	}
+}
+
+func TestSkillsScanJSON(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	scanFixture(t, m)
+	code, out, errOut := m.run("skills", "scan", "--json")
+	if code != 0 {
+		t.Fatalf("code %d: %s", code, errOut)
+	}
+	golden(t, filepath.Join("testdata", "skills-scan.json"), []byte(out), *updateSkills)
+}
+
+func TestSkillsLsAll(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	user := m.env["HOME"]
+	home := filepath.Join(m.root, "home")
+	writeTestFile(t, filepath.Join(home, "toolbed.yaml"),
+		"version: 1\ntools:\n  report-style:\n    skills: own\n")
+	writeTestFile(t, filepath.Join(user, ".claude", "skills", "report-style", "SKILL.md"), "# Report\n")
+	writeTestFile(t, filepath.Join(user, ".claude", "skills", "loose", "SKILL.md"), "# Loose\n")
+	code, out, errOut := m.run("skills", "ls", "--json")
+	if code != 0 {
+		t.Fatalf("ls: code %d, %s", code, errOut)
+	}
+	var plain []toolbed.SkillRow
+	if err := json.Unmarshal([]byte(out), &plain); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range plain {
+		if r.Name == "loose" {
+			t.Fatalf("skills ls listed an unmanaged entry: %+v", r)
+		}
+	}
+	code, out, errOut = m.run("skills", "ls", "--all", "--json")
+	if code != 0 {
+		t.Fatalf("ls --all: code %d, %s", code, errOut)
+	}
+	var all []toolbed.SkillRow
+	if err := json.Unmarshal([]byte(out), &all); err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int{}
+	for _, r := range all {
+		counts[r.Name]++
+		if r.Name == "loose" && (string(r.Status) != "one_harness" || len(r.Harnesses) != 1 ||
+			r.Harnesses[0] != harness.Claude) {
+			t.Fatalf("loose row = %+v", r)
+		}
+	}
+	if counts["report-style"] != 1 {
+		t.Fatalf("declared row count = %d, all = %+v", counts["report-style"], all)
+	}
+	if counts["loose"] != 1 {
+		t.Fatalf("loose row count = %d, all = %+v", counts["loose"], all)
+	}
+}
 func mkdirTest(t *testing.T, dir string) {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -147,5 +219,35 @@ func golden(t *testing.T, path string, got []byte, update bool) {
 	}
 	if string(got) != string(want) {
 		t.Fatalf("golden %s =\n%s\nwant\n%s", path, got, want)
+	}
+}
+
+func scanFixture(t *testing.T, m *machine) {
+	t.Helper()
+	user := m.env["HOME"]
+	fixed := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
+	mkdirTest(t, filepath.Join(user, ".claude"))
+	mkdirTest(t, filepath.Join(user, ".codex"))
+	mkdirTest(t, filepath.Join(user, ".grok"))
+	mkdirs := []struct{ folder, name, body string }{
+		{".claude/skills", "shared", "# Shared\n"},
+		{".agents/skills", "shared", "# Shared\n"},
+		{".claude/skills", "conflict", "# One\n"},
+		{".codex/skills", "conflict", "# Two\n"},
+		{".grok/skills", "solo", "# Solo\n"},
+		{".claude/skills", "synced", "# Vendor\n"},
+	}
+	for _, d := range mkdirs {
+		dir := filepath.Join(user, d.folder, d.name)
+		mkdirTest(t, dir)
+		writeTestFile(t, filepath.Join(dir, "SKILL.md"), d.body)
+		if err := os.Chtimes(dir, fixed, fixed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	empty := filepath.Join(user, ".claude", "skills", "empty")
+	mkdirTest(t, empty)
+	if err := os.Chtimes(empty, fixed, fixed); err != nil {
+		t.Fatal(err)
 	}
 }

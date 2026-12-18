@@ -1008,7 +1008,11 @@ func (b *Bed) loadProducts(files []LayerFile) error {
 		if err != nil {
 			return err
 		}
-		owner := Layer{Name: cmp.Or(f.Name, LayerProduct), Label: f.Label, Path: p, Tools: c.layerTools()}
+		skillsDir := ""
+		if f.SkillsDir != "" {
+			skillsDir = absPath(f.SkillsDir)
+		}
+		owner := Layer{Name: cmp.Or(f.Name, LayerProduct), Label: f.Label, Path: p, SkillsDir: skillsDir, Tools: c.layerTools()}
 		b.products = append(b.products, owner)
 		seen := map[string]bool{p: true}
 		b.products = append(b.products, b.loadIncludes(owner, c, seen, 0)...)
