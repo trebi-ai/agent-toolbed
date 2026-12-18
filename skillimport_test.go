@@ -833,3 +833,36 @@ func treeState(t *testing.T, root string) map[string]string {
 	}
 	return out
 }
+
+func TestImportExternalFileLink(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	makeHarnesses(t, root, harness.Claude)
+	external := filepath.Join(t.TempDir(), "SKILL.md")
+	if err := os.WriteFile(external, []byte("# Linked\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, ".claude", "skills", "linked")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	makeLinkAt(t, external, filepath.Join(dir, "SKILL.md"))
+	b := openImportBed(t, root, "", yesAsker{}, nil)
+	rep, err := b.ImportSkills(t.Context(), ImportSkillsOptions{Select: []string{"linked"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Steps) != 1 || rep.Steps[0].Action != ImportOwn {
+		t.Fatalf("steps = %+v", rep.Steps)
+	}
+	stored := filepath.Join(root, "toolbed", "skills", "linked", "SKILL.md")
+	if st, err := os.Lstat(stored); err != nil || !st.Mode().IsRegular() {
+		t.Fatalf("stored SKILL.md is not a regular file: %v %v", st, err)
+	}
+	if got := readFile(t, stored); got != "# Linked\n" {
+		t.Fatalf("stored copy = %q", got)
+	}
+	if target := readLink(t, filepath.Join(dir)); target != filepath.Join(root, "toolbed", "skills", "linked") {
+		t.Fatalf("placed link = %q", target)
+	}
+}

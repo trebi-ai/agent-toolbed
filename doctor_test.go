@@ -304,3 +304,23 @@ func TestDoctorUnmanagedFast(t *testing.T) {
 		t.Fatalf("no unmanaged count note: %+v", rep.Findings)
 	}
 }
+
+func TestDoctorSkillOnlyLock(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	installHarnesses(t, m, harness.Claude)
+	writeStoreSkill(t, m, "notes", "# Notes\n")
+	m.write(filepath.Join(m.home, "toolbed.yaml"), "version: 1\ntools:\n  notes:\n    skills: own\n")
+	if _, err := m.open(Options{}).Sync(t.Context(), SyncOptions{Parts: []Part{PartSkills}}); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := m.open(Options{}).Doctor(t.Context(), DoctorOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range rep.Findings {
+		if f.Area == "lock" && f.Subject == "notes" && f.Level == LevelProblem {
+			t.Fatalf("skill-only lock finding = %+v", f)
+		}
+	}
+}

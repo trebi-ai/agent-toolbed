@@ -408,7 +408,11 @@ func (p *Placer) planRemove(s Scope, planned, removed, edited map[string]bool, p
 func (p *Placer) targets(w SkillWant) []ID {
 	var out []ID
 	for _, id := range p.installed {
-		if len(w.Harnesses) > 0 && !slices.Contains(w.Harnesses, id) {
+		if len(w.Harnesses) > 0 {
+			if !slices.Contains(w.Harnesses, id) {
+				continue
+			}
+		} else if !p.facts.HasSkillFolder(id) {
 			continue
 		}
 		out = append(out, id)

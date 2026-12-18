@@ -396,7 +396,7 @@ func (b *Bed) checkLockMCPOnly(d Declared, e LockEntry, ok bool,
 	lockFix func(...Platform) func(context.Context) error) ([]Finding, bool) {
 	f := Finding{Subject: d.Name, Level: LevelProblem, Fix: b.name + " lock " + d.Name}
 	switch {
-	case !ok || (e.Version == "" && e.MCP == nil):
+	case !ok || (e.Version == "" && e.MCP == nil && len(e.Skills) == 0):
 		f.Text = "no lock entry"
 		return []Finding{f.WithFix(lockFix())}, false
 	case !mcpspecEqual(e.MCP, d.Spec.MCP):

@@ -95,6 +95,20 @@ func (f Facts) InstalledIDs() []ID {
 // knows, as absolute paths, one entry for each path.
 func (f Facts) SkillFolders() []SkillFolder { return f.skillFolders("", false) }
 
+// HasSkillFolder reports whether id reads a skill folder that toolbed can
+// write.
+func (f Facts) HasSkillFolder(id ID) bool {
+	for _, folder := range f.SkillFolders() {
+		if folder.VendorOnly {
+			continue
+		}
+		if slices.Contains(folder.Readers, id) {
+			return true
+		}
+	}
+	return false
+}
+
 // ProjectSkillFolders gives the project skill folders below root, as absolute
 // paths, one entry for each path.
 func (f Facts) ProjectSkillFolders(root string) []SkillFolder { return f.skillFolders(root, true) }

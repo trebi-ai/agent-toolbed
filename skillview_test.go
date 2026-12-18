@@ -424,3 +424,35 @@ func hasSkillNote(rep Report, subject, text string) bool {
 	}
 	return false
 }
+
+func TestSkillListSkipsHarnessesWithoutSkillFolder(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	installHarnesses(t, m, harness.Claude, harness.Cursor)
+	writeStoreSkill(t, m, "report", "# Report\n")
+	m.write(filepath.Join(m.home, "toolbed.yaml"), "version: 1\ntools:\n  report:\n    skills: own\n")
+	b := m.open(Options{})
+	rep, err := b.Sync(t.Context(), SyncOptions{Parts: []Part{PartSkills}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range rep.SkillNotes {
+		if n.Kind == harness.NoteNoCover && slices.Contains(n.Harnesses, harness.Cursor) {
+			t.Fatalf("cursor skill note = %+v", n)
+		}
+	}
+	rows, err := b.SkillList(t.Context(), SkillListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.Name != "report" {
+			continue
+		}
+		if !slices.Equal(row.Harnesses, []harness.ID{harness.Claude}) || row.Status != SkillPlaced || !row.Placed[harness.Claude] || len(row.Placed) != 1 {
+			t.Fatalf("report row = %+v", row)
+		}
+		return
+	}
+	t.Fatal("report row missing")
+}

@@ -1032,7 +1032,7 @@ func (b *Bed) writeImportedSkills(plans []*skillImportPlan) (bool, bool, error) 
 			if c.dir == "" || c.name == "" {
 				continue
 			}
-			if err := store.Replace(c.name, c.dir); err != nil {
+			if err := store.replaceLocal(c.name, c.dir); err != nil {
 				return cfgChanged, lockChanged, err
 			}
 		}

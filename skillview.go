@@ -737,7 +737,11 @@ func (v *skillView) status(row SkillRow, info skillDeclInfo, clash bool, user ma
 func (v *skillView) targets(spec *SkillSpec, only harness.ID) []harness.ID {
 	out := []harness.ID{}
 	for _, id := range v.installed {
-		if len(spec.Harnesses) > 0 && !slices.Contains(spec.Harnesses, id) {
+		if len(spec.Harnesses) > 0 {
+			if !slices.Contains(spec.Harnesses, id) {
+				continue
+			}
+		} else if !v.facts.HasSkillFolder(id) {
 			continue
 		}
 		if only != "" && id != only {

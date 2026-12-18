@@ -100,6 +100,16 @@ func (s SkillStore) Names() ([]string, error) {
 // Replace copies src into the store under name. The old copy stays when
 // the copy fails.
 func (s SkillStore) Replace(name, src string) error {
+	return s.replace(name, src, false)
+}
+
+// replaceLocal copies a skill from a local harness folder. A symlink to a
+// file outside that folder is copied as a regular file.
+func (s SkillStore) replaceLocal(name, src string) error {
+	return s.replace(name, src, true)
+}
+
+func (s SkillStore) replace(name, src string, allowExternal bool) error {
 	if err := checkSkillName(name); err != nil {
 		return err
 	}
@@ -113,7 +123,7 @@ func (s SkillStore) Replace(name, src string) error {
 	if err != nil {
 		return fmt.Errorf("make a copy of %s: %w", src, err)
 	}
-	if err := copySkillTree(src, tmp); err != nil {
+	if err := copySkillTree(src, tmp, allowExternal); err != nil {
 		_ = os.RemoveAll(tmp) // the copy error wins
 		return err
 	}
@@ -497,7 +507,7 @@ func replaceDir(dest, tmp string) error {
 	return nil
 }
 
-func copySkillTree(src, dst string) error {
+func copySkillTree(src, dst string, allowExternal bool) error {
 	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return fmt.Errorf("copy %s: %w", p, err)
@@ -521,7 +531,28 @@ func copySkillTree(src, dst string) error {
 				return fmt.Errorf("copy %s: %w", p, err)
 			}
 			if err := checkLinkInside(src, p, link); err != nil {
-				return err
+				if !allowExternal {
+					return err
+				}
+				targetPath := link
+				if !filepath.IsAbs(targetPath) {
+					targetPath = filepath.Join(filepath.Dir(p), targetPath)
+				}
+				tfi, starErr := os.Stat(targetPath)
+				if starErr != nil {
+					return fmt.Errorf("copy %s: %w", p, starErr)
+				}
+				if !tfi.Mode().IsRegular() {
+					return err
+				}
+				mode := os.FileMode(0o600)
+				if tfi.Mode().Perm()&0o111 != 0 {
+					mode = 0o700
+				}
+				if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+					return fmt.Errorf("copy %s: %w", p, err)
+				}
+				return copySkillFile(p, target, mode)
 			}
 			if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 				return fmt.Errorf("copy %s: %w", p, err)
