@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/trebi-ai/agent-toolbed/harness"
+	"github.com/trebi-ai/agent-toolbed/internal/filelock"
 	"github.com/trebi-ai/agent-toolbed/internal/mise"
 	"github.com/trebi-ai/agent-toolbed/manager"
 )
@@ -134,11 +135,11 @@ func (b *Bed) Sync(ctx context.Context, o SyncOptions) (SyncReport, error) {
 		if err := b.writable(); err != nil {
 			return SyncReport{}, err
 		}
-		unlock, err := lockWrites(ctx, filepath.Join(b.home.Cache(), "install.lock"))
+		l, err := filelock.Acquire(ctx, filepath.Join(b.home.Cache(), "install.lock"))
 		if err != nil {
 			return SyncReport{}, err
 		}
-		defer unlock()
+		defer func() { _ = l.Release() }() // the sync is done
 	}
 	return b.sync(ctx, o)
 }

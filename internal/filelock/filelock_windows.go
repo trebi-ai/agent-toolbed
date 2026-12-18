@@ -1,6 +1,6 @@
 //go:build windows
 
-package toolbed
+package filelock
 
 import (
 	"errors"

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/trebi-ai/agent-toolbed/internal/filelock"
 	"github.com/trebi-ai/agent-toolbed/internal/mise"
 	"github.com/trebi-ai/agent-toolbed/manager"
 )
@@ -107,15 +108,17 @@ func (b *Bed) beginWrite(ctx context.Context) (func(), error) {
 	if err := b.writable(); err != nil {
 		return nil, err
 	}
-	unlock, err := lockWrites(ctx, filepath.Join(b.home.Cache(), "write.lock"))
+	l, err := filelock.Acquire(ctx, filepath.Join(b.home.Cache(), "write.lock"))
 	if err != nil {
 		return nil, err
 	}
 	if err := b.reload(); err != nil {
-		unlock()
+		_ = l.Release() // the reload error wins
 		return nil, err
 	}
-	return unlock, nil
+	return func() {
+		_ = l.Release() // nothing to report after the change
+	}, nil
 }
 
 // FindSource finds an exact source for a package of this machine: the

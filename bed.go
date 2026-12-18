@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/trebi-ai/agent-toolbed/harness"
+	"github.com/trebi-ai/agent-toolbed/internal/filelock"
 	"github.com/trebi-ai/agent-toolbed/manager"
 )
 
@@ -295,21 +296,24 @@ func (b *Bed) Facts() harness.Facts {
 // record and releases the lock. A dry run gives a save function that only
 // releases the lock.
 func (b *Bed) Placed(ctx context.Context) (*harness.Placed, func() error, error) {
-	unlock, err := lockWrites(ctx, filepath.Join(b.home.Cache(), "write.lock"))
+	l, err := filelock.Acquire(ctx, filepath.Join(b.home.Cache(), "write.lock"))
 	if err != nil {
 		return nil, nil, err
 	}
 	p, err := harness.LoadPlaced(b.home.Placed())
 	if err != nil {
-		unlock()
+		_ = l.Release() // the load error wins
 		return nil, nil, err
 	}
 	if b.dryRun {
-		return p, func() error { unlock(); return nil }, nil
+		return p, func() error {
+			_ = l.Release() // a dry run changes nothing
+			return nil
+		}, nil
 	}
 	return p, func() error {
 		saveErr := p.Save()
-		unlock()
+		_ = l.Release() // nothing to report after the save
 		return saveErr
 	}, nil
 }

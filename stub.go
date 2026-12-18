@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/trebi-ai/agent-toolbed/internal/filelock"
 )
 
 // StubOutcome is the result of a stub call. Path is the program to run.
@@ -25,11 +27,11 @@ const ExitNotFound = 127
 // and gives the program to run. It holds the install lock, so two calls
 // install once.
 func (b *Bed) RunStub(ctx context.Context, command string) (StubOutcome, error) {
-	unlock, err := lockWrites(ctx, filepath.Join(b.home.Cache(), "install.lock"))
+	l, err := filelock.Acquire(ctx, filepath.Join(b.home.Cache(), "install.lock"))
 	if err != nil {
 		return StubOutcome{}, err
 	}
-	defer unlock()
+	defer func() { _ = l.Release() }() // the stub call is done
 	bin := NewBin(b.home.Bin(), b.self)
 	if t, ok := bin.target(command); ok {
 		return StubOutcome{Path: t}, nil

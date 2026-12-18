@@ -54,3 +54,17 @@ func TestHomeSkills(t *testing.T) {
 		t.Fatalf("mode = %v, want 0700", st.Mode().Perm())
 	}
 }
+
+func TestHomePaths(t *testing.T) {
+	t.Parallel()
+	h := NewHome(filepath.Join(t.TempDir(), ".toolbed"))
+	if got, want := h.MCPAuth(), filepath.Join(h.Dir(), "mcpauth"); got != want {
+		t.Fatalf("MCPAuth = %q, want %q", got, want)
+	}
+	if err := h.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(h.MCPAuth()); !os.IsNotExist(err) {
+		t.Fatalf("Ensure made %s: %v", h.MCPAuth(), err)
+	}
+}

@@ -42,6 +42,9 @@ func (h Home) Bin() string      { return filepath.Join(h.dir, "bin") }
 func (h Home) Backups() string  { return filepath.Join(h.dir, "backups") }
 func (h Home) Cache() string    { return filepath.Join(h.dir, "cache") }
 
+// MCPAuth is the folder of the login store for MCP servers.
+func (h Home) MCPAuth() string { return filepath.Join(h.dir, "mcpauth") }
+
 // Placed is the record of the entries that the tool writes outside the home.
 func (h Home) Placed() string { return filepath.Join(h.dir, "cache", "placed.json") }
 

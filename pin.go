@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/trebi-ai/agent-toolbed/internal/filelock"
 	"github.com/trebi-ai/agent-toolbed/internal/mise"
 )
 
@@ -129,11 +130,11 @@ func (b *Bed) pinKeep(ctx context.Context, e LockEntry, res *PinResult, st *mach
 	if dry {
 		return nil
 	}
-	unlock, err := lockWrites(ctx, filepath.Join(b.home.Cache(), "install.lock"))
+	l, err := filelock.Acquire(ctx, filepath.Join(b.home.Cache(), "install.lock"))
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	defer func() { _ = l.Release() }() // the install is done
 	m, err := b.mise(ctx, true)
 	if err != nil {
 		return err
