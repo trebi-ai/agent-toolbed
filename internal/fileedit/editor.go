@@ -104,13 +104,24 @@ func (e *Editor) backup(path string, old []byte) (string, error) {
 		}
 	}
 	if rel == "" {
-		rel = filepath.Join("root", strings.TrimLeft(filepath.ToSlash(filepath.Clean(path)), "/:"))
+		p := filepath.ToSlash(filepath.Clean(path))
+		vol := filepath.VolumeName(path)
+		if vol != "" {
+			p = strings.TrimPrefix(p, filepath.ToSlash(vol))
+			rel = filepath.Join("root", strings.Trim(filepath.ToSlash(vol), `/\:`), strings.TrimLeft(p, "/:"))
+		} else {
+			rel = filepath.Join("root", strings.TrimLeft(p, "/:"))
+		}
 	}
 	base := filepath.Join(e.backups, e.now().Format(BackupStamp), rel)
 	dst := base
 	for i := 1; ; i++ {
-		if _, err := os.Lstat(dst); errors.Is(err, fs.ErrNotExist) {
+		_, err := os.Lstat(dst)
+		if errors.Is(err, fs.ErrNotExist) {
 			break
+		}
+		if err != nil {
+			return "", fmt.Errorf("backup %s: %w", dst, err)
 		}
 		dst = fmt.Sprintf("%s.%d", base, i)
 	}

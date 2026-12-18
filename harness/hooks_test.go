@@ -111,7 +111,8 @@ func TestClaudeNewFile(t *testing.T) {
 func TestCodexBlock(t *testing.T) {
 	t.Parallel()
 	home := setupFile(t, "config.in.toml", ".codex/config.toml")
-	env := map[string]string{"PATH": "/usr/bin:/bin"}
+	sep := string(os.PathListSeparator)
+	env := map[string]string{"PATH": strings.Join([]string{"/usr/bin", "/bin"}, sep)}
 	h := testHooks(home, env, HookOptions{Self: []string{"/opt/x/toolbed"}, Bin: "/h/.toolbed/bin", Tested: map[ID]bool{Codex: false}})
 	dir := filepath.Join(home, ".codex")
 	p := filepath.Join(dir, "config.toml")
@@ -121,8 +122,9 @@ func TestCodexBlock(t *testing.T) {
 		t.Fatalf("Add = %+v, %v", sts, err)
 	}
 	after, _ := os.ReadFile(p)
+	wantPath := strings.Join([]string{"/usr/bin", "/bin", "/h/.toolbed/bin"}, sep)
 	want := string(before) + (fileedit.Block{}).Begin() + " managed; remove with `toolbed hook remove`\n" +
-		"[shell_environment_policy.set]\nPATH = '/usr/bin:/bin:/h/.toolbed/bin'\n" + (fileedit.Block{}).End() + "\n"
+		"[shell_environment_policy.set]\nPATH = '" + wantPath + "'\n" + (fileedit.Block{}).End() + "\n"
 	if string(after) != want {
 		t.Fatalf("config =\n%s\nwant\n%s", after, want)
 	}
@@ -204,8 +206,10 @@ func TestShellFileRoundTrip(t *testing.T) {
 func TestHooksSelect(t *testing.T) {
 	t.Parallel()
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "pwsh"), []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"pwsh", "pwsh.exe"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	newHome := func() (string, map[string]string) {
 		home := t.TempDir()
