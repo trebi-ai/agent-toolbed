@@ -1,6 +1,6 @@
 # Import tools from session logs
 
-`import` reads the session logs of Claude Code and Codex, and finds the commands that your sessions ran. It maps each command to the package that gives it on this machine. It groups the sessions by the repository of the work folder. It never installs a tool. It adds names to the config and writes their lock entries.
+`import` reads the session logs of Claude Code, Codex, omp, and OpenCode, and finds the commands that your sessions ran. It maps each command to the package that gives it on this machine. It groups the sessions by the repository of the work folder. It never installs a tool. It adds names to the config and writes their lock entries.
 
 ## Recipe: import the Homebrew tools of the past 30 days
 
@@ -38,12 +38,12 @@ A project is the repository root of the work folder. A git worktree, and a folde
 
 - `--from brew,go,cargo,npm,uv`: the managers to read. The default is each manager of this machine.
 - `--used-since 30d`: the time window: `30d`, `2w`, `36h`, or a date such as `2026-11-01`. `--since` is the same flag.
-- `--used-by claude,codex,shell`: the logs to read. The default is all except `shell`. A shell history has no work folder and often no time, so its calls only add ad-hoc tools.
+- `--used-by claude,codex,omp,opencode,shell`: the logs to read. The default is all except `shell`. A shell history has no work folder and often no time, so its calls only add ad-hoc tools.
 - `--min-sessions N`: the fewest sessions for a tool, and for a project of a tool. The default is 3.
 - `--project-file`: write the project tools to the repository file of each repository. A folder that is not a repository gets the tool in `tools:`, and the result has a `skipped` entry.
 - `--select a,b`: the tools to import. A package name (`imagemagick`) or a command name (`magick`) works. Together with `--yes`, it writes.
 - `--yes` with no `--select`: import the default selection (yours and project).
-- `--log-root LABEL=KIND:PATH`: one more log folder or history file, for example the logs of another harness home. KIND is `claude`, `codex`, `bash`, `zsh`, or `fish`.
+- `--log-root LABEL=KIND:PATH`: one more log root or history file, for example the logs of another harness home. KIND is `claude`, `codex`, `omp`, `opencode`, `bash`, `zsh`, or `fish`. For `claude`, `codex`, `omp`, and `opencode`, PATH is the harness home.
 - `--dry-run`: show the result and write nothing.
 
 ## Warnings

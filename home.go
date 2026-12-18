@@ -42,6 +42,9 @@ func (h Home) Bin() string      { return filepath.Join(h.dir, "bin") }
 func (h Home) Backups() string  { return filepath.Join(h.dir, "backups") }
 func (h Home) Cache() string    { return filepath.Join(h.dir, "cache") }
 
+// Placed is the record of the entries that the tool writes outside the home.
+func (h Home) Placed() string { return filepath.Join(h.dir, "cache", "placed.json") }
+
 // Views is the folder of the views for strict PATHs.
 func (h Home) Views() string { return filepath.Join(h.dir, "cache", "views") }
 

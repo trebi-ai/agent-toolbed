@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/trebi-ai/agent-toolbed/sessionlog"
 )
 
 func TestImportJSONWritesNothing(t *testing.T) {
@@ -37,7 +39,7 @@ func TestImportNoTTYExits2(t *testing.T) {
 	m := importMachine(t)
 	code, out, errOut := m.run("import", "--from", "brew")
 	if code != ExitUsage || !strings.Contains(errOut, "run again with --select <names> --yes") ||
-		!strings.Contains(out, "next: toolbed import --from brew --select gh,jq --yes") || !strings.HasPrefix(out, "9 sessions (claude, codex)") {
+		!strings.Contains(out, "next: toolbed import --from brew --select gh,jq --yes") || !strings.HasPrefix(out, "9 sessions (claude)") {
 		t.Fatalf("code %d\n%s\n%s", code, out, errOut)
 	}
 }
@@ -93,6 +95,28 @@ func TestParseSince(t *testing.T) {
 	}
 }
 
+func TestParseLogRootKinds(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		kind sessionlog.Kind
+		in   string
+	}{
+		{sessionlog.KindClaude, "c=claude:/home/.claude"},
+		{sessionlog.KindCodex, "x=codex:/home/.codex"},
+		{sessionlog.KindOMP, "o=omp:/home/.omp/agent"},
+		{sessionlog.KindOpenCode, "oc=opencode:/home/.local/share"},
+		{sessionlog.KindBash, "b=bash:/home/.bash_history"},
+	} {
+		root, err := parseLogRoot(tc.in)
+		if err != nil || root.Kind != tc.kind {
+			t.Errorf("parseLogRoot(%q) = %+v, %v; want kind %s", tc.in, root, err, tc.kind)
+		}
+	}
+	if _, err := parseLogRoot("x=nope:/path"); err == nil {
+		t.Error("parseLogRoot accepted an unknown kind")
+	}
+}
+
 // importMachine is a machine with Homebrew jq and gh, and Claude logs where
 // gh and jq ran in three repositories and rg (no manager) ran too.
 func importMachine(t *testing.T) *machine {
@@ -117,7 +141,7 @@ func importMachine(t *testing.T) *machine {
 			n++
 			line, _ := json.Marshal(map[string]any{"type": "assistant", "cwd": repo, "sessionId": fmt.Sprintf("s%d", n),
 				"timestamp": time.Now().UTC().Format(time.RFC3339),
-				"message": map[string]any{"content": []any{map[string]any{"type": "tool_use", "name": "Bash",
+				"message": map[string]any{"id": fmt.Sprintf("m%d", n), "content": []any{map[string]any{"type": "tool_use", "id": fmt.Sprintf("t%d", n), "name": "Bash",
 					"input": map[string]string{"command": "gh pr list | jq . && rg x"}}}}})
 			writeTestFile(t, filepath.Join(home, ".claude", "projects", "p", fmt.Sprintf("s%d.jsonl", n)), string(line)+"\n")
 		}

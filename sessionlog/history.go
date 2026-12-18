@@ -18,12 +18,15 @@ var (
 	fishWhen = regexp.MustCompile(`^\s+when: ([0-9]+)$`)
 )
 
-func (h historyFile) files(root Root) ([]string, error) { return []string{root.Path}, nil }
+func (h historyFile) units(root Root, _ time.Time) ([]unit, error) {
+	return []unit{{path: root.Path}}, nil
+}
 
 // read gives one call per command. bash: a #<epoch> line sets the time of
 // the next command. zsh: ": <epoch>:<n>;<cmd>" sets the time, and a line
 // that ends in a backslash goes on. fish: "- cmd: <cmd>" and "when: <epoch>".
-func (h historyFile) read(ctx context.Context, path string, fn func(Call)) (int, error) {
+func (h historyFile) read(ctx context.Context, u unit, fn func(Call)) (int, error) {
+	path := u.path
 	var (
 		pending *Call
 		at      time.Time

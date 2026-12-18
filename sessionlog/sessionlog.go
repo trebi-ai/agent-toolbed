@@ -1,5 +1,5 @@
-// Package sessionlog reads the shell calls of agent session logs (Claude
-// Code, Codex) and of shell history files. It imports nothing from this
+// Package sessionlog reads the shell calls of agent sessions (through
+// agent-wire) and of shell history files. It imports nothing from this
 // module, so other commands and products can use it.
 package sessionlog
 
@@ -19,33 +19,37 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	agentwire "github.com/trebi-ai/agent-wire"
 )
 
 // Kind is the format of a log root.
 type Kind string
 
-// Root is one place to read: a folder of session logs, or a history file.
-// Label is the name for a filter, for example claude, codex or shell, or a
-// label that a product gives.
+// Root is one place to read: the harness home of a session kind, or a
+// history file. Label is the name for a filter, for example claude, codex,
+// omp, opencode or shell, or a label that a product gives.
 type Root struct {
 	Label string `json:"label"`
 	Kind  Kind   `json:"kind"`
 	Path  string `json:"path"`
 }
 
-// Env holds the env vars that move the logs: CLAUDE_CONFIG_DIR, CODEX_HOME
-// and HISTFILE. The caller reads them; this package reads no env var.
+// Env holds the env vars that move the logs: CLAUDE_CONFIG_DIR, CODEX_HOME,
+// XDG_DATA_HOME and HISTFILE. The caller reads them; this package reads no
+// env var.
 type Env struct {
 	ClaudeConfigDir string
 	CodexHome       string
 	HistFile        string
+	XDGDataHome     string
 }
 
-// Call is one shell call of a session. Session is the Claude session id (a
-// sub-agent has the id of its parent), the Codex session id, or the path of
-// a history file. Origin is the program that started the session, empty for
-// a history. Dir is the work folder, empty when the log has none. Time is
-// zero when the log has no time.
+// Call is one shell call of a session. Session is the session id of the
+// agent (a sub-agent has the id of its parent), or the path of a history
+// file. Origin is the program that started the session, empty for a history.
+// Dir is the work folder, empty when the log has none. Time is zero when the
+// log has no time.
 type Call struct {
 	Label   string
 	Kind    Kind
@@ -83,15 +87,16 @@ type Reader struct {
 	log     *slog.Logger
 }
 
-// logFormat is one log format: how to list its files and read one file.
+// logFormat is one log format: how to list its units and read one unit.
 type logFormat interface {
-	files(root Root) ([]string, error)
-	read(ctx context.Context, path string, fn func(Call)) (bad int, err error)
+	units(root Root, since time.Time) ([]unit, error)
+	read(ctx context.Context, u unit, fn func(Call)) (bad int, err error)
 }
 
-// fileResult is the outcome of one file.
+// fileResult is the outcome of one unit.
 type fileResult struct {
 	root  Root
+	unit  unit
 	path  string
 	calls []Call
 	bad   int
@@ -99,30 +104,42 @@ type fileResult struct {
 }
 
 const (
-	KindClaude Kind = "claude"
-	KindCodex  Kind = "codex"
-	KindBash   Kind = "bash"
-	KindZsh    Kind = "zsh"
-	KindFish   Kind = "fish"
+	KindClaude   Kind = "claude"
+	KindCodex    Kind = "codex"
+	KindOMP      Kind = "omp"
+	KindOpenCode Kind = "opencode"
+	KindBash     Kind = "bash"
+	KindZsh      Kind = "zsh"
+	KindFish     Kind = "fish"
 )
 
 // The labels of DefaultRoots.
 const (
-	LabelClaude = "claude"
-	LabelCodex  = "codex"
-	LabelShell  = "shell"
+	LabelClaude   = "claude"
+	LabelCodex    = "codex"
+	LabelOMP      = "omp"
+	LabelOpenCode = "opencode"
+	LabelShell    = "shell"
 )
 
 // ErrNoRoots means that no root of a Read exists.
 var ErrNoRoots = errors.New("no session logs found")
 
-// DefaultRoots gives the Claude projects folder, the Codex sessions folder,
-// and each shell history file that exists. A folder that does not exist
-// stays in the list; Read skips it.
+// DefaultRoots gives the harness homes of Claude Code, Codex, OMP, and
+// OpenCode, and each shell history file that exists. A root that does not
+// exist stays out of the list; Read skips a root that disappears.
 func DefaultRoots(home string, env Env) []Root {
-	roots := []Root{
-		{Label: LabelClaude, Kind: KindClaude, Path: filepath.Join(cmp.Or(env.ClaudeConfigDir, filepath.Join(home, ".claude")), "projects")},
-		{Label: LabelCodex, Kind: KindCodex, Path: filepath.Join(cmp.Or(env.CodexHome, filepath.Join(home, ".codex")), "sessions")},
+	all := []Root{
+		{Label: LabelClaude, Kind: KindClaude, Path: cmp.Or(env.ClaudeConfigDir, filepath.Join(home, ".claude"))},
+		{Label: LabelCodex, Kind: KindCodex, Path: cmp.Or(env.CodexHome, filepath.Join(home, ".codex"))},
+		{Label: LabelOMP, Kind: KindOMP, Path: filepath.Join(home, ".omp", "agent")},
+		{Label: LabelOpenCode, Kind: KindOpenCode, Path: cmp.Or(env.XDGDataHome, filepath.Join(home, ".local", "share"))},
+	}
+	var roots []Root
+	for _, r := range all {
+		if _, err := os.Stat(r.Path); err == nil {
+			roots = append(roots, r)
+		}
 	}
 	var seen []string
 	for _, p := range []string{env.HistFile, filepath.Join(home, ".bash_history"), filepath.Join(home, ".zsh_history"),
@@ -160,10 +177,10 @@ func NewReader(roots []Root, opts ReaderOptions) *Reader {
 	return &Reader{roots: slices.Clone(roots), since: opts.Since, workers: w, log: cmp.Or(opts.Logger, slog.Default())}
 }
 
-// Read lists the files of each root, skips a file whose mtime is before
-// Since, reads the files in parallel, and calls fn on one goroutine for each
-// call at or after Since. A call with no time always passes. A bad line or a
-// file that does not read goes into Stats and does not stop the read.
+// Read lists the units of each root, skips a unit before Since, reads the
+// units in parallel, and calls fn on one goroutine for each call at or after
+// Since. A call with no time always passes. A bad line or a unit that does
+// not read goes into Stats and does not stop the read.
 func (r *Reader) Read(ctx context.Context, fn func(Call)) (Stats, error) {
 	st := Stats{NoTime: []string{}}
 	jobs, err := r.jobs(&st)
@@ -176,7 +193,7 @@ func (r *Reader) Read(ctx context.Context, fn func(Call)) (Stats, error) {
 	for range min(r.workers, max(len(jobs), 1)) {
 		wg.Go(func() {
 			for j := range next {
-				j.bad, j.err = r.format(j.root.Kind).read(ctx, j.path, func(c Call) { j.calls = append(j.calls, c) })
+				j.bad, j.err = r.format(j.root.Kind).read(ctx, j.unit, func(c Call) { j.calls = append(j.calls, c) })
 				results <- j
 			}
 		})
@@ -205,7 +222,7 @@ func (r *Reader) Read(ctx context.Context, fn func(Call)) (Stats, error) {
 	return st, nil
 }
 
-// jobs lists the files to read. A root that does not exist is skipped.
+// jobs lists the units to read. A root that does not exist is skipped.
 func (r *Reader) jobs(st *Stats) ([]fileResult, error) {
 	var jobs []fileResult
 	found := false
@@ -219,23 +236,14 @@ func (r *Reader) jobs(st *Stats) ([]fileResult, error) {
 			r.log.Warn("unknown log kind", "kind", root.Kind, "path", root.Path)
 			continue
 		}
-		paths, err := f.files(root)
+		units, err := f.units(root, r.since)
 		if err != nil {
 			st.BadFiles = append(st.BadFiles, root.Path)
 			r.log.Debug("list session logs", "path", root.Path, "err", err)
 			continue
 		}
-		for _, p := range paths {
-			fi, err := os.Stat(p)
-			if err != nil {
-				st.BadFiles = append(st.BadFiles, p)
-				continue
-			}
-			// A history can have no time, so its mtime does not filter it.
-			if _, history := f.(historyFile); !history && !r.since.IsZero() && fi.ModTime().Before(r.since) {
-				continue
-			}
-			jobs = append(jobs, fileResult{root: root, path: p})
+		for _, u := range units {
+			jobs = append(jobs, fileResult{root: root, unit: u, path: u.path})
 		}
 	}
 	if !found {
@@ -245,7 +253,7 @@ func (r *Reader) jobs(st *Stats) ([]fileResult, error) {
 	return jobs, nil
 }
 
-// collect adds the result of one file to st and calls fn.
+// collect adds the result of one unit to st and calls fn.
 func (r *Reader) collect(res fileResult, st *Stats, sessions map[string]bool, fn func(Call)) {
 	st.BadLines += res.bad
 	if res.err != nil {
@@ -273,9 +281,13 @@ func (r *Reader) collect(res fileResult, st *Stats, sessions map[string]bool, fn
 func (r *Reader) format(k Kind) logFormat {
 	switch k {
 	case KindClaude:
-		return claudeLog{}
+		return wireLog{h: agentwire.Claude}
 	case KindCodex:
-		return codexLog{}
+		return wireLog{h: agentwire.Codex}
+	case KindOMP:
+		return wireLog{h: agentwire.OMP}
+	case KindOpenCode:
+		return wireLog{h: agentwire.OpenCode}
 	case KindBash, KindZsh, KindFish:
 		return historyFile{kind: k}
 	}

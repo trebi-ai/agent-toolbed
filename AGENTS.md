@@ -24,9 +24,8 @@ Prefer types that own behavior. Prefer fewer, denser files. Prefer explicit wiri
 ## Boundaries
 
 - toolbed is product neutral. Do not put a product name, a product env var, or product policy in the code, the docs, or a commit. A product gives its layer files, its command path, its `Asker`, and its `Events` through `toolbed.Options`. The organization path `trebi-ai/` is the only exception. `TestNoProductWords` checks this.
-- No vendor knowledge of a harness, except the hook entries that the hook commands write.
 - The library reads no env var. The caller gives the PATH, the work folder, the user home, and `Getenv`. `cmd/toolbed` reads `TOOLBED_HOME` once.
-- Any harness can use it. It does not import agent-wire or agent-visor.
+- Vendor facts (the config folder, the skill folders, the user MCP file of each harness, and the stored sessions) come from agent-wire, through `harness.Facts` and `sessionlog`. The hook entries stay in `harness`. The module imports agent-wire and never imports agent-visor. agent-visor may import the module.
 
 ## Library first
 
@@ -40,7 +39,7 @@ The public API is the root package, `harness`, `manager`, `statepack`, `sessionl
 *.go                 # package toolbed: Home, Config, RepoFile, Layer, Set, Lock, Source, Platform, Bed, Which, Row
 manager/             # manager files: format, Registry, Manager, owner lookup, probes
 manager/builtin/     # the built-in manager files (embedded)
-sessionlog/          # the session logs of Claude Code and Codex, shell history, the commands of a shell line
+sessionlog/          # the shell calls of agent sessions (through agent-wire) and of shell history
 cli/                 # the exported command tree; a product mounts it under its own binary
 statepack/           # pack and unpack of the state folders of the tools; the login table (embedded)
 contract/            # JSON fixtures of the state manifest and the state plan for products
@@ -51,7 +50,7 @@ internal/mise/       # the pinned mise release (a zip with mise.exe on Windows),
 internal/shimfile/   # the .shim sidecar: read and write
 internal/fakebin/    # test isolation, fake manager programs, and a fake mise
 internal/fileedit/   # the file editor with backups and the named marked blocks
-harness/             # hooks of shells and harnesses, the Windows user PATH, the shell text; later skill links and MCP entries
+harness/             # hooks of shells and harnesses, the Windows user PATH, the shell text, the vendor facts, and the placed record
 agentdoc/            # the embedded skill for agents and the skills output
 ```
 
@@ -63,9 +62,9 @@ Dependency direction is one way:
 cmd/toolbed ──▶ cli ──▶ toolbed ──▶ manager
 ```
 
-- `manager` imports only the leaf `internal/shimfile`, to follow a `.shim` file to its copy. `statepack`, `sessionlog`, `internal/mise`, and `internal/shimfile` import nothing from this repository. `cli` maps a config `state:` entry to a `statepack.Entry`. The root package uses `sessionlog` for `import`, and `internal/mise` and `internal/shimfile`.
+- `manager` imports only the leaf `internal/shimfile`, to follow a `.shim` file to its copy. `statepack`, `internal/mise`, and `internal/shimfile` import nothing from this repository. `sessionlog` imports agent-wire and nothing from this repository. `cli` maps a config `state:` entry to a `statepack.Entry`. The root package uses `sessionlog` for `import`, and `internal/mise` and `internal/shimfile`.
 - `cli` uses only the exported API of the root package, `manager`, `statepack`, `sessionlog`, `harness`, and `agentdoc`.
-- `harness` imports `internal/fileedit` only (agent-wire comes later). `internal/fileedit` and `agentdoc` import nothing from this repository. The root package may import `harness`; `harness` never imports the root package.
+- `harness` imports agent-wire and `internal/fileedit`. `internal/fileedit` and `agentdoc` import nothing from this repository. The root package may import `harness`; `harness` never imports the root package.
 - Only the root package, `manager`, `statepack`, `sessionlog`, `harness`, `agentdoc`, and `cli` are part of the public API. Put other code under `internal/`.
 
 ## Rules for files and the machine
@@ -74,6 +73,7 @@ cmd/toolbed ──▶ cli ──▶ toolbed ──▶ manager
 - No local path goes into the config or the lock. A path differs between machines.
 - `add`, `remove`, and `import` edit the text of the YAML file by entry, so the comments, the blank lines, and the order of the user stay.
 - Each read-change-write of the config or the lock holds the advisory lock `<home>/cache/write.lock`, and reads the files again under it.
+- `<home>/cache/placed.json` records each entry that toolbed writes outside its home. A link whose target is in `<home>/skills` is owned even with no record.
 - Each file write goes through a temporary file and a rename. Files have mode 0600 and folders 0700.
 - Never change the PATH order of the user: the toolbed folder goes last.
 - Never run sudo, and never start an admin process on Windows. For a manager that needs root, print the command and exit 127. Never run an uninstall command of a manager.

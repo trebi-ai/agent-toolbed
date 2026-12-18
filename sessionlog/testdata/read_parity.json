@@ -1,0 +1,74 @@
+[
+  {
+    "Label": "claude",
+    "Kind": "claude",
+    "Session": "s1",
+    "Origin": "cli",
+    "Dir": "/w/alpha",
+    "Time": "2026-11-20T10:00:01Z",
+    "Script": "jq . a.json | rg x"
+  },
+  {
+    "Label": "claude",
+    "Kind": "claude",
+    "Session": "s1",
+    "Origin": "cli",
+    "Dir": "/w/alpha",
+    "Time": "2026-11-20T10:00:03Z",
+    "Script": "gh pr view 1"
+  },
+  {
+    "Label": "claude",
+    "Kind": "claude",
+    "Session": "s1",
+    "Origin": "cli",
+    "Dir": "/w/beta",
+    "Time": "2026-11-20T11:00:00Z",
+    "Script": "just test"
+  },
+  {
+    "Label": "codex",
+    "Kind": "codex",
+    "Session": "c1",
+    "Origin": "codex-tui",
+    "Dir": "/w/alpha",
+    "Time": "2026-11-20T10:00:01Z",
+    "Script": "jq . a.json"
+  },
+  {
+    "Label": "codex",
+    "Kind": "codex",
+    "Session": "c1",
+    "Origin": "codex-tui",
+    "Dir": "/w/other",
+    "Time": "2026-11-20T10:00:03Z",
+    "Script": "rg foo"
+  },
+  {
+    "Label": "codex",
+    "Kind": "codex",
+    "Session": "c1",
+    "Origin": "codex-tui",
+    "Dir": "/w/beta",
+    "Time": "2026-11-20T10:00:06Z",
+    "Script": "just build"
+  },
+  {
+    "Label": "codex",
+    "Kind": "codex",
+    "Session": "c1",
+    "Origin": "codex-tui",
+    "Dir": "/w/beta",
+    "Time": "2026-11-20T10:00:07Z",
+    "Script": "jq . a.json"
+  },
+  {
+    "Label": "codex",
+    "Kind": "codex",
+    "Session": "c1",
+    "Origin": "codex-tui",
+    "Dir": "/w/beta",
+    "Time": "2026-11-20T10:00:08Z",
+    "Script": "ls -la"
+  }
+]

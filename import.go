@@ -381,7 +381,8 @@ func (b *Bed) newImporter(tempDirs []string) *Importer {
 	return NewImporter(ImporterDeps{Owners: b, Sources: b, Adder: b, Declared: b,
 		Projects: NewProjectResolver(b.env.Home, tempDirs), UserHome: b.env.Home,
 		LogEnv: sessionlog.Env{ClaudeConfigDir: b.getenvValue("CLAUDE_CONFIG_DIR"),
-			CodexHome: b.getenvValue("CODEX_HOME"), HistFile: b.getenvValue("HISTFILE")},
+			CodexHome: b.getenvValue("CODEX_HOME"), HistFile: b.getenvValue("HISTFILE"),
+			XDGDataHome: b.getenvValue("XDG_DATA_HOME")},
 		Logger: b.log})
 }
 
@@ -536,7 +537,7 @@ func (im *Importer) roots(spec ImportSpec) ([]sessionlog.Root, []string, error) 
 	if len(labels) == 0 {
 		labels = slices.DeleteFunc(slices.Clone(known), func(l string) bool { return l == sessionlog.LabelShell })
 	}
-	known = append(known, sessionlog.LabelShell)
+	known = append(known, sessionlog.LabelOMP, sessionlog.LabelOpenCode, sessionlog.LabelShell)
 	for _, l := range labels {
 		if !slices.Contains(known, l) {
 			slices.Sort(known)

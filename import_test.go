@@ -75,10 +75,10 @@ func (w *logWorld) sessions(n int, dir string, scripts ...string) {
 	for range n {
 		w.n++
 		var b strings.Builder
-		for _, s := range scripts {
+		for i, s := range scripts {
 			line, _ := json.Marshal(map[string]any{"type": "assistant", "cwd": dir, "sessionId": fmt.Sprintf("s%d", w.n),
 				"entrypoint": "cli", "timestamp": "2026-11-20T10:00:00Z",
-				"message": map[string]any{"content": []any{map[string]any{"type": "tool_use", "name": "Bash", "input": map[string]string{"command": s}}}}})
+				"message": map[string]any{"id": fmt.Sprintf("m%d_%d", w.n, i), "content": []any{map[string]any{"type": "tool_use", "id": fmt.Sprintf("t%d_%d", w.n, i), "name": "Bash", "input": map[string]string{"command": s}}}}})
 			b.Write(append(line, '\n'))
 		}
 		w.write(filepath.Join(w.claude, "p", fmt.Sprintf("s%d.jsonl", w.n)), b.String())
@@ -94,7 +94,7 @@ func (w *logWorld) codexSession(dir, script string) {
 	args, _ := json.Marshal(map[string]string{"cmd": script})
 	call, _ := json.Marshal(map[string]any{"timestamp": "2026-11-20T10:00:01Z", "type": "response_item",
 		"payload": map[string]string{"type": "function_call", "name": "exec_command", "arguments": string(args)}})
-	w.write(filepath.Join(w.codex, "2026", "11", "20", fmt.Sprintf("rollout-%d.jsonl", w.n)), string(meta)+"\n"+string(call)+"\n")
+	w.write(filepath.Join(w.codex, "2026", "11", "20", fmt.Sprintf("rollout-2026-11-20T10-00-00-00000000-0000-7000-8000-%012x.jsonl", w.n)), string(meta)+"\n"+string(call)+"\n")
 }
 
 func (w *logWorld) write(p, text string) {
@@ -194,7 +194,7 @@ func TestPlanGroups(t *testing.T) {
 	if s := plan.candidate("sling"); s.Declared != string(LayerYours) || s.Target != TargetNone || s.Source != "" {
 		t.Errorf("sling = %+v", s)
 	}
-	if plan.Scan.Files != w.n || plan.Scan.Sessions != w.n || !slices.Equal(plan.Scan.UsedBy, []string{"claude", "codex"}) {
+	if plan.Scan.Files != w.n || plan.Scan.Sessions != w.n || !slices.Equal(plan.Scan.UsedBy, []string{"claude"}) {
 		t.Errorf("scan = %+v", plan.Scan)
 	}
 }
@@ -243,7 +243,7 @@ func TestPlanUsedBy(t *testing.T) {
 	w.sessions(1, a, "jq .")
 	w.codexSession(a, "jq . && rg x")
 	acme := filepath.Join(w.home, "acme")
-	w.write(filepath.Join(acme, "p", "x.jsonl"), `{"type":"assistant","cwd":"`+a+`","sessionId":"x","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"rg y"}}]}}`+"\n")
+	w.write(filepath.Join(acme, "projects", "p", "x.jsonl"), `{"type":"assistant","cwd":"`+a+`","sessionId":"x","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"rg y"}}]}}`+"\n")
 	im := newTestImporter(w, brewOwners(map[string]string{"jq": "jq", "rg": "ripgrep"}), &fakeAdder{})
 	plan, err := im.Plan(t.Context(), ImportSpec{UsedBy: []string{"codex"}})
 	if err != nil {

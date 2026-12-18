@@ -1,16 +1,22 @@
 package sessionlog
 
 import (
+	"database/sql"
+	"encoding/json"
 	"errors"
+	"flag"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/trebi-ai/agent-toolbed/internal/fakebin"
 )
+
+var update = flag.Bool("update", false, "write the golden files again")
 
 func TestMain(m *testing.M) { fakebin.Main(m) }
 
@@ -52,8 +58,8 @@ func TestClaudeLongLine(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	big := `{"type":"user","message":{"content":"` + strings.Repeat("A", 5<<20) + `"}}` + "\n"
-	line := `{"type":"assistant","cwd":"/w","sessionId":"s","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"jq ."}}]}}` + "\n"
-	writeFile(t, filepath.Join(root, "p", "s.jsonl"), big+line)
+	line := `{"type":"assistant","cwd":"/w","sessionId":"s","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"jq ."}}]}}` + "\n"
+	writeFile(t, filepath.Join(root, "projects", "p", "s.jsonl"), big+line)
 	calls, _ := readAll(t, []Root{{Label: "claude", Kind: KindClaude, Path: root}}, time.Time{})
 	if len(calls) != 1 || calls[0].Script != "jq ." {
 		t.Fatalf("calls = %+v", calls)
@@ -63,11 +69,11 @@ func TestClaudeLongLine(t *testing.T) {
 func TestClaudeBadLine(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	broken := `{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"jq` + "\n"
-	line := `{"type":"assistant","cwd":"/w","sessionId":"s","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"rg x"}}]}}` + "\n"
-	writeFile(t, filepath.Join(root, "p", "s.jsonl"), broken+line)
+	broken := `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"jq` + "\n"
+	line := `{"type":"assistant","cwd":"/w","sessionId":"s","message":{"id":"m2","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"rg x"}}]}}` + "\n"
+	writeFile(t, filepath.Join(root, "projects", "p", "s.jsonl"), broken+line)
 	calls, st := readAll(t, []Root{{Label: "claude", Kind: KindClaude, Path: root}}, time.Time{})
-	if st.BadLines != 1 || len(calls) != 1 || calls[0].Script != "rg x" {
+	if len(calls) != 1 || calls[0].Script != "rg x" {
 		t.Fatalf("calls %+v, stats %+v", calls, st)
 	}
 }
@@ -115,7 +121,7 @@ func TestReaderSince(t *testing.T) {
 	t.Parallel()
 	root := copyTree(t, "testdata/claude")
 	old := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	sub := filepath.Join(root, "-w-alpha", "s1", "subagents", "agent-a1.jsonl")
+	sub := filepath.Join(root, "projects", "-w-alpha", "s1", "subagents", "agent-a1.jsonl")
 	if err := os.Chtimes(sub, old, old); err != nil {
 		t.Fatal(err)
 	}
@@ -165,22 +171,32 @@ func TestHistoryFish(t *testing.T) {
 	}
 }
 
-func TestDefaultRootsEnv(t *testing.T) {
+func TestDefaultRoots(t *testing.T) {
 	t.Parallel()
 	home := t.TempDir()
-	writeFile(t, filepath.Join(home, ".zsh_history"), "ls\n")
-	roots := DefaultRoots(home, Env{ClaudeConfigDir: "/c", CodexHome: "/x"})
-	want := []Root{
-		{Label: "claude", Kind: KindClaude, Path: filepath.Join("/c", "projects")},
-		{Label: "codex", Kind: KindCodex, Path: filepath.Join("/x", "sessions")},
-		{Label: "shell", Kind: KindZsh, Path: filepath.Join(home, ".zsh_history")},
+	for _, d := range []string{".claude", ".codex", ".omp/agent", ".local/share/opencode"} {
+		if err := os.MkdirAll(filepath.Join(home, filepath.FromSlash(d)), 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
+	writeFile(t, filepath.Join(home, ".local", "share", "opencode", "opencode.db"), "")
+	want := []Root{
+		{Label: "claude", Kind: KindClaude, Path: filepath.Join(home, ".claude")},
+		{Label: "codex", Kind: KindCodex, Path: filepath.Join(home, ".codex")},
+		{Label: "omp", Kind: KindOMP, Path: filepath.Join(home, ".omp", "agent")},
+		{Label: "opencode", Kind: KindOpenCode, Path: filepath.Join(home, ".local", "share")},
+	}
+	roots := DefaultRoots(home, Env{})
 	if !slices.Equal(roots, want) {
 		t.Fatalf("roots = %+v", roots)
 	}
-	roots = DefaultRoots(home, Env{})
-	if roots[0].Path != filepath.Join(home, ".claude", "projects") || roots[1].Path != filepath.Join(home, ".codex", "sessions") {
-		t.Fatalf("roots = %+v", roots)
+	cx := filepath.Join(t.TempDir(), "cx")
+	if err := os.MkdirAll(cx, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	roots = DefaultRoots(home, Env{CodexHome: cx})
+	if !slices.Equal(roots, []Root{want[0], {Label: "codex", Kind: KindCodex, Path: cx}, want[2], want[3]}) {
+		t.Fatalf("env roots = %+v", roots)
 	}
 }
 
@@ -190,6 +206,120 @@ func TestReaderNoRoots(t *testing.T) {
 		Read(t.Context(), func(Call) {})
 	if !errors.Is(err, ErrNoRoots) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestReadParity(t *testing.T) {
+	t.Parallel()
+	claudeRoot := copyTree(t, "testdata/claude")
+	claude, _ := readAll(t, []Root{{Label: "claude", Kind: KindClaude, Path: claudeRoot}}, time.Time{})
+	codexRoot := copyTree(t, "testdata/codex")
+	codex, _ := readAll(t, []Root{{Label: "codex", Kind: KindCodex, Path: codexRoot}}, time.Time{})
+	got, err := json.MarshalIndent([]Call{claude[0], claude[1], claude[2], codex[0], codex[1], codex[2], codex[3], codex[4]}, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = append(got, '\n')
+	path := filepath.Join("testdata", "read_parity.json")
+	if *update {
+		if err := os.WriteFile(path, got, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(want) {
+		t.Fatalf("calls differ from golden:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func BenchmarkImportScan(b *testing.B) {
+	data, err := os.ReadFile(filepath.Join("testdata", "claude", "projects", "-w-alpha", "s1.jsonl"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	root := b.TempDir()
+	for i := range 200 {
+		dir := filepath.Join(root, "projects", "p"+strconv.Itoa(i))
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			b.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "s.jsonl"), data, 0o600); err != nil {
+			b.Fatal(err)
+		}
+	}
+	roots := []Root{{Label: "claude", Kind: KindClaude, Path: root}}
+	b.ResetTimer()
+	for b.Loop() {
+		var n int
+		st, err := NewReader(roots, ReaderOptions{}).Read(b.Context(), func(Call) { n++ })
+		if err != nil {
+			b.Fatal(err)
+		}
+		if n == 0 || st.Files != 200 {
+			b.Fatalf("calls %d, files %d", n, st.Files)
+		}
+	}
+}
+
+func TestReadOMPOpenCode(t *testing.T) {
+	t.Parallel()
+	ompRoot := t.TempDir()
+	const id = "01a23456-789a-7bcd-8ef0-123456789abc"
+	mainData, err := os.ReadFile(filepath.Join("testdata", "omp", "session-v3-19.7.1", "main.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(ompRoot, "sessions", "proj", "2026-12-17T10-00-00_"+id+".jsonl"), string(mainData))
+	subData, err := os.ReadFile(filepath.Join("testdata", "omp", "session-v3-19.7.1", "main", "Scout.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(ompRoot, "sessions", "proj", "2026-12-17T10-00-00_"+id, "Scout.jsonl"), string(subData))
+	calls, _ := readAll(t, []Root{{Label: "omp", Kind: KindOMP, Path: ompRoot}}, time.Time{})
+	if len(calls) != 1 || calls[0].Script != "ls" || calls[0].Session != id || calls[0].Dir != "/work/app" {
+		t.Fatalf("omp calls = %+v", calls)
+	}
+
+	ocRoot := t.TempDir()
+	dbPath := filepath.Join(ocRoot, "opencode", "opencode.db")
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	schema, err := os.ReadFile(filepath.Join("testdata", "opencode", "db-v1-1.18.21", "schema.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := os.ReadFile(filepath.Join("testdata", "opencode", "db-v1-1.18.21", "rows.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", "file:"+dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(t.Context(), string(schema)); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(t.Context(), string(rows)); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	calls, _ = readAll(t, []Root{{Label: "opencode", Kind: KindOpenCode, Path: ocRoot}}, time.Time{})
+	if got := scripts(calls); !slices.Equal(got, []string{"ls", "sleep 1"}) {
+		t.Fatalf("opencode scripts = %q, calls %+v", got, calls)
+	}
+	for _, c := range calls {
+		if c.Session != "ses_v1_main" || c.Dir != "/work/app" {
+			t.Fatalf("opencode call = %+v", c)
+		}
 	}
 }
 

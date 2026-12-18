@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/trebi-ai/agent-toolbed/harness"
 	"github.com/trebi-ai/agent-toolbed/internal/fakebin"
 )
 
@@ -302,6 +303,53 @@ func TestWhich(t *testing.T) {
 		if !reflect.DeepEqual(got, tt.want) {
 			t.Errorf("Which(%s) =\n%+v\nwant\n%+v", tt.command, got, tt.want)
 		}
+	}
+}
+
+func TestBedPlacedLock(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	b := m.open(Options{})
+	start := make(chan struct{})
+	errs := make(chan error, 2)
+	for _, link := range []string{"/links/a", "/links/b"} {
+		go func() {
+			<-start
+			p, save, err := b.Placed(t.Context())
+			if err != nil {
+				errs <- err
+				return
+			}
+			p.SetSkill(harness.PlacedSkill{Link: link, Target: "/store/a", Tool: "tool", Skill: "a"})
+			errs <- save()
+		}()
+	}
+	close(start)
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := harness.LoadPlaced(b.Home().Placed())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, link := range []string{"/links/a", "/links/b"} {
+		if _, ok := p.Skill(link); !ok {
+			t.Errorf("placed record misses %s: %+v", link, p.Skills)
+		}
+	}
+}
+
+func TestBedFacts(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	if err := os.MkdirAll(filepath.Join(m.user, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b := m.open(Options{})
+	if !b.Facts().Installed(harness.Claude) {
+		t.Fatal("Facts does not see the claude folder")
 	}
 }
 

@@ -275,6 +275,36 @@ func Open(_ context.Context, o Options) (*Bed, error) {
 // Home gives the home of the bed.
 func (b *Bed) Home() Home { return b.home }
 
+// Facts gives the vendor facts of the harnesses: their config folders,
+// skill folders, and user MCP files.
+func (b *Bed) Facts() harness.Facts {
+	return harness.NewFacts(b.env.Home, b.platform.OS(), b.env.Getenv)
+}
+
+// Placed opens the record of the entries that the tool writes outside the
+// home. It takes the write lock and gives a save function that saves the
+// record and releases the lock. A dry run gives a save function that only
+// releases the lock.
+func (b *Bed) Placed(ctx context.Context) (*harness.Placed, func() error, error) {
+	unlock, err := lockWrites(ctx, filepath.Join(b.home.Cache(), "write.lock"))
+	if err != nil {
+		return nil, nil, err
+	}
+	p, err := harness.LoadPlaced(b.home.Placed())
+	if err != nil {
+		unlock()
+		return nil, nil, err
+	}
+	if b.dryRun {
+		return p, func() error { unlock(); return nil }, nil
+	}
+	return p, func() error {
+		saveErr := p.Save()
+		unlock()
+		return saveErr
+	}, nil
+}
+
 // Managers gives the managers that this machine has. It runs the detect
 // command of each manager file once.
 func (b *Bed) Managers(ctx context.Context) ([]*manager.Manager, error) { return b.managers(ctx) }

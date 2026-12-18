@@ -13,12 +13,12 @@
       {
         "label": "claude",
         "kind": "claude",
-        "path": "/Users/u/.claude/projects"
+        "path": "/Users/u/.claude"
       },
       {
         "label": "codex",
         "kind": "codex",
-        "path": "/Users/u/.codex/sessions"
+        "path": "/Users/u/.codex"
       }
     ],
     "files": 11,

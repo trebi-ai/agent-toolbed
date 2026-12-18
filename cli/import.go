@@ -29,7 +29,7 @@ func (a *app) importCommand() *cli.Command {
 			&cli.IntFlag{Name: "min-sessions", Value: 3, Usage: "the fewest sessions for a tool, and for a project of a tool"},
 			&cli.BoolFlag{Name: "project-file", Usage: "write the project tools to " + toolbed.RepoFileName + " of each repository"},
 			&cli.StringFlag{Name: "select", Usage: "the tools to import: package or command names, for example gh,jq"},
-			&cli.StringSliceFlag{Name: "log-root", Usage: "one more log folder or history file: LABEL=KIND:PATH (KIND is claude, codex, bash, zsh or fish)"},
+			&cli.StringSliceFlag{Name: "log-root", Usage: "one more log root or history file: LABEL=KIND:PATH (KIND is claude, codex, omp, opencode, bash, zsh or fish; for a session kind, PATH is the harness home)"},
 			&cli.BoolFlag{Name: "dry-run", Usage: "show the change and write nothing"},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -114,7 +114,8 @@ func (a *app) importSpec(cmd *cli.Command, now time.Time) (toolbed.ImportSpec, e
 		return toolbed.ImportSpec{}, fmt.Errorf("--min-sessions: want 1 or more")
 	}
 	roots := sessionlog.DefaultRoots(a.userHome(), sessionlog.Env{ClaudeConfigDir: a.opts.Getenv("CLAUDE_CONFIG_DIR"),
-		CodexHome: a.opts.Getenv("CODEX_HOME"), HistFile: a.opts.Getenv("HISTFILE")})
+		CodexHome: a.opts.Getenv("CODEX_HOME"), HistFile: a.opts.Getenv("HISTFILE"),
+		XDGDataHome: a.opts.Getenv("XDG_DATA_HOME")})
 	for _, s := range cmd.StringSlice("log-root") {
 		r, err := parseLogRoot(s)
 		if err != nil {
@@ -252,8 +253,9 @@ func parseLogRoot(s string) (sessionlog.Root, error) {
 	kind, path, ok2 := strings.Cut(rest, ":")
 	k := sessionlog.Kind(kind)
 	if !ok || !ok2 || label == "" || path == "" ||
-		!slices.Contains([]sessionlog.Kind{sessionlog.KindClaude, sessionlog.KindCodex, sessionlog.KindBash, sessionlog.KindZsh, sessionlog.KindFish}, k) {
-		return sessionlog.Root{}, fmt.Errorf("--log-root %q: want LABEL=KIND:PATH, KIND claude, codex, bash, zsh or fish", s)
+		!slices.Contains([]sessionlog.Kind{sessionlog.KindClaude, sessionlog.KindCodex, sessionlog.KindOMP, sessionlog.KindOpenCode,
+			sessionlog.KindBash, sessionlog.KindZsh, sessionlog.KindFish}, k) {
+		return sessionlog.Root{}, fmt.Errorf("--log-root %q: want LABEL=KIND:PATH, KIND claude, codex, omp, opencode, bash, zsh or fish; for a session kind, PATH is the harness home", s)
 	}
 	return sessionlog.Root{Label: label, Kind: k, Path: path}, nil
 }
