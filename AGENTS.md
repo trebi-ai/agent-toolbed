@@ -23,10 +23,16 @@ Prefer types that own behavior. Prefer fewer, denser files. Prefer explicit wiri
 
 ## Boundaries
 
-- toolbed is product neutral. Do not put a product name, a product env var, or product policy in the code, the docs, or a commit. A product gives its layer files and its command path through `cli.Options`. The organization path `trebi-ai/` is the only exception. `TestNoProductWords` checks this.
+- toolbed is product neutral. Do not put a product name, a product env var, or product policy in the code, the docs, or a commit. A product gives its layer files, its command path, its `Asker`, and its `Events` through `toolbed.Options`. The organization path `trebi-ai/` is the only exception. `TestNoProductWords` checks this.
 - No vendor knowledge of a harness, except the hook entries that the hook commands write.
 - The library reads no env var. The caller gives the PATH, the work folder, the user home, and `Getenv`. `cmd/toolbed` reads `TOOLBED_HOME` once.
 - Any harness can use it. It does not import agent-wire or agent-visor.
+
+## Library first
+
+Each command is one method of `Bed` (or of `harness.Hooks`) with a typed result. `cli` parses the flags, asks through its terminal `Asker`, and renders the text or JSON. `cli` imports no `internal/` package (`TestCLINoInternalImports`). A new command adds a line to the parity table (`TestCommandParity`).
+
+The public API is the root package, `harness`, `manager`, `statepack`, `sessionlog`, `agentdoc`, and `cli`.
 
 ## Repository structure
 
@@ -46,7 +52,7 @@ internal/shimfile/   # the .shim sidecar: read and write
 internal/fakebin/    # test isolation, fake manager programs, and a fake mise
 internal/fileedit/   # the file editor with backups and the named marked blocks
 harness/             # hooks of shells and harnesses, the Windows user PATH, the shell text; later skill links and MCP entries
-internal/skills/     # the embedded skill for agents and the skills output
+agentdoc/            # the embedded skill for agents and the skills output
 ```
 
 The root package is named `toolbed`, not `agenttoolbed`, so a call site reads `toolbed.Open`. The import path still names the module.
@@ -58,9 +64,9 @@ cmd/toolbed ──▶ cli ──▶ toolbed ──▶ manager
 ```
 
 - `manager` imports only the leaf `internal/shimfile`, to follow a `.shim` file to its copy. `statepack`, `sessionlog`, `internal/mise`, and `internal/shimfile` import nothing from this repository. `cli` maps a config `state:` entry to a `statepack.Entry`. The root package uses `sessionlog` for `import`, and `internal/mise` and `internal/shimfile`.
-- `cli` uses only the exported API of the root package, `manager`, `statepack`, `sessionlog`, and `harness`, plus `internal/skills`.
-- `harness` imports `internal/fileedit` only (agent-wire comes later). `internal/fileedit` and `internal/skills` import nothing from this repository. The root package may import `harness`; `harness` never imports the root package.
-- Only the root package, `manager`, `statepack`, `sessionlog`, `harness`, and `cli` are part of the public API. Put other code under `internal/`.
+- `cli` uses only the exported API of the root package, `manager`, `statepack`, `sessionlog`, `harness`, and `agentdoc`.
+- `harness` imports `internal/fileedit` only (agent-wire comes later). `internal/fileedit` and `agentdoc` import nothing from this repository. The root package may import `harness`; `harness` never imports the root package.
+- Only the root package, `manager`, `statepack`, `sessionlog`, `harness`, `agentdoc`, and `cli` are part of the public API. Put other code under `internal/`.
 
 ## Rules for files and the machine
 

@@ -312,11 +312,19 @@ On a terminal, a picker shows the groups and asks once for the base tools. Witho
 ## Use it as a library
 
 ```go
-bed, err := toolbed.Open(ctx, toolbed.Options{Home: home, Path: os.Getenv("PATH"), WorkDir: wd, UserHome: userHome})
-rows, err := bed.List(ctx, toolbed.ListOptions{})
+bed, err := toolbed.Open(ctx, toolbed.Options{
+	Home:     home,
+	Path:     os.Getenv("PATH"),
+	WorkDir:  wd,
+	UserHome: userHome,
+	Asker:    asker,
+	Events:   func(e toolbed.Event) { fmt.Println(e.Kind, e.Tool, e.Text) },
+})
+rep, err := bed.Sync(ctx, toolbed.SyncOptions{})
+hooks, err := bed.Hooks().Status(ctx, harness.HookSelect{})
 ```
 
-A product mounts the command tree under its own binary with `cli.Command` or `cli.Run`, and gives its own layer in `cli.Options.Layers`.
+The library asks questions through the `Asker` that the caller gives, and sends progress to `Events`. A product mounts the command tree under its own binary with `cli.Command` or `cli.Run`, and gives its own layer in `cli.Options.Layers`.
 
 ## License
 

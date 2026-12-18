@@ -1,7 +1,7 @@
-// Package skills prints the skills of toolbed for an agent session.
+// Package agentdoc prints the skill of this tool for agents in the skill standard form.
 // The text is part of the binary, so it always matches the version that
 // runs. It links nothing and writes no file.
-package skills
+package agentdoc
 
 import (
 	"bytes"

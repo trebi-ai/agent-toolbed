@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -60,11 +61,11 @@ func (a *app) addCommand() *cli.Command {
 			if err != nil {
 				return err
 			}
-			if o.Copy, err = a.pickCopy(ctx, cmd, b, name); err != nil {
-				return err
-			}
 			ch, err := b.Add(ctx, name, o)
 			if err != nil {
+				if errors.Is(err, toolbed.ErrNeedsAnswer) {
+					return answerError{fmt.Sprintf("two copies of %s; run with --yes to use the first on PATH", name)}
+				}
 				return err
 			}
 			return a.printChange(cmd, b, "added", "to", name, ch)
@@ -152,25 +153,6 @@ func (a *app) whichCommand() *cli.Command {
 			return a.printWhich(p, b, w)
 		},
 	}
-}
-
-// pickCopy asks which copy to lock when two managers or two versions give
-// the tool. Empty is the first copy on PATH.
-func (a *app) pickCopy(ctx context.Context, cmd *cli.Command, b *toolbed.Bed, name string) (string, error) {
-	w, err := b.Which(ctx, name)
-	if err != nil || !twoCopies(w.Copies) {
-		return "", err
-	}
-	q := fmt.Sprintf("two copies of %s: %s and %s. Lock the first on PATH?",
-		name, copyText(b, w.Copies[0]), copyText(b, w.Copies[1]))
-	ok, err := a.ask(cmd, q)
-	if err != nil {
-		return "", answerError{fmt.Sprintf("two copies of %s; run with --yes to use the first on PATH", name)}
-	}
-	if !ok {
-		return "", fmt.Errorf("two copies of %s: nothing changed; put the copy that you want first on PATH", name)
-	}
-	return w.Copies[0].Path, nil
 }
 
 func (a *app) printChange(cmd *cli.Command, b *toolbed.Bed, verb, prep, name string, ch toolbed.Change) error {
@@ -311,17 +293,6 @@ func (a *app) printWhich(p printer, b *toolbed.Bed, w toolbed.Which) error {
 		}
 	}
 	return nil
-}
-
-// twoCopies is true when the copies come from two managers or have two
-// versions.
-func twoCopies(cs []manager.Package) bool {
-	for _, c := range cs[min(1, len(cs)):] {
-		if c.Manager != cs[0].Manager || c.Version != cs[0].Version {
-			return true
-		}
-	}
-	return false
 }
 
 func copyText(b *toolbed.Bed, c manager.Package) string {

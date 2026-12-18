@@ -150,6 +150,7 @@ func (b *Bed) sync(ctx context.Context, o SyncOptions) (SyncReport, error) {
 		for _, s := range plan.Steps {
 			rep.Results = append(rep.Results, Result{Step: s, Path: s.Copy})
 		}
+		b.emitSync(rep.Results)
 		return rep, nil
 	}
 	rep.Results = b.run(ctx, plan)
@@ -161,7 +162,20 @@ func (b *Bed) sync(ctx context.Context, o SyncOptions) (SyncReport, error) {
 			rep.Results[i].Path = b.linkOf(r.Step.Tool)
 		}
 	}
+	b.emitSync(rep.Results)
 	return rep, nil
+}
+
+// emitSync sends a step and a done event for each install step.
+func (b *Bed) emitSync(results []Result) {
+	for _, r := range results {
+		b.emit(Event{Kind: EventStep, Command: "sync", Tool: r.Step.Tool, Part: PartCommands})
+		errText := ""
+		if r.Err != nil {
+			errText = r.Err.Error()
+		}
+		b.emit(Event{Kind: EventDone, Command: "sync", Tool: r.Step.Tool, Part: PartCommands, Err: errText})
+	}
 }
 
 // lockMissing locks the tools of o that have no lock entry for this

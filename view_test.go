@@ -83,7 +83,7 @@ func TestUninstall(t *testing.T) {
 		t.Fatal("a manager got an uninstall")
 	}
 	m.write(filepath.Join(m.home, "backups", "x", ".bashrc"), "a=1\n")
-	if _, err := b.Uninstall(t.Context(), UninstallOptions{Purge: true}); err != nil {
+	if _, err := m.open(Options{Self: []string{"/x/toolbed"}, Asker: yesAsker{}}).Uninstall(t.Context(), UninstallOptions{Purge: true}); err != nil {
 		t.Fatal(err)
 	}
 	des, _ := os.ReadDir(m.home)

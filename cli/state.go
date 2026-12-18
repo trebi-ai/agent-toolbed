@@ -1,21 +1,17 @@
 package cli
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
-	"time"
 
 	"github.com/urfave/cli/v3"
 
 	toolbed "github.com/trebi-ai/agent-toolbed"
-	"github.com/trebi-ai/agent-toolbed/manager"
 	"github.com/trebi-ai/agent-toolbed/statepack"
 )
 
@@ -32,41 +28,6 @@ type stateOutput struct {
 	Next    []string                `json:"next,omitempty"`
 	File    string                  `json:"file,omitempty"`
 	DryRun  bool                    `json:"dry_run"`
-}
-
-// stateSelection is the tools of one state command. needs and needsFile
-// go to the manifest; tools get their lock entries in the archive.
-type stateSelection struct {
-	entries   []statepack.Entry
-	noState   []string
-	tools     []string
-	needs     []string
-	needsFile string
-}
-
-// execProbe runs a probe program from the PATH of the caller and gives
-// its exit code. It shows no output.
-type execProbe struct{ env manager.Env }
-
-// probeTimeout stops a probe that waits, for example for a prompt.
-const probeTimeout = 3 * time.Second
-
-func (p execProbe) Run(ctx context.Context, name string, args ...string) (int, error) {
-	path, err := p.env.LookPath(name)
-	if err != nil {
-		return -1, err
-	}
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
-	defer cancel()
-	err = exec.CommandContext(ctx, path, args...).Run()
-	var ee *exec.ExitError
-	if errors.As(err, &ee) {
-		return ee.ExitCode(), nil
-	}
-	if err != nil {
-		return -1, err
-	}
-	return 0, nil
 }
 
 func (a *app) stateCommand() *cli.Command {
@@ -107,18 +68,26 @@ func (a *app) stateCommand() *cli.Command {
 }
 
 func (a *app) stateLs(ctx context.Context, cmd *cli.Command) error {
-	_, sel, plan, err := a.statePlan(ctx, cmd)
+	needs, err := a.stateNeeds(cmd)
+	if err != nil {
+		return err
+	}
+	b, err := a.open(ctx, cmd, false)
+	if err != nil {
+		return err
+	}
+	sp, err := b.StatePlan(ctx, toolbed.StateOptions{Tools: cmd.Args().Slice(), Needs: needs})
 	if err != nil && !errors.Is(err, statepack.ErrNoState) {
 		return err
 	}
 	p := a.out(cmd)
 	if p.json {
-		return p.JSON(stateOutput{Plan: plan, NoState: sel.noState})
+		return p.JSON(stateOutput{Plan: sp.Plan, NoState: sp.NoState})
 	}
-	if plan == nil {
+	if sp.Plan == nil {
 		return p.Line("no state folders: %s add <tool> --state <folder>", a.opts.Name)
 	}
-	return a.printStatePlan(p, plan, sel.noState)
+	return a.printStatePlan(p, sp.Plan, sp.NoState)
 }
 
 func (a *app) statePack(ctx context.Context, cmd *cli.Command) error {
@@ -129,7 +98,16 @@ func (a *app) statePack(ctx context.Context, cmd *cli.Command) error {
 	if out == "" && !dry {
 		return usageError{errors.New("state pack: want -o FILE, or -o - for stdout")}
 	}
-	b, sel, plan, err := a.statePlan(ctx, cmd)
+	needs, err := a.stateNeeds(cmd)
+	if err != nil {
+		return err
+	}
+	b, err := a.open(ctx, cmd, dry)
+	if err != nil {
+		return err
+	}
+	opts := toolbed.StateOptions{Tools: cmd.Args().Slice(), Needs: needs}
+	sp, err := b.StatePlan(ctx, opts)
 	if err != nil {
 		return err
 	}
@@ -138,9 +116,9 @@ func (a *app) statePack(ctx context.Context, cmd *cli.Command) error {
 	if out == "-" {
 		p.w = a.opts.Stderr
 	}
-	view := stateOutput{Plan: plan, NoState: sel.noState, File: out, DryRun: dry}
+	view := stateOutput{Plan: sp.Plan, NoState: sp.NoState, File: out, DryRun: dry}
 	if !p.json {
-		if err := a.printStatePlan(p, plan, sel.noState); err != nil {
+		if err := a.printStatePlan(p, sp.Plan, sp.NoState); err != nil {
 			return err
 		}
 	}
@@ -150,10 +128,7 @@ func (a *app) statePack(ctx context.Context, cmd *cli.Command) error {
 		}
 		return p.Line("dry run: nothing written")
 	}
-	if err := a.confirmLarge(cmd, plan); err != nil {
-		return err
-	}
-	if err := a.writePack(ctx, b, sel, plan, out); err != nil {
+	if err := a.writeStatePack(ctx, b, opts, out); err != nil {
 		return err
 	}
 	if p.json {
@@ -166,6 +141,20 @@ func (a *app) statePack(ctx context.Context, cmd *cli.Command) error {
 	return p.Line("%s holds logins and secrets of these tools. Send it only over a private channel.", name)
 }
 
+// writeStatePack writes the archive to stdout or to a file.
+func (a *app) writeStatePack(ctx context.Context, b *toolbed.Bed, opts toolbed.StateOptions, out string) error {
+	if out == "-" {
+		_, err := b.StatePack(ctx, opts, a.opts.Stdout)
+		return err
+	}
+	path, err := a.resolvePath(out)
+	if err != nil {
+		return err
+	}
+	_, err = b.StatePackFile(ctx, opts, path)
+	return err
+}
+
 func (a *app) stateUnpack(ctx context.Context, cmd *cli.Command) error {
 	if err := a.writer(cmd); err != nil {
 		return err
@@ -174,7 +163,7 @@ func (a *app) stateUnpack(ctx context.Context, cmd *cli.Command) error {
 		return usageError{errors.New("state unpack: want a file, or - for stdin")}
 	}
 	dry := cmd.Bool("dry-run")
-	arc, closeFile, err := a.openArchive(cmd.Args().First())
+	r, closeFile, err := a.openArchive(cmd.Args().First())
 	if err != nil {
 		return err
 	}
@@ -183,31 +172,15 @@ func (a *app) stateUnpack(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	if a.userHome() == "" {
-		return errors.New("state unpack: no home folder: set HOME")
-	}
-	u := statepack.NewUnpacker(a.userHome(), b.Home().Backups(), nil)
-	plan, err := u.Plan(ctx, arc, cmd.Args().Tail())
+	rep, err := b.StateUnpack(ctx, r, toolbed.UnpackOptions{
+		Tools: cmd.Args().Tail(), OverwriteNewer: cmd.Bool("overwrite-newer"), DryRun: dry})
 	if err != nil {
-		return err
-	}
-	plan.OverwriteNewer = cmd.Bool("overwrite-newer")
-	apply := u.Unpack
-	if dry {
-		apply = u.Check
-	}
-	res, err := apply(ctx, arc, plan)
-	if err != nil {
-		if p := a.out(cmd); !p.json && res != nil {
-			_ = p.Line("unpack stopped after %d files: %v", res.Written, err) // the error wins
+		if p := a.out(cmd); !p.json && rep.Result != nil {
+			_ = p.Line("unpack stopped after %d files: %v", rep.Result.Written, err) // the error wins
 		}
 		return err
 	}
-	merge, err := b.MergeLock(ctx, arc.Lock())
-	if err != nil {
-		return err
-	}
-	view := a.unpackView(b, arc.Manifest(), plan, res, merge, dry)
+	view := stateOutput{Unpack: rep.Plan, Result: rep.Result, Lock: &rep.Lock, Add: rep.Add, Next: rep.Next, DryRun: dry}
 	p := a.out(cmd)
 	if p.json {
 		return p.JSON(view)
@@ -215,186 +188,41 @@ func (a *app) stateUnpack(ctx context.Context, cmd *cli.Command) error {
 	return a.printUnpack(p, view)
 }
 
-// confirmLarge asks before a pack above statepack.LargeBytes.
-func (a *app) confirmLarge(cmd *cli.Command, plan *statepack.Plan) error {
-	if plan.Bytes <= statepack.LargeBytes {
-		return nil
-	}
-	ok, err := a.ask(cmd, fmt.Sprintf("Pack %s of state?", byteSize(plan.Bytes)))
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return errors.New("state pack: stopped; nothing written")
-	}
-	return nil
-}
-
-// statePlan opens the bed, selects the tools and plans the pack.
-func (a *app) statePlan(ctx context.Context, cmd *cli.Command) (*toolbed.Bed, stateSelection, *statepack.Plan, error) {
-	var sel stateSelection
+// stateNeeds gives the needs file of a state command as an absolute path.
+func (a *app) stateNeeds(cmd *cli.Command) (string, error) {
 	needs := cmd.String("needs")
-	if needs != "" && !filepath.IsAbs(needs) {
-		wd, err := a.opts.Getwd()
-		if err != nil {
-			return nil, sel, nil, fmt.Errorf("work folder: %w", err)
-		}
-		needs = filepath.Join(wd, needs)
+	if needs == "" || filepath.IsAbs(needs) {
+		return needs, nil
 	}
-	b, err := a.open(ctx, cmd, false, needs)
-	if err != nil {
-		return nil, sel, nil, err
-	}
-	if sel, err = a.selectState(cmd, b, needs); err != nil {
-		return nil, sel, nil, err
-	}
-	if a.userHome() == "" {
-		return nil, sel, nil, errors.New("state: no home folder: set HOME")
-	}
-	hints, err := statepack.NewLoginHints(execProbe{env: manager.Env{Path: filepath.SplitList(a.opts.Getenv("PATH"))}},
-		cmp.Or(a.opts.loginGOOS, toolbed.CurrentPlatform().OS()))
-	if err != nil {
-		return nil, sel, nil, err
-	}
-	plan, err := statepack.NewPacker(a.userHome(), hints, nil).Plan(ctx, sel.entries)
-	return b, sel, plan, err
+	return a.resolvePath(needs)
 }
 
-// selectState gives the named tools, else the tools of the needs file,
-// else each declared tool. A named tool with no state entry is listed as
-// no state; it can still have a login.
-func (a *app) selectState(cmd *cli.Command, b *toolbed.Bed, needsFile string) (stateSelection, error) {
-	var sel stateSelection
-	names := cmd.Args().Slice()
-	named := len(names) > 0
-	if needsFile != "" {
-		rf, err := toolbed.LoadRepoFile(needsFile)
-		if err != nil {
-			return sel, err
-		}
-		sel.needs, sel.needsFile = rf.Needs, filepath.ToSlash(a.tilde(needsFile))
-		if !strings.HasPrefix(sel.needsFile, "~/") {
-			sel.needsFile = filepath.Base(needsFile)
-		}
-		if !named {
-			names, named = rf.Needs, true
-		}
+// resolvePath gives path relative to the work folder.
+func (a *app) resolvePath(path string) (string, error) {
+	if filepath.IsAbs(path) {
+		return path, nil
 	}
-	set := b.Set()
-	if !named {
-		for _, d := range set.Tools() {
-			names = append(names, d.Name)
-		}
-	}
-	for _, n := range names {
-		d, ok := set.Lookup(n)
-		if !ok {
-			return sel, fmt.Errorf("%w: %s is not declared", toolbed.ErrNotFound, n)
-		}
-		sel.tools = append(sel.tools, n)
-		if d.Spec.State == nil {
-			sel.entries = append(sel.entries, statepack.Entry{Tool: n})
-			if named {
-				sel.noState = append(sel.noState, n)
-			}
-			continue
-		}
-		sel.entries = append(sel.entries, statepack.Entry{Tool: n, Path: d.Spec.State.Path, Skip: d.Spec.State.Skip})
-	}
-	if sel.needs == nil {
-		sel.needs = sel.tools
-	}
-	return sel, nil
-}
-
-// writePack writes the archive to out through out.partial with mode 0600,
-// or to stdout for -.
-func (a *app) writePack(ctx context.Context, b *toolbed.Bed, sel stateSelection, plan *statepack.Plan, out string) error {
-	lock, err := b.LockText(sel.tools)
+	wd, err := a.opts.Getwd()
 	if err != nil {
-		return err
+		return "", fmt.Errorf("work folder: %w", err)
 	}
-	meta := statepack.PackMeta{Needs: sel.needs, NeedsFile: sel.needsFile, Lock: lock,
-		ToolbedVersion: cmp.Or(a.opts.Build, "devel"), Platform: string(toolbed.CurrentPlatform())}
-	packer := statepack.NewPacker(a.userHome(), nil, nil)
-	if out == "-" {
-		return packer.Pack(ctx, plan, meta, a.opts.Stdout)
-	}
-	if !filepath.IsAbs(out) {
-		wd, err := a.opts.Getwd()
-		if err != nil {
-			return fmt.Errorf("work folder: %w", err)
-		}
-		out = filepath.Join(wd, out)
-	}
-	partial := out + ".partial"
-	f, err := os.OpenFile(partial, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
-	if err != nil {
-		return fmt.Errorf("write %s: %w", partial, err)
-	}
-	err = f.Chmod(0o600)
-	if err == nil {
-		err = packer.Pack(ctx, plan, meta, f)
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(partial, out)
-	}
-	if err != nil {
-		_ = os.Remove(partial) // the pack error wins
-		return fmt.Errorf("write %s: %w", out, err)
-	}
-	return nil
+	return filepath.Join(wd, path), nil
 }
 
 // openArchive opens a state file, or stdin for -.
-func (a *app) openArchive(name string) (*statepack.Archive, func(), error) {
-	r := a.opts.Stdin
-	done := func() {}
-	if name != "-" {
-		if !filepath.IsAbs(name) {
-			wd, err := a.opts.Getwd()
-			if err != nil {
-				return nil, nil, fmt.Errorf("work folder: %w", err)
-			}
-			name = filepath.Join(wd, name)
-		}
-		f, err := os.Open(name)
-		if err != nil {
-			return nil, nil, fmt.Errorf("state unpack: %w", err)
-		}
-		r, done = f, func() { _ = f.Close() } // a read-only file
+func (a *app) openArchive(name string) (io.Reader, func(), error) {
+	if name == "-" {
+		return a.opts.Stdin, func() {}, nil
 	}
-	arc, err := statepack.OpenArchive(r)
+	path, err := a.resolvePath(name)
 	if err != nil {
-		done()
 		return nil, nil, err
 	}
-	return arc, done, nil
-}
-
-// unpackView collects the output of unpack: the tools to add and the next
-// commands.
-func (a *app) unpackView(b *toolbed.Bed, m statepack.Manifest, plan *statepack.UnpackPlan, res *statepack.UnpackResult,
-	merge toolbed.LockMerge, dry bool) stateOutput {
-	view := stateOutput{Unpack: plan, Result: res, Lock: &merge, DryRun: dry}
-	set := b.Set()
-	for _, n := range m.Needs {
-		if _, ok := set.Lookup(n); !ok {
-			view.Add = append(view.Add, n)
-		}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, nil, fmt.Errorf("state unpack: %w", err)
 	}
-	next := a.opts.Name + " sync --locked"
-	if m.NeedsFile != "" {
-		next += " --needs " + m.NeedsFile
-	}
-	view.Next = append(view.Next, next)
-	for _, l := range plan.Logins {
-		view.Next = append(view.Next, l.Command)
-	}
-	return view
+	return f, func() { _ = f.Close() }, nil
 }
 
 func (a *app) printStatePlan(p printer, plan *statepack.Plan, noState []string) error {
@@ -414,7 +242,7 @@ func (a *app) printStatePlan(p printer, plan *statepack.Plan, noState []string) 
 		t.Row(l.Tool, loginText(l, "the new machine"))
 	}
 	for _, n := range noState {
-		if !slices.ContainsFunc(plan.Logins, func(l statepack.Login) bool { return l.Tool == n }) {
+		if !slicesContainsLogin(plan.Logins, n) {
 			t.Row(n, "no state")
 		}
 	}
@@ -434,6 +262,16 @@ func (a *app) printStatePlan(p printer, plan *statepack.Plan, noState []string) 
 		}
 	}
 	return nil
+}
+
+// slicesContainsLogin is true when a tool has a login in a plan.
+func slicesContainsLogin(logins []statepack.Login, tool string) bool {
+	for _, l := range logins {
+		if l.Tool == tool {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *app) printUnpack(p printer, v stateOutput) error {

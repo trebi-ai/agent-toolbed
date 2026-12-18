@@ -140,11 +140,17 @@ func (b *Bed) setEntry(bin Bin, w, cur BinEntry, exists, dry bool, rep *BinRepor
 // wantBin gives the entry that each declared command needs. An empty
 // Target is a stub.
 func (b *Bed) wantBin(ctx context.Context, ms []*manager.Manager) map[string]BinEntry {
+	return b.wantBinTools(ctx, ms, b.linkOrder(), true)
+}
+
+// wantBinTools gives the entry that each command of tools needs. withSelf
+// adds the link of the program itself.
+func (b *Bed) wantBinTools(ctx context.Context, ms []*manager.Manager, tools []Declared, withSelf bool) map[string]BinEntry {
 	want := map[string]BinEntry{}
-	if len(b.self) > 0 && commandName(b.self[0]) == SelfCommand {
+	if withSelf && len(b.self) > 0 && commandName(b.self[0]) == SelfCommand {
 		want[SelfCommand] = BinEntry{Command: SelfCommand, Target: b.self[0]}
 	}
-	for _, d := range b.linkOrder() {
+	for _, d := range tools {
 		cmds := b.binCommands(d)
 		if len(cmds) == 1 && cmds[0] == d.Name && len(b.env.FindAll(d.Name, b.home.Bin())) == 0 {
 			if bins := b.packageBins(ctx, ms, d.Name); len(bins) > 0 {

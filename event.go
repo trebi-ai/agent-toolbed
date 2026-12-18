@@ -1,0 +1,61 @@
+package toolbed
+
+import (
+	"time"
+
+	"github.com/trebi-ai/agent-toolbed/harness"
+)
+
+// Part is one part of a tool.
+type Part string
+
+// The parts of a tool.
+const (
+	PartCommands Part = "commands"
+	PartSkills   Part = "skills"
+	PartMCP      Part = "mcp"
+	PartLogin    Part = "login"
+)
+
+// Parts gives each part of a tool, in a fixed order.
+func Parts() []Part { return []Part{PartCommands, PartSkills, PartMCP, PartLogin} }
+
+// EventKind names the kind of an Event.
+type EventKind string
+
+// The kinds of event.
+const (
+	EventStep     EventKind = "step"
+	EventDone     EventKind = "done"
+	EventProgress EventKind = "progress"
+	EventNote     EventKind = "note"
+	EventWarn     EventKind = "warn"
+)
+
+// Event is one line of progress from a Bed command. Command is the name of
+// the method (sync, lock, import, state pack). A step starts one unit of
+// work (one tool, one part); the matching done ends it, with Err set on a
+// failure. Progress counts bytes or items in Done of Total. An event never
+// holds a secret or an env value.
+type Event struct {
+	Kind    EventKind  `json:"kind"`
+	Command string     `json:"command"`
+	Tool    string     `json:"tool,omitempty"`
+	Part    Part       `json:"part,omitempty"`
+	Harness harness.ID `json:"harness,omitempty"`
+	Text    string     `json:"text,omitempty"`
+	Done    int64      `json:"done,omitempty"`
+	Total   int64      `json:"total,omitempty"`
+	Err     string     `json:"error,omitempty"`
+	At      time.Time  `json:"at"`
+}
+
+// emit sends one event to Options.Events when it is not nil. It fills At.
+func (b *Bed) emit(e Event) {
+	if e.At.IsZero() {
+		e.At = time.Now()
+	}
+	if b.events != nil {
+		b.events(e)
+	}
+}

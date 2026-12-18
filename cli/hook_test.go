@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/trebi-ai/agent-toolbed/agentdoc"
 	"github.com/trebi-ai/agent-toolbed/internal/fileedit"
-	"github.com/trebi-ai/agent-toolbed/internal/skills"
 )
 
 // codeWord finds a command word in a code span or a code line.
@@ -272,13 +272,13 @@ func TestSkillsNameRealCommands(t *testing.T) {
 	t.Parallel()
 	root := Command(Options{})
 	var b bytes.Buffer
-	refs, err := skills.Refs()
+	refs, err := agentdoc.Refs()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, ref := range refs {
 		b.Reset()
-		if err := skills.Print(&b, "toolbed", "", []string{ref}); err != nil {
+		if err := agentdoc.Print(&b, "toolbed", "", []string{ref}); err != nil {
 			t.Fatal(err)
 		}
 		text := b.String()

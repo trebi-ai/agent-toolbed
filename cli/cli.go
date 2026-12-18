@@ -10,15 +10,14 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"runtime"
 	"slices"
-	"strings"
 
 	"github.com/urfave/cli/v3"
-	"golang.org/x/term"
 
 	toolbed "github.com/trebi-ai/agent-toolbed"
+	"github.com/trebi-ai/agent-toolbed/agentdoc"
 	"github.com/trebi-ai/agent-toolbed/harness"
-	"github.com/trebi-ai/agent-toolbed/internal/skills"
 )
 
 // Options configures the command tree.
@@ -89,7 +88,7 @@ const (
 
 // ErrNeedsAnswer means that a command must ask a question, but there is no
 // terminal and no --yes. It gives exit code 2.
-var ErrNeedsAnswer = errors.New("cli: needs an answer; run with --yes")
+var ErrNeedsAnswer = toolbed.ErrNeedsAnswer
 
 // Command gives the command tree.
 func Command(opts Options) *cli.Command {
@@ -160,6 +159,9 @@ func Run(ctx context.Context, opts Options, args []string) int {
 	if errors.As(err, &ue) || errors.Is(err, ErrNeedsAnswer) {
 		return ExitUsage
 	}
+	if errors.Is(err, toolbed.ErrCommandNotFound) {
+		return ExitNotFound
+	}
 	return ExitError
 }
 
@@ -180,6 +182,12 @@ func (a *app) open(ctx context.Context, cmd *cli.Command, dryRun bool, needs ...
 
 // openAt opens the bed with wd as the work folder.
 func (a *app) openAt(ctx context.Context, cmd *cli.Command, wd string, dryRun bool, needs ...string) (*toolbed.Bed, error) {
+	platform := toolbed.Platform("")
+	if a.opts.loginGOOS != "" {
+		platform = toolbed.Platform(a.opts.loginGOOS + "-" + runtime.GOARCH)
+	} else if a.opts.goos != "" {
+		platform = toolbed.Platform(a.opts.goos + "-" + runtime.GOARCH)
+	}
 	return toolbed.Open(ctx, toolbed.Options{
 		Home:       cmd.String("home"),
 		Config:     cmd.String("config"),
@@ -193,9 +201,38 @@ func (a *app) openAt(ctx context.Context, cmd *cli.Command, wd string, dryRun bo
 		ReadOnly:   a.readOnly(),
 		Name:       a.opts.Name,
 		Self:       a.self(cmd),
+		Platform:   platform,
 		HTTPClient: a.opts.HTTPClient,
 		Mise:       a.opts.Mise,
+		Asker:      &terminalAsker{in: a.opts.Stdin, out: a.opts.Stderr, yes: cmd.Bool("yes")},
+		Build:      a.opts.Build,
+		Hooks:      a.hookOptions(cmd, dryRun),
 	})
+}
+
+// hookOptions gives the options of the hooks from the flags and the
+// test fields.
+func (a *app) hookOptions(cmd *cli.Command, dry bool) *harness.HookOptions {
+	home := toolbed.NewHome(cmd.String("home"))
+	var tested map[harness.ID]bool
+	if a.opts.harnessTested != nil {
+		tested = make(map[harness.ID]bool, len(a.opts.harnessTested))
+		for k, v := range a.opts.harnessTested {
+			tested[harness.ID(k)] = v
+		}
+	}
+	return &harness.HookOptions{
+		UserHome:  a.userHome(),
+		Getenv:    a.opts.Getenv,
+		GOOS:      a.goos(),
+		Self:      a.self(cmd),
+		Bin:       home.Bin(),
+		Backups:   home.Backups(),
+		DryRun:    dry,
+		Documents: a.opts.docs,
+		UserPath:  a.opts.userPath,
+		Tested:    tested,
+	}
 }
 
 // self is the argv that a stub runs: Self, plus --home and --config when
@@ -228,35 +265,6 @@ func (a *app) out(cmd *cli.Command) printer {
 	return printer{w: a.opts.Stdout, json: cmd.Bool("json")}
 }
 
-// ask asks a yes or no question on the terminal. With --yes it gives true.
-// With no terminal it gives ErrNeedsAnswer.
-func (a *app) ask(cmd *cli.Command, question string) (bool, error) {
-	if cmd.Bool("yes") {
-		return true, nil
-	}
-	f, ok := a.terminal()
-	if !ok {
-		return false, ErrNeedsAnswer
-	}
-	fmt.Fprintf(a.opts.Stderr, "%s [y/N] ", question)
-	var answer string
-	_, _ = fmt.Fscanln(f, &answer) // an empty line is no
-	return strings.EqualFold(answer, "y") || strings.EqualFold(answer, "yes"), nil
-}
-
-// terminal gives Stdin when it is a terminal.
-func (a *app) terminal() (*os.File, bool) {
-	f, ok := a.opts.Stdin.(*os.File)
-	if !ok {
-		return nil, false
-	}
-	// /dev/null is a character device too, so ask the terminal.
-	if !term.IsTerminal(int(f.Fd())) {
-		return nil, false
-	}
-	return f, true
-}
-
 func (a *app) versionCommand() *cli.Command {
 	return &cli.Command{
 		Name:  "version",
@@ -278,8 +286,8 @@ func (a *app) skillsCommand() *cli.Command {
 		Usage:     "Print the toolbed skills for the current agent session",
 		ArgsUsage: "[refs...]",
 		Action: func(_ context.Context, cmd *cli.Command) error {
-			err := skills.Print(a.opts.Stdout, a.opts.Name, a.opts.Build, cmd.Args().Slice())
-			if errors.Is(err, skills.ErrUnknownRef) {
+			err := agentdoc.Print(a.opts.Stdout, a.opts.Name, a.opts.Build, cmd.Args().Slice())
+			if errors.Is(err, agentdoc.ErrUnknownRef) {
 				return usageError{err}
 			}
 			return err

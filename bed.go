@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/trebi-ai/agent-toolbed/harness"
 	"github.com/trebi-ai/agent-toolbed/manager"
 )
 
@@ -60,6 +61,16 @@ type Options struct {
 	// downloads the pinned release when an install needs it.
 	Mise   string
 	Logger *slog.Logger
+	// Asker answers the questions of the library. Nil gives ErrNeedsAnswer.
+	Asker Asker
+	// Events receives the progress events. Nil sends none.
+	Events func(Event)
+	// Hooks configures the hooks of the machine. Nil derives them from
+	// the bed.
+	Hooks *harness.HookOptions
+	// Build is the version for the state manifest and the lock written_by.
+	// Empty is the module version.
+	Build string
 }
 
 // Bed is the tools of this machine: the layers, the lock and the managers.
@@ -82,6 +93,9 @@ type Bed struct {
 	miseProg string
 	log      *slog.Logger
 	workDir  string
+	asker    Asker
+	events   func(Event)
+	hookOpts *harness.HookOptions
 	// badManagers names the user manager files that do not parse. The
 	// bed works without them, and Doctor reports them.
 	badManagers error
@@ -224,7 +238,8 @@ func Open(_ context.Context, o Options) (*Bed, error) {
 	home := NewHome(o.Home)
 	b := &Bed{home: home, dryRun: o.DryRun, readOnly: o.ReadOnly, log: cmp.Or(o.Logger, slog.Default()),
 		platform: cmp.Or(o.Platform, CurrentPlatform()), name: cmp.Or(o.Name, "toolbed"),
-		self: slices.Clone(o.Self), http: o.HTTPClient, miseProg: o.Mise, workDir: o.WorkDir, build: moduleVersion()}
+		self: slices.Clone(o.Self), http: o.HTTPClient, miseProg: o.Mise, workDir: o.WorkDir,
+		build: cmp.Or(o.Build, moduleVersion()), asker: o.Asker, events: o.Events, hookOpts: o.Hooks}
 	b.log = b.log.With("source", "toolbed")
 	b.env = manager.Env{Home: o.UserHome, Path: filepath.SplitList(o.Path), GOOS: b.platform.OS(), Getenv: o.Getenv}
 	cfgPath := cmp.Or(o.Config, home.Config())
@@ -289,14 +304,15 @@ func (b *Bed) ManagerLabel(name string) string {
 // ProjectFile. With a copy on this machine, it locks the version, the
 // commands and the source of the copy.
 func (b *Bed) Add(ctx context.Context, name string, o AddOptions) (Change, error) {
-	if err := b.writable(); err != nil {
+	if err := b.checkAdd(name, o); err != nil {
 		return Change{}, err
 	}
-	if err := checkName(name); err != nil {
-		return Change{}, err
-	}
-	if o.ProjectFile && (o.From != "" || o.State != nil) {
-		return Change{}, fmt.Errorf("%w: --from and --state go to toolbed.yaml; the repository file holds only names", ErrInvalid)
+	if o.Copy == "" {
+		copy, err := b.pickCopy(ctx, name)
+		if err != nil {
+			return Change{}, err
+		}
+		o.Copy = copy
 	}
 	var ch Change
 	found := false
@@ -450,6 +466,20 @@ func (b *Bed) Which(ctx context.Context, command string) (Which, error) {
 	return w, nil
 }
 
+// checkAdd checks the name and the options of Add.
+func (b *Bed) checkAdd(name string, o AddOptions) error {
+	if err := b.writable(); err != nil {
+		return err
+	}
+	if err := checkName(name); err != nil {
+		return err
+	}
+	if o.ProjectFile && (o.From != "" || o.State != nil) {
+		return fmt.Errorf("%w: --from and --state go to toolbed.yaml; the repository file holds only names", ErrInvalid)
+	}
+	return nil
+}
+
 func (b *Bed) load(cfgPath, workDir, userHome string) error {
 	cfg, err := LoadConfig(cfgPath)
 	if err != nil {
@@ -591,6 +621,45 @@ func (b *Bed) miseLink(commands []string) string {
 		}
 	}
 	return ""
+}
+
+// pickCopy asks which copy to lock when two managers or two versions give
+// the tool. Empty is the first copy on PATH.
+func (b *Bed) pickCopy(ctx context.Context, name string) (string, error) {
+	w, err := b.Which(ctx, name)
+	if err != nil || !twoCopies(w.Copies) {
+		return "", err
+	}
+	q := Question{Kind: AskPickCopy, Subject: name, Text: fmt.Sprintf(
+		"two copies of %s: %s and %s. Lock the first on PATH?",
+		name, b.copyName(w.Copies[0]), b.copyName(w.Copies[1]))}
+	ok, err := b.confirm(ctx, q)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", fmt.Errorf("two copies of %s: nothing changed; put the copy that you want first on PATH", name)
+	}
+	return w.Copies[0].Path, nil
+}
+
+// copyName names one copy for a question.
+func (b *Bed) copyName(c manager.Package) string {
+	if c.Manager == "" {
+		return "no manager"
+	}
+	return b.ManagerLabel(c.Manager) + " " + c.Name
+}
+
+// twoCopies is true when the copies come from two managers or have two
+// versions.
+func twoCopies(cs []manager.Package) bool {
+	for _, c := range cs[min(1, len(cs)):] {
+		if c.Manager != cs[0].Manager || c.Version != cs[0].Version {
+			return true
+		}
+	}
+	return false
 }
 
 // lockCopy writes the lock entry of a copy on this machine. It gives false

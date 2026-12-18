@@ -75,20 +75,25 @@ func (b *Bed) LockTools(ctx context.Context, o LockOptions) (LockReport, error) 
 		return rep, err
 	}
 	for _, n := range names {
+		b.emit(Event{Kind: EventStep, Command: "lock", Tool: n, Part: PartCommands})
 		d, ok := set.Lookup(n)
 		if !ok {
-			return rep, fmt.Errorf("%w: %s is not declared; run `%s add %s`", ErrNotFound, n, b.name, n)
+			err := fmt.Errorf("%w: %s is not declared; run `%s add %s`", ErrNotFound, n, b.name, n)
+			b.emit(Event{Kind: EventDone, Command: "lock", Tool: n, Part: PartCommands, Err: err.Error()})
+			return rep, err
 		}
 		c := b.candidate(ctx, ms, d)
 		warns := b.lockOne(ctx, &c, o.Platforms)
 		rep.Warnings = append(rep.Warnings, warns...)
 		old, _ := b.lock.Entry(n)
 		if c.entry.Version == "" || (c.had && reflect.DeepEqual(old, c.entry)) {
+			b.emit(Event{Kind: EventDone, Command: "lock", Tool: n, Part: PartCommands})
 			continue
 		}
 		b.lock.Set(n, c.entry)
 		rep.Changes = append(rep.Changes, LockChange{Tool: n, From: old.Version, To: c.entry.Version,
 			Manager: c.copy.Manager, Source: c.entry.Source, Platforms: len(c.entry.Assets)})
+		b.emit(Event{Kind: EventDone, Command: "lock", Tool: n, Part: PartCommands})
 	}
 	if dry || len(rep.Changes) == 0 {
 		return rep, nil

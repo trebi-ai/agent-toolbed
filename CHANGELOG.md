@@ -3,6 +3,11 @@
 ## [Unreleased]
 
 - Breaking: the binary, the home, the env vars, the repository file, the marked blocks, and the release assets use the name toolbed. There is no migration: run `toolbed setup` again and move the old config file to `~/.toolbed/toolbed.yaml` by hand.
+- Breaking: `internal/hook` and the shell text moved to the public package `harness`. `cli.ErrNeedsAnswer` is an alias of `toolbed.ErrNeedsAnswer`.
+- `Bed` gives each command as one method with a typed result: `Setup`, `Uninstall` with `DryRun` and `Hooks`, `Env`, `ExecPlan`, `Session`, `Hooks`, `StatePlan`, `StatePack`, `StatePackFile`, `StateUnpack`, `ImportPlan`, and `Import`. `Home.SessionFallback` runs the session hook with no config. `Options` takes `Asker`, `Events`, `Hooks`, and `Build`.
+- `Asker` with `Question`, `Option`, `QuestionKind`, `ErrNeedsAnswer`, `ErrCanceled`, and `ErrCommandNotFound` lets a product ask the same questions in its own UI. `Event`, `EventKind`, and `Part` carry progress to `Options.Events`. The contract file `contract/event.v1.json` shows each event kind.
+- The public package `agentdoc` prints the skill of the tool for agents. It replaces `internal/skills`.
+- `doctor` checks the hook findings from `harness` and, on Windows, the execution policy of Windows PowerShell.
 
 ## [v0.1.1] - 2026-12-08
 

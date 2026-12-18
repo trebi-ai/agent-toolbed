@@ -25,6 +25,12 @@ const ViewMaxAge = 7 * 24 * time.Hour
 // <home>/bin. The tools must be declared, for example by a needs file in
 // Options.Needs.
 func (b *Bed) View(ctx context.Context, needs []string) (string, error) {
+	return b.viewNamed(ctx, needs)
+}
+
+// viewNamed is View. The names may come from a needs file and need no
+// declaration in the config.
+func (b *Bed) viewNamed(ctx context.Context, needs []string) (string, error) {
 	names := slices.Clone(needs)
 	slices.Sort(names)
 	names = slices.Compact(names)
@@ -34,12 +40,7 @@ func (b *Bed) View(ctx context.Context, needs []string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	want := map[string]BinEntry{}
-	for c, e := range b.wantBin(ctx, ms) {
-		if slices.Contains(names, e.Tool) {
-			want[c] = e
-		}
-	}
+	want := b.wantBinTools(ctx, ms, b.toolsNamed(names), false)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", fmt.Errorf("make %s: %w", dir, err)
 	}
@@ -65,6 +66,21 @@ func (b *Bed) View(ctx context.Context, needs []string) (string, error) {
 		return "", fmt.Errorf("mark %s as used: %w", dir, err)
 	}
 	return dir, nil
+}
+
+// toolsNamed gives the declared tools of names, with the needs layer for a
+// name that this config does not declare.
+func (b *Bed) toolsNamed(names []string) []Declared {
+	set := b.Set()
+	out := make([]Declared, 0, len(names))
+	for _, n := range names {
+		if d, ok := set.Lookup(n); ok {
+			out = append(out, d)
+			continue
+		}
+		out = append(out, Declared{Name: n, Layer: LayerNeeds})
+	}
+	return out
 }
 
 // PruneViews removes each view that no call used for maxAge, and gives

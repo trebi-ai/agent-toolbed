@@ -1,26 +1,18 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
-	"path/filepath"
-	"runtime"
-	"slices"
 	"strings"
-	"time"
 
 	"github.com/urfave/cli/v3"
 
 	toolbed "github.com/trebi-ai/agent-toolbed"
-
 	"github.com/trebi-ai/agent-toolbed/harness"
 )
-
-// noticeTimeout limits the version notices at shell start.
-const noticeTimeout = 2 * time.Second
 
 func (a *app) envCommand() *cli.Command {
 	return &cli.Command{
@@ -35,7 +27,16 @@ func (a *app) envCommand() *cli.Command {
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			home := toolbed.NewHome(cmd.String("home"))
 			if cmd.Bool("claude") {
-				_, err := fmt.Fprintln(a.opts.Stdout, harness.EnvLine(home.Bin()))
+				b, err := a.open(ctx, cmd, false)
+				if err != nil {
+					_, werr := fmt.Fprintln(a.opts.Stdout, harness.EnvLine(home.Bin()))
+					return werr
+				}
+				text, err := b.Env(ctx, toolbed.EnvOptions{Claude: true})
+				if err != nil {
+					return err
+				}
+				_, err = fmt.Fprint(a.opts.Stdout, text)
 				return err
 			}
 			sh, err := a.shellOf(cmd)
@@ -43,7 +44,6 @@ func (a *app) envCommand() *cli.Command {
 				return err
 			}
 			strict, needs := cmd.Bool("strict"), cmd.String("needs")
-			o := harness.EnvOptions{Bin: home.Bin(), Self: a.self(cmd), Hint: !strict, Strict: strict, System: a.systemPath()}
 			b, err := a.open(ctx, cmd, false, needs)
 			switch {
 			case err != nil && needs != "":
@@ -51,16 +51,17 @@ func (a *app) envCommand() *cli.Command {
 			case err != nil:
 				// The PATH line needs no config, so the shell still gets it.
 				fmt.Fprintf(a.opts.Stderr, "%s: %v\n", a.opts.Name, err)
+				_, werr := fmt.Fprint(a.opts.Stdout, sh.Env(harness.EnvOptions{
+					Bin: home.Bin(), Self: a.self(cmd), Hint: !strict, Strict: strict, System: a.systemFolders()}))
+				return werr
 			default:
-				if o.Bin, err = a.viewOf(ctx, b, needs, home.Bin()); err != nil {
+				text, err := b.Env(ctx, toolbed.EnvOptions{Shell: sh, Strict: strict, Needs: needs})
+				if err != nil {
 					return err
 				}
-				if !strict {
-					o.Notices = a.notices(ctx, b)
-				}
+				_, err = fmt.Fprint(a.opts.Stdout, text)
+				return err
 			}
-			_, err = fmt.Fprint(a.opts.Stdout, sh.Env(o))
-			return err
 		},
 	}
 }
@@ -73,7 +74,7 @@ func (a *app) execCommand() *cli.Command {
 		ArgsUsage:    "-- <command> [args...]",
 		StopOnNthArg: &stop,
 		Flags: []cli.Flag{
-			&cli.BoolFlag{Name: "strict", Usage: "PATH is only the tools and the system folders (" + strings.Join(a.systemPath(), string(os.PathListSeparator)) + ")"},
+			&cli.BoolFlag{Name: "strict", Usage: "PATH is only the tools and the system folders (" + strings.Join(a.systemFolders(), string(os.PathListSeparator)) + ")"},
 			&cli.StringFlag{Name: "needs", Usage: "only the tools of this needs file"},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -84,26 +85,16 @@ func (a *app) execCommand() *cli.Command {
 			if len(argv) == 0 {
 				return usageError{errors.New("exec: want a command")}
 			}
-			dir := toolbed.NewHome(cmd.String("home")).Bin()
-			if needs := cmd.String("needs"); needs != "" {
-				b, err := a.open(ctx, cmd, false, needs)
-				if err != nil {
-					return err
-				}
-				if dir, err = a.viewOf(ctx, b, needs, dir); err != nil {
-					return err
-				}
+			needs := cmd.String("needs")
+			b, err := a.open(ctx, cmd, false, needs)
+			if err != nil {
+				return err
 			}
-			path := appendPath(a.opts.Getenv("PATH"), dir)
-			if cmd.Bool("strict") {
-				path = strings.Join(append([]string{dir}, a.systemPath()...), string(os.PathListSeparator))
+			plan, err := b.ExecPlan(ctx, argv, toolbed.ExecOptions{Strict: cmd.Bool("strict"), Needs: needs})
+			if err != nil {
+				return err
 			}
-			prog, ok := lookPath(argv[0], path)
-			if !ok {
-				fmt.Fprintf(a.opts.Stderr, "%s: %s: not found on PATH\n", a.opts.Name, argv[0])
-				return exitError{ExitNotFound}
-			}
-			code, err := a.opts.Exec(prog, argv, []string{"PATH=" + path})
+			code, err := a.opts.Exec(plan.Program, plan.Argv, plan.Env)
 			if err != nil {
 				return err
 			}
@@ -131,74 +122,11 @@ func (a *app) shellOf(cmd *cli.Command) (harness.Shell, error) {
 	return harness.Bash, nil
 }
 
-// viewOf gives the view of the tools of a needs file, else bin.
-func (a *app) viewOf(ctx context.Context, b *toolbed.Bed, needs, bin string) (string, error) {
-	if needs == "" {
-		return bin, nil
+// systemFolders gives the system folders of a strict PATH for the help
+// text.
+func (a *app) systemFolders() []string {
+	if a.goos() == "windows" {
+		return harness.WindowsSystemPath(cmp.Or(a.opts.Getenv("SystemRoot"), `C:\Windows`))
 	}
-	rf, err := toolbed.LoadRepoFile(needs)
-	if err != nil {
-		return "", err
-	}
-	return b.View(ctx, rf.Needs)
-}
-
-// notices gives the text of each new version mismatch. A slow or failed
-// check gives none, so a shell start never waits long.
-func (a *app) notices(ctx context.Context, b *toolbed.Bed) []string {
-	ctx, cancel := context.WithTimeout(ctx, noticeTimeout)
-	defer cancel()
-	ns, err := b.Notices(ctx, toolbed.NoticeOptions{Once: true})
-	if err != nil {
-		return nil
-	}
-	out := make([]string, len(ns))
-	for i, n := range ns {
-		out[i] = n.Text
-	}
-	return out
-}
-
-// appendPath puts dir at the end of path, when path does not have it.
-func appendPath(path, dir string) string {
-	list := filepath.SplitList(path)
-	if slices.Contains(list, dir) {
-		return path
-	}
-	return strings.Join(append(slices.DeleteFunc(list, func(p string) bool { return p == "" }), dir), string(os.PathListSeparator))
-}
-
-// lookPath finds a program in the folders of path. A name with a folder
-// is the program itself.
-func lookPath(name, path string) (string, bool) {
-	if strings.ContainsRune(name, filepath.Separator) || strings.ContainsRune(name, '/') {
-		p, err := exec.LookPath(name)
-		return p, err == nil
-	}
-	for _, dir := range filepath.SplitList(path) {
-		if dir == "" {
-			continue
-		}
-		if p, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
-			return p, true
-		}
-	}
-	return "", false
-}
-
-// mergeEnv gives base with the KEY=VALUE entries of set in place of the
-// same keys. Keys on Windows have no case.
-func mergeEnv(base, set []string) []string {
-	if len(set) == 0 {
-		return base
-	}
-	same := func(a, b string) bool {
-		ka, _, _ := strings.Cut(a, "=")
-		kb, _, _ := strings.Cut(b, "=")
-		return ka == kb || (runtime.GOOS == "windows" && strings.EqualFold(ka, kb))
-	}
-	out := slices.DeleteFunc(slices.Clone(base), func(e string) bool {
-		return slices.ContainsFunc(set, func(s string) bool { return same(e, s) })
-	})
-	return append(out, set...)
+	return harness.SystemPath()
 }

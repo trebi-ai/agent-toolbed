@@ -124,6 +124,8 @@ type ImportResult struct {
 	Locked       []string            `json:"locked"`
 	Skipped      []Skip              `json:"skipped"`
 	DryRun       bool                `json:"dry_run"`
+	// Plan is the plan of this import, for the CLI to print.
+	Plan *ImportPlan `json:"-"`
 }
 
 // CommandOwners gives the packages of this machine that give each command
@@ -246,6 +248,8 @@ var (
 	ErrUnknownManager = errors.New("toolbed: unknown manager")
 	ErrUnknownName    = errors.New("toolbed: no such candidate")
 	ErrAmbiguous      = errors.New("toolbed: the command has two owners")
+	// ErrCanceled means that the user left the picker.
+	ErrCanceled = errors.New("toolbed: canceled: nothing written")
 
 	// commandWord is a word that can be a command name.
 	commandWord = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.+@-]*$`)
@@ -262,6 +266,180 @@ func NewImporter(deps ImporterDeps) *Importer {
 		im.projects = NewProjectResolver(deps.UserHome, nil)
 	}
 	return im
+}
+
+// ImportPlan builds the Importer from the bed and plans an import.
+func (b *Bed) ImportPlan(ctx context.Context, spec ImportSpec) (*ImportPlan, error) {
+	plan, err := b.newImporter(b.defaultTempDirs()).Plan(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	b.emit(Event{Kind: EventProgress, Command: "import", Done: int64(plan.Scan.Files), Total: int64(plan.Scan.Files)})
+	return plan, nil
+}
+
+// ImportOptions configures Import. Select names tools to import, else
+// Choose runs.
+type ImportOptions struct {
+	Spec     ImportSpec
+	Select   []string
+	DryRun   bool
+	TempDirs []string
+}
+
+// Import plans the import, asks for the selection, and applies it.
+func (b *Bed) Import(ctx context.Context, o ImportOptions) (*ImportResult, error) {
+	dirs := b.defaultTempDirs()
+	if o.TempDirs != nil {
+		dirs = o.TempDirs
+	}
+	plan, err := b.newImporter(dirs).Plan(ctx, o.Spec)
+	if err != nil {
+		return nil, err
+	}
+	b.emit(Event{Kind: EventProgress, Command: "import", Done: int64(plan.Scan.Files), Total: int64(plan.Scan.Files)})
+	dry := o.DryRun || b.dryRun
+	res := newImportResult(plan, dry)
+	sel, err := b.importSelection(ctx, plan, o.Select)
+	if err != nil {
+		return res, err
+	}
+	if !dry {
+		if err := b.writable(); err != nil {
+			return res, err
+		}
+	}
+	out, err := b.newImporter(dirs).Apply(ctx, plan, sel, dry)
+	if out != nil {
+		out.Plan = plan
+		return out, err
+	}
+	return res, err
+}
+
+// importSelection asks for the tools of an import. With names, it confirms
+// them; else it chooses from the groups and confirms the base tools.
+func (b *Bed) importSelection(ctx context.Context, plan *ImportPlan, names []string) (Selection, error) {
+	if len(names) > 0 {
+		sel, err := plan.Select(names)
+		if err != nil {
+			return Selection{}, err
+		}
+		ok, err := b.confirm(ctx, Question{Kind: AskImport, Text: fmt.Sprintf("Import %s?", strings.Join(sel.Names, ", "))})
+		if err != nil {
+			return Selection{}, err
+		}
+		if !ok {
+			return Selection{}, ErrCanceled
+		}
+		return sel, nil
+	}
+	q := importQuestion(plan)
+	keys, err := b.choose(ctx, q, importOptions(plan))
+	if err != nil {
+		return Selection{}, err
+	}
+	sel := Selection{Names: keys}
+	base := planGroupNames(plan, GroupBase)
+	if len(base) == 0 {
+		return sel, nil
+	}
+	ok, err := b.confirm(ctx, Question{Kind: AskImportBase, Text: fmt.Sprintf("Add the base tools %s?", strings.Join(base, ", "))})
+	if err != nil || !ok {
+		return sel, err
+	}
+	sel.Names = append(sel.Names, base...)
+	return sel, nil
+}
+
+// importQuestion gives the question of the import picker.
+func importQuestion(plan *ImportPlan) Question {
+	q := Question{Kind: AskImport, Multi: true, Text: "Space to select, Enter to import"}
+	for _, g := range []Group{GroupDeclared, GroupNoise} {
+		if ns := planGroupNames(plan, g); len(ns) > 0 {
+			q.Detail = append(q.Detail, fmt.Sprintf("%s: %s", g, strings.Join(ns, ", ")))
+		}
+	}
+	return q
+}
+
+// importOptions gives the choices of the import picker.
+func importOptions(plan *ImportPlan) []Option {
+	var opts []Option
+	for _, g := range []Group{GroupYours, GroupProject, GroupAdHoc} {
+		for _, c := range plan.Candidates {
+			if c.Group == g {
+				opts = append(opts, Option{Key: c.Name, Label: candidateLabel(c), Selected: c.Selected})
+			}
+		}
+	}
+	return opts
+}
+
+// newImporter builds the Importer of the bed.
+func (b *Bed) newImporter(tempDirs []string) *Importer {
+	return NewImporter(ImporterDeps{Owners: b, Sources: b, Adder: b, Declared: b,
+		Projects: NewProjectResolver(b.env.Home, tempDirs), UserHome: b.env.Home,
+		LogEnv: sessionlog.Env{ClaudeConfigDir: b.getenvValue("CLAUDE_CONFIG_DIR"),
+			CodexHome: b.getenvValue("CODEX_HOME"), HistFile: b.getenvValue("HISTFILE")},
+		Logger: b.log})
+}
+
+// defaultTempDirs are the folders whose work has no project.
+func (b *Bed) defaultTempDirs() []string {
+	dirs := []string{b.getenvValue("TMPDIR"), b.getenvValue("TEMP"), "/tmp", "/private/tmp"}
+	if b.platform.OS() == "darwin" {
+		dirs = append(dirs, "/var/folders", "/private/var/folders")
+	}
+	return dirs
+}
+
+// newImportResult gives an empty import result with the plan.
+func newImportResult(plan *ImportPlan, dry bool) *ImportResult {
+	return &ImportResult{Version: importPlanVersion, Tools: []string{}, ProjectFiles: []ProjectFileChange{},
+		Locked: []string{}, Skipped: []Skip{}, DryRun: dry, Plan: plan}
+}
+
+// planGroupNames gives the candidate names of a group.
+func planGroupNames(plan *ImportPlan, g Group) []string {
+	var names []string
+	for _, c := range plan.Candidates {
+		if c.Group == g {
+			names = append(names, c.Name)
+		}
+	}
+	return names
+}
+
+// candidateLabel is the label of one candidate in the picker.
+func candidateLabel(c Candidate) string {
+	var projects []string
+	for _, p := range c.Projects {
+		projects = append(projects, fmt.Sprintf("%s %d", p.Name, p.Sessions))
+	}
+	if len(projects) > 3 {
+		projects = append(projects[:3], fmt.Sprintf("+%d", len(projects)-3))
+	}
+	proj := strings.Join(projects, ", ")
+	if c.OutsideSessions > 0 {
+		proj = strings.TrimPrefix(proj+fmt.Sprintf(", %d outside", c.OutsideSessions), ", ")
+	}
+	src := cmp.Or(c.Source, "no source")
+	var warns []string
+	for _, w := range c.Warnings {
+		warns = append(warns, string(w.Code))
+	}
+	cells := []string{c.Name, c.Version, plural(c.Sessions, "session"), proj, src, strings.Join(warns, ",")}
+	cells = slices.DeleteFunc(cells, func(s string) bool { return s == "" })
+	return fmt.Sprintf("%-8s %s", c.Group, strings.Join(cells, "  "))
+}
+
+// plural gives "1 session" or "2 sessions".
+func plural(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	return fmt.Sprintf("%d %ss", n, word)
 }
 
 // Plan reads the session logs, maps each command to its package, counts

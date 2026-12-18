@@ -236,6 +236,11 @@ func (b *Bed) LockText(tools []string) ([]byte, error) {
 // It never changes an entry that is here: a different version goes to
 // Differs. With DryRun it writes nothing.
 func (b *Bed) MergeLock(ctx context.Context, text []byte) (LockMerge, error) {
+	return b.mergeLock(ctx, text, b.dryRun)
+}
+
+// mergeLock is MergeLock with its own dry flag.
+func (b *Bed) mergeLock(ctx context.Context, text []byte, dry bool) (LockMerge, error) {
 	var m LockMerge
 	if len(bytes.TrimSpace(text)) == 0 {
 		return m, nil
@@ -244,7 +249,7 @@ func (b *Bed) MergeLock(ctx context.Context, text []byte) (LockMerge, error) {
 	if err := other.decode(text, "the other lock"); err != nil {
 		return m, err
 	}
-	if !b.dryRun {
+	if !dry {
 		unlock, err := b.beginWrite(ctx)
 		if err != nil {
 			return m, err
@@ -267,7 +272,7 @@ func (b *Bed) MergeLock(ctx context.Context, text []byte) (LockMerge, error) {
 			m.Differs = append(m.Differs, LockDiff{Tool: n, Here: here.Version, Other: e.Version})
 		}
 	}
-	if b.dryRun || len(m.Added) == 0 {
+	if dry || len(m.Added) == 0 {
 		return m, nil
 	}
 	return m, b.lock.Save()

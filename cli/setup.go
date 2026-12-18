@@ -30,13 +30,6 @@ type uninstallView struct {
 	DryRun bool `json:"dry_run"`
 }
 
-// setupRun is the state of one setup call.
-type setupRun struct {
-	view  setupView
-	lines []string
-	fail  bool
-}
-
 func (a *app) setupCommand() *cli.Command {
 	return &cli.Command{
 		Name:  "setup",
@@ -52,29 +45,23 @@ func (a *app) setupCommand() *cli.Command {
 				return err
 			}
 			dry := cmd.Bool("dry-run")
-			home := toolbed.NewHome(cmd.String("home"))
-			if !dry {
-				if err := home.Ensure(); err != nil {
-					return err
-				}
-			}
 			b, err := a.open(ctx, cmd, dry)
 			if err != nil {
 				return err
 			}
-			run := &setupRun{view: setupView{DryRun: dry, Managers: []string{}, Hooks: []harness.HookStatus{}}}
-			if err := a.setupManagers(ctx, b, run); err != nil {
+			sel, err := a.hookSelect(cmd, b.Hooks())
+			if err != nil {
 				return err
 			}
-			if !cmd.Bool("no-hooks") {
-				if err := a.setupHooks(ctx, cmd, run, dry); err != nil {
-					return err
+			rep, err := b.Setup(ctx, toolbed.SetupOptions{Shells: sel.Shells, Harnesses: sel.Harnesses,
+				NoHooks: cmd.Bool("no-hooks"), DryRun: dry})
+			if err != nil {
+				if errors.Is(err, harness.ErrUnknownShell) {
+					return usageError{errors.New("$SHELL names no known shell; use --shell bash, zsh, fish or pwsh")}
 				}
-			}
-			if run.view.Bin, err = b.Reconcile(ctx); err != nil {
 				return err
 			}
-			return a.printSetup(cmd, run)
+			return a.printSetup(cmd, rep)
 		},
 	}
 }
@@ -93,32 +80,19 @@ func (a *app) uninstallCommand() *cli.Command {
 			}
 			dry, purge := cmd.Bool("dry-run"), cmd.Bool("purge")
 			home := toolbed.NewHome(cmd.String("home"))
-			if purge && !dry {
-				ok, err := a.ask(cmd, fmt.Sprintf("Remove %s, except backups/? Each installed tool stays.", a.tilde(home.Dir())))
-				if err != nil {
-					return err
-				}
-				if !ok {
-					return a.out(cmd).Line("nothing removed")
-				}
-			}
-			h := a.hooks(cmd, dry)
-			sts, err := h.RemoveAll(ctx)
-			if err != nil {
-				return err
-			}
-			view := uninstallView{DryRun: dry, Hooks: sts}
-			if view.Hooks == nil {
-				view.Hooks = []harness.HookStatus{}
-			}
-			failed := slices.ContainsFunc(sts, func(st harness.HookStatus) bool { return st.Error != "" })
 			b, err := a.open(ctx, cmd, dry)
 			if err != nil {
 				return err
 			}
-			if view.UninstallReport, err = b.Uninstall(ctx, toolbed.UninstallOptions{Purge: purge}); err != nil {
+			rep, err := b.Uninstall(ctx, toolbed.UninstallOptions{Purge: purge, DryRun: dry})
+			if err != nil {
 				return err
 			}
+			view := uninstallView{Hooks: rep.Hooks, UninstallReport: rep, DryRun: dry}
+			if view.Hooks == nil {
+				view.Hooks = []harness.HookStatus{}
+			}
+			failed := slices.ContainsFunc(rep.Hooks, func(st harness.HookStatus) bool { return st.Error != "" })
 			if err := a.printUninstall(cmd, view, home, purge); err != nil {
 				return err
 			}
@@ -130,89 +104,53 @@ func (a *app) uninstallCommand() *cli.Command {
 	}
 }
 
-func (a *app) setupManagers(ctx context.Context, b *toolbed.Bed, run *setupRun) error {
-	ms, err := b.Managers(ctx)
-	if err != nil {
-		return err
+func (a *app) printSetup(cmd *cli.Command, rep toolbed.SetupReport) error {
+	view := setupView{Managers: rep.Managers, Hooks: rep.Hooks, Notes: rep.Notes, Bin: rep.Bin, DryRun: rep.DryRun}
+	if view.Managers == nil {
+		view.Managers = []string{}
 	}
-	for _, m := range ms {
-		run.view.Managers = append(run.view.Managers, m.Name())
+	if view.Hooks == nil {
+		view.Hooks = []harness.HookStatus{}
 	}
-	line := "Managers  ✓ " + strings.Join(run.view.Managers, "  ")
-	if len(ms) == 0 {
+	var lines []string
+	line := "Managers  ✓ " + strings.Join(view.Managers, "  ")
+	if len(view.Managers) == 0 {
 		line = "Managers  · none found"
 	}
-	run.lines = append(run.lines, line)
-	return nil
-}
-
-// setupHooks adds the block of each shell, and the hook of each harness
-// that is on this machine and passed a live test. --harness also adds an
-// untested hook. On Windows it also puts the tools folder in the user
-// PATH.
-func (a *app) setupHooks(ctx context.Context, cmd *cli.Command, run *setupRun, dry bool) error {
-	h := a.hooks(cmd, dry)
-	sel, err := a.hookSelect(cmd, h)
-	if err != nil {
-		return err
-	}
-	setup, err := h.Setup(ctx, sel)
-	if err != nil {
-		if errors.Is(err, harness.ErrUnknownShell) {
-			return usageError{errors.New("$SHELL names no known shell; use --shell bash, zsh, fish or pwsh")}
+	lines = append(lines, line)
+	failed := false
+	for _, st := range view.Hooks {
+		if st.Error != "" {
+			failed = true
 		}
-		return err
+		mark, text := a.hookText("add", st, view.DryRun)
+		lines = append(lines, fmt.Sprintf("%-10s%s %s", targetLabel(st.Target), mark, text))
 	}
-	for _, st := range setup.Statuses {
-		run.addStatus(a, st, dry)
-	}
-	for _, n := range setup.Notes {
-		run.note("%s", n)
-	}
-	return nil
-}
-
-// addStatus records the hook status of one target and its line.
-func (r *setupRun) addStatus(a *app, st harness.HookStatus, dry bool) {
-	if st.Error != "" {
-		r.fail = true
-	}
-	r.view.Hooks = append(r.view.Hooks, st)
-	mark, text := a.hookText("add", st, dry)
-	r.lines = append(r.lines, fmt.Sprintf("%-10s%s %s", targetLabel(st.Target), mark, text))
-}
-
-func (r *setupRun) note(format string, args ...any) {
-	line := fmt.Sprintf(format, args...)
-	r.lines = append(r.lines, line)
-	r.view.Notes = append(r.view.Notes, line)
-}
-
-func (a *app) printSetup(cmd *cli.Command, run *setupRun) error {
+	lines = append(lines, view.Notes...)
 	p := a.out(cmd)
 	var err error
 	if p.json {
-		err = p.JSON(run.view)
+		err = p.JSON(view)
 	} else {
-		lines := append([]string{fmt.Sprintf("%s %s · %s", a.opts.Name, cmp.Or(a.opts.Build, "devel"), toolbed.CurrentPlatform()), ""}, run.lines...)
-		n := run.view.Bin
-		lines = append(lines, fmt.Sprintf("Bin       ✓ %d linked · %d stubbed · %d removed", len(n.Linked), len(n.Stubbed), len(n.Removed)))
-		if slices.ContainsFunc(run.view.Hooks, func(r harness.HookStatus) bool { return r.Target == "claude" && r.Error == "" }) {
-			lines = append(lines, fmt.Sprintf("Skills    ✓ the Claude hook names `%s skills`", a.opts.Name))
+		out := append([]string{fmt.Sprintf("%s %s · %s", a.opts.Name, cmp.Or(a.opts.Build, "devel"), toolbed.CurrentPlatform()), ""}, lines...)
+		n := view.Bin
+		out = append(out, fmt.Sprintf("Bin       ✓ %d linked · %d stubbed · %d removed", len(n.Linked), len(n.Stubbed), len(n.Removed)))
+		if slices.ContainsFunc(view.Hooks, func(r harness.HookStatus) bool { return r.Target == "claude" && r.Error == "" }) {
+			out = append(out, fmt.Sprintf("Skills    ✓ the Claude hook names `%s skills`", a.opts.Name))
 		}
 		switch {
-		case run.view.DryRun:
-			lines = append(lines, "dry run: nothing changed")
+		case view.DryRun:
+			out = append(out, "dry run: nothing changed")
 		case a.goos() == "windows":
-			lines = append(lines, "Open a new terminal to use the tools.")
+			out = append(out, "Open a new terminal to use the tools.")
 		}
-		for _, l := range lines {
+		for _, l := range out {
 			if err = p.Line("%s", l); err != nil {
 				break
 			}
 		}
 	}
-	if err == nil && run.fail {
+	if err == nil && failed {
 		return exitError{ExitError}
 	}
 	return err
@@ -223,6 +161,19 @@ func (a *app) printUninstall(cmd *cli.Command, v uninstallView, home toolbed.Hom
 	if p.json {
 		return p.JSON(v)
 	}
+	if purge && len(v.Hooks) == 0 && len(v.Removed) == 0 && len(v.Kept) == 0 {
+		return p.Line("nothing removed")
+	}
+	for _, l := range a.uninstallLines(v, home, purge) {
+		if err := p.Line("%s", l); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// uninstallLines gives the text lines of uninstall.
+func (a *app) uninstallLines(v uninstallView, home toolbed.Home, purge bool) []string {
 	var removed []string
 	for _, r := range v.Hooks {
 		if r.Changed {
@@ -250,10 +201,5 @@ func (a *app) printUninstall(cmd *cli.Command, v uninstallView, home toolbed.Hom
 	if v.DryRun {
 		lines = append(lines, "dry run: nothing changed")
 	}
-	for _, l := range lines {
-		if err := p.Line("%s", l); err != nil {
-			return err
-		}
-	}
-	return nil
+	return lines
 }

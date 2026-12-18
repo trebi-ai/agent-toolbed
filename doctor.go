@@ -106,6 +106,7 @@ func (b *Bed) Doctor(ctx context.Context, o DoctorOptions) (Report, error) {
 		{"state", b.checkState},
 		{"binary", b.checkBinary},
 		{"views", b.checkViews},
+		{"hooks", b.checkHooks},
 	}, append(b.platformChecks(), o.Extra...)...)
 	first := runChecks(ctx, checks)
 	if !o.Fix || dry {
@@ -133,6 +134,27 @@ func (b *Bed) Doctor(ctx context.Context, o DoctorOptions) (Report, error) {
 		}
 	}
 	return rep, ctx.Err()
+}
+
+// checkHooks checks the shell files, the user PATH of Windows, and the
+// hooks of each harness.
+func (b *Bed) checkHooks(ctx context.Context) ([]Finding, error) {
+	hfs, err := b.Hooks().DoctorFindings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Finding, 0, len(hfs))
+	for _, hf := range hfs {
+		f := Finding{Area: hf.Area, Subject: hf.Subject, Text: hf.Text, Fix: hf.Fix, Level: LevelNote}
+		if hf.Problem {
+			f.Level = LevelProblem
+		}
+		if hf.Fixable() {
+			f = f.WithFix(hf.Run)
+		}
+		out = append(out, f)
+	}
+	return out, nil
 }
 
 func (b *Bed) checkManagers(ctx context.Context) ([]Finding, error) {

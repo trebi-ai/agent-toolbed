@@ -61,7 +61,11 @@ func (a *app) hookAction(op hookOp) cli.ActionFunc {
 				return err
 			}
 		}
-		h := a.hooks(cmd, dry)
+		b, err := a.open(ctx, cmd, dry)
+		if err != nil {
+			return err
+		}
+		h := b.Hooks()
 		sel, err := a.hookSelect(cmd, h)
 		if err != nil {
 			return err
@@ -85,29 +89,6 @@ func (a *app) hookAction(op hookOp) cli.ActionFunc {
 		}
 		return err
 	}
-}
-
-func (a *app) hooks(cmd *cli.Command, dry bool) *harness.Hooks {
-	home := toolbed.NewHome(cmd.String("home"))
-	var tested map[harness.ID]bool
-	if a.opts.harnessTested != nil {
-		tested = make(map[harness.ID]bool, len(a.opts.harnessTested))
-		for k, v := range a.opts.harnessTested {
-			tested[harness.ID(k)] = v
-		}
-	}
-	return harness.NewHooks(harness.HookOptions{
-		UserHome:  a.userHome(),
-		Getenv:    a.opts.Getenv,
-		GOOS:      a.goos(),
-		Self:      a.self(cmd),
-		Bin:       home.Bin(),
-		Backups:   home.Backups(),
-		DryRun:    dry,
-		Documents: a.opts.docs,
-		UserPath:  a.opts.userPath,
-		Tested:    tested,
-	})
 }
 
 // hookSelect reads the --shell and --harness flags into a selection.
@@ -150,21 +131,18 @@ func (a *app) sessionCommand() *cli.Command {
 			errs = append(errs, err)
 			b, err := a.openAt(ctx, cmd, wd, false)
 			errs = append(errs, err)
-			bin := toolbed.NewHome(cmd.String("home")).Bin()
-			if envFile := a.opts.Getenv("CLAUDE_ENV_FILE"); envFile != "" {
-				errs = append(errs, harness.AppendEnvLine(envFile, harness.EnvLine(bin)))
-			}
+			o := toolbed.SessionOptions{EnvFile: a.opts.Getenv("CLAUDE_ENV_FILE"), Name: a.opts.Name, Timeout: 3 * time.Second}
+			var rep toolbed.SessionReport
 			if b != nil {
-				nctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-				ns, nerr := b.Notices(nctx, toolbed.NoticeOptions{})
-				cancel()
-				errs = append(errs, nerr)
-				for _, n := range ns {
-					fmt.Fprintln(a.opts.Stdout, n.Text)
-				}
+				rep, err = b.Session(ctx, o)
+			} else {
+				rep, err = toolbed.NewHome(cmd.String("home")).SessionFallback(o)
 			}
-			_, werr := fmt.Fprintf(a.opts.Stdout, "For a missing or changed tool, run `%s skills`.\n", a.opts.Name)
-			errs = append(errs, werr)
+			errs = append(errs, err)
+			for _, l := range rep.Lines {
+				_, werr := fmt.Fprintln(a.opts.Stdout, l)
+				errs = append(errs, werr)
+			}
 			if err := errors.Join(errs...); err != nil {
 				fmt.Fprintf(a.opts.Stderr, "%s: hook session: %s\n", a.opts.Name, strings.ReplaceAll(err.Error(), "\n", "; "))
 			}
@@ -286,54 +264,4 @@ func splitList(vals []string) []string {
 		}
 	}
 	return out
-}
-
-// hookChecks are the doctor checks of the shell files, the user PATH, and
-// the harnesses.
-func (a *app) hookChecks(cmd *cli.Command) []toolbed.Check {
-	h := a.hooks(cmd, false)
-	return []toolbed.Check{{Area: "shell", Run: func(ctx context.Context) ([]toolbed.Finding, error) {
-		hfs, err := h.DoctorFindings(ctx)
-		if err != nil {
-			return nil, err
-		}
-		var out []toolbed.Finding
-		policyDone := false
-		addPolicy := func() error {
-			if policyDone {
-				return nil
-			}
-			policyDone = true
-			for _, c := range a.policyChecks() {
-				fs, err := c.Run(ctx)
-				if err != nil {
-					return err
-				}
-				for _, f := range fs {
-					f.Area = cmp.Or(f.Area, c.Area)
-					out = append(out, f)
-				}
-			}
-			return nil
-		}
-		for _, hf := range hfs {
-			if !policyDone && hf.Area != "shell" {
-				if err := addPolicy(); err != nil {
-					return nil, err
-				}
-			}
-			f := toolbed.Finding{Area: hf.Area, Subject: hf.Subject, Text: hf.Text, Fix: hf.Fix, Level: toolbed.LevelNote}
-			if hf.Problem {
-				f.Level = toolbed.LevelProblem
-			}
-			if hf.Fixable() {
-				f = f.WithFix(hf.Run)
-			}
-			out = append(out, f)
-		}
-		if err := addPolicy(); err != nil {
-			return nil, err
-		}
-		return out, nil
-	}}}
 }

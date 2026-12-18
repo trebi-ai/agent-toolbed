@@ -1,0 +1,35 @@
+[
+  {
+    "kind": "step",
+    "command": "sync",
+    "tool": "jq",
+    "part": "commands",
+    "at": "2026-12-18T00:00:00Z"
+  },
+  {
+    "kind": "done",
+    "command": "sync",
+    "tool": "jq",
+    "part": "commands",
+    "at": "2026-12-18T00:00:01Z"
+  },
+  {
+    "kind": "progress",
+    "command": "state pack",
+    "done": 10,
+    "total": 10,
+    "at": "2026-12-18T00:00:02Z"
+  },
+  {
+    "kind": "note",
+    "command": "import",
+    "text": "9 sessions (claude, codex)",
+    "at": "2026-12-18T00:00:03Z"
+  },
+  {
+    "kind": "warn",
+    "command": "sync",
+    "text": "no source for other machines",
+    "at": "2026-12-18T00:00:04Z"
+  }
+]

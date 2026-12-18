@@ -21,11 +21,3 @@ func (a *app) defaultShell() (harness.Shell, bool) {
 	}
 	return "", false
 }
-
-// systemPath gives the system folders of a strict PATH.
-func (a *app) systemPath() []string {
-	if a.goos() == "windows" {
-		return harness.WindowsSystemPath(cmp.Or(a.opts.Getenv("SystemRoot"), `C:\Windows`))
-	}
-	return harness.SystemPath()
-}

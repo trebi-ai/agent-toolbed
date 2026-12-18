@@ -4,29 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"regexp"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/huh"
 	"github.com/urfave/cli/v3"
 
 	toolbed "github.com/trebi-ai/agent-toolbed"
 	"github.com/trebi-ai/agent-toolbed/sessionlog"
 )
-
-// picker is the interactive list of an import.
-type picker struct {
-	in  io.Reader
-	out io.Writer
-}
-
-// errCanceled means that the user left the picker.
-var errCanceled = errors.New("canceled: nothing written")
 
 var sinceDays = regexp.MustCompile(`^([0-9]+)([dw])$`)
 
@@ -45,104 +33,75 @@ func (a *app) importCommand() *cli.Command {
 			&cli.BoolFlag{Name: "dry-run", Usage: "show the change and write nothing"},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			if err := args(cmd, 0, "no arguments"); err != nil {
-				return err
-			}
-			spec, err := a.importSpec(cmd, time.Now())
-			if err != nil {
-				return usageError{err}
-			}
-			b, err := a.open(ctx, cmd, cmd.Bool("dry-run"))
-			if err != nil {
-				return err
-			}
-			im := toolbed.NewImporter(toolbed.ImporterDeps{Owners: b, Sources: b, Adder: b, Declared: b,
-				Projects: toolbed.NewProjectResolver(a.userHome(), a.tempDirs()), UserHome: a.userHome()})
-			plan, err := im.Plan(ctx, spec)
-			if errors.Is(err, toolbed.ErrUnknownLabel) || errors.Is(err, toolbed.ErrUnknownManager) {
-				return usageError{err}
-			}
-			if err != nil {
-				return err
-			}
-			plan.Next = a.importNext(cmd, plan.Defaults().Names)
-			return a.runImport(ctx, cmd, im, plan)
+			return a.importDo(ctx, cmd)
 		},
 	}
 }
 
-// runImport prints the plan, or picks the names and applies them.
-func (a *app) runImport(ctx context.Context, cmd *cli.Command, im *toolbed.Importer, plan *toolbed.ImportPlan) error {
-	p := a.out(cmd)
-	yes := cmd.Bool("yes")
-	if p.json && !yes {
-		return p.JSON(plan)
-	}
-	var sel toolbed.Selection
-	switch {
-	case cmd.String("select") != "":
-		var err error
-		if sel, err = plan.Select(splitList([]string{cmd.String("select")})); err != nil {
-			return usageError{err}
-		}
-		if !yes {
-			ok, err := a.ask(cmd, fmt.Sprintf("Import %s?", strings.Join(sel.Names, ", ")))
-			if err != nil {
-				return answerError{fmt.Sprintf("no terminal: run again with --select %s --yes", cmd.String("select"))}
-			}
-			if !ok {
-				return errCanceled
-			}
-		}
-	case yes:
-		sel = plan.Defaults()
-	default:
-		if _, tty := a.terminal(); !tty {
-			if err := a.printPlan(p, plan); err != nil {
-				return err
-			}
-			return answerError{"no terminal: run again with --select <names> --yes"}
-		}
-		var err error
-		if sel, err = a.pick(cmd, plan); err != nil {
-			return err
-		}
-	}
-	if err := a.writer(cmd); err != nil {
+// importDo runs one import command.
+func (a *app) importDo(ctx context.Context, cmd *cli.Command) error {
+	if err := args(cmd, 0, "no arguments"); err != nil {
 		return err
 	}
-	res, err := im.Apply(ctx, plan, sel, cmd.Bool("dry-run"))
+	spec, err := a.importSpec(cmd, time.Now())
+	if err != nil {
+		return usageError{err}
+	}
+	dry := cmd.Bool("dry-run")
+	b, err := a.open(ctx, cmd, dry)
 	if err != nil {
 		return err
 	}
+	if cmd.Bool("json") && !cmd.Bool("yes") {
+		return a.importJSONPlan(ctx, cmd, b, spec)
+	}
+	var sel []string
+	if s := cmd.String("select"); s != "" {
+		sel = splitList([]string{s})
+	}
+	res, err := b.Import(ctx, toolbed.ImportOptions{Spec: spec, Select: sel, DryRun: dry})
+	if err != nil {
+		return a.importError(cmd, sel, res, err)
+	}
+	p := a.out(cmd)
 	if p.json {
 		return p.JSON(res)
 	}
 	return a.printImport(p, res)
 }
 
-// pick runs the picker, then asks once for the base tools.
-func (a *app) pick(cmd *cli.Command, plan *toolbed.ImportPlan) (toolbed.Selection, error) {
-	fmt.Fprintln(a.opts.Stderr, scanLine(plan))
-	sel, err := picker{in: a.opts.Stdin, out: a.opts.Stderr}.Choose(plan)
-	if err != nil {
-		return sel, err
+// importJSONPlan prints the plan of an import and writes nothing.
+func (a *app) importJSONPlan(ctx context.Context, cmd *cli.Command, b *toolbed.Bed, spec toolbed.ImportSpec) error {
+	plan, err := b.ImportPlan(ctx, spec)
+	if errors.Is(err, toolbed.ErrUnknownLabel) || errors.Is(err, toolbed.ErrUnknownManager) {
+		return usageError{err}
 	}
-	var base []string
-	for _, c := range plan.Candidates {
-		if c.Group == toolbed.GroupBase {
-			base = append(base, c.Name)
+	if err != nil {
+		return err
+	}
+	plan.Next = a.importNext(cmd, plan.Defaults().Names)
+	return a.out(cmd).JSON(plan)
+}
+
+// importError maps an import error to the exit code of the command.
+func (a *app) importError(cmd *cli.Command, sel []string, res *toolbed.ImportResult, err error) error {
+	if errors.Is(err, toolbed.ErrUnknownLabel) || errors.Is(err, toolbed.ErrUnknownManager) ||
+		errors.Is(err, toolbed.ErrUnknownName) || errors.Is(err, toolbed.ErrAmbiguous) {
+		return usageError{err}
+	}
+	if !errors.Is(err, toolbed.ErrNeedsAnswer) {
+		return err
+	}
+	if res != nil && res.Plan != nil {
+		res.Plan.Next = a.importNext(cmd, res.Plan.Defaults().Names)
+		if perr := a.printPlan(a.out(cmd), res.Plan); perr != nil {
+			return perr
 		}
 	}
-	if len(base) == 0 {
-		return sel, nil
+	if len(sel) > 0 {
+		return answerError{fmt.Sprintf("no terminal: run again with --select %s --yes", cmd.String("select"))}
 	}
-	ok, err := a.ask(cmd, fmt.Sprintf("Add the base tools %s?", strings.Join(base, ", ")))
-	if err != nil || !ok {
-		return sel, err
-	}
-	sel.Names = append(sel.Names, base...)
-	return sel, nil
+	return answerError{"no terminal: run again with --select <names> --yes"}
 }
 
 // importSpec reads the flags.
@@ -188,15 +147,6 @@ func (a *app) importNext(cmd *cli.Command, names []string) string {
 		parts = append(parts, "--project-file")
 	}
 	return strings.Join(append(parts, "--select", strings.Join(names, ","), "--yes"), " ")
-}
-
-// tempDirs are the folders whose work has no project.
-func (a *app) tempDirs() []string {
-	dirs := []string{a.opts.Getenv("TMPDIR"), a.opts.Getenv("TEMP"), "/tmp", "/private/tmp"}
-	if runtime.GOOS == "darwin" {
-		dirs = append(dirs, "/var/folders", "/private/var/folders")
-	}
-	return dirs
 }
 
 // printPlan writes the plan as text: the scan line, one table for each
@@ -273,35 +223,6 @@ func (a *app) printImport(p printer, res *toolbed.ImportResult) error {
 		}
 	}
 	return nil
-}
-
-// Choose shows a multi-select list. Yours and project are selected. Ad-hoc
-// is in the list and not selected. Base, declared and noise are not in it.
-func (pk picker) Choose(plan *toolbed.ImportPlan) (toolbed.Selection, error) {
-	var opts []huh.Option[string]
-	for _, g := range []toolbed.Group{toolbed.GroupYours, toolbed.GroupProject, toolbed.GroupAdHoc} {
-		for _, c := range plan.Candidates {
-			if c.Group == g {
-				label := fmt.Sprintf("%-8s %s", g, strings.Join(slices.DeleteFunc(candidateCells(c), func(s string) bool { return s == "" }), "  "))
-				opts = append(opts, huh.NewOption(label, c.Name).Selected(c.Selected))
-			}
-		}
-	}
-	for _, g := range []toolbed.Group{toolbed.GroupDeclared, toolbed.GroupNoise} {
-		if names := groupNames(plan, g); len(names) > 0 {
-			fmt.Fprintf(pk.out, "%s: %s\n", g, strings.Join(names, ", "))
-		}
-	}
-	sel := toolbed.Selection{Names: []string{}}
-	if len(opts) == 0 {
-		return sel, nil
-	}
-	ms := huh.NewMultiSelect[string]().Title("Space to select, Enter to import").Options(opts...).Value(&sel.Names)
-	err := huh.NewForm(huh.NewGroup(ms)).WithInput(pk.in).WithOutput(pk.out).Run()
-	if errors.Is(err, huh.ErrUserAborted) {
-		return sel, errCanceled
-	}
-	return sel, err
 }
 
 // parseSince gives the start of a time window: Nd, Nw, a Go duration such
