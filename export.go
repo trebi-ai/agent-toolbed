@@ -152,9 +152,10 @@ func LintPortable(c *Config) []Finding {
 		}
 	}
 	for _, inc := range c.Include {
-		if filepath.IsAbs(string(inc)) {
+		p := string(inc)
+		if filepath.IsAbs(p) || strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`) {
 			out = append(out, Finding{Area: "portable", Level: LevelNote,
-				Subject: string(inc), Text: "the include is an absolute path: " + string(inc)})
+				Subject: p, Text: "the include is an absolute path: " + p})
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Tools)) {

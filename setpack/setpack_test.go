@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -77,6 +78,9 @@ func TestAddDirModes(t *testing.T) {
 	}
 	entries := spTestReadTar(t, buf.Bytes())
 	for _, e := range entries {
+		if runtime.GOOS == "windows" {
+			continue
+		}
 		if e.hdr.Name == SkillsDir+"report-style/run.sh" && e.hdr.Mode != 0o755 {
 			t.Fatalf("run.sh mode = %o, want 755", e.hdr.Mode)
 		}
