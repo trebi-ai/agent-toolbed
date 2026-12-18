@@ -86,21 +86,27 @@ type Bed struct {
 	repo     *RepoFile
 	products []Layer
 	needs    Layer
-	lock     *Lock
-	reg      *manager.Registry
-	env      manager.Env
-	dryRun   bool
-	readOnly bool
-	platform Platform
-	name     string
-	self     []string
-	http     *http.Client
-	miseProg string
-	log      *slog.Logger
-	workDir  string
-	asker    Asker
-	events   func(Event)
-	hookOpts *harness.HookOptions
+	// yoursIncludes are the include layers of the user file.
+	yoursIncludes []Layer
+	// badIncludes holds include problems for Doctor.
+	badIncludes []Finding
+	// includeErr is a parse or include error from loadIncludes.
+	includeErr error
+	lock       *Lock
+	reg        *manager.Registry
+	env        manager.Env
+	dryRun     bool
+	readOnly   bool
+	platform   Platform
+	name       string
+	self       []string
+	http       *http.Client
+	miseProg   string
+	log        *slog.Logger
+	workDir    string
+	asker      Asker
+	events     func(Event)
+	hookOpts   *harness.HookOptions
 	// badManagers names the user manager files that do not parse. The
 	// bed works without them, and Doctor reports them.
 	badManagers error
@@ -534,6 +540,12 @@ func (b *Bed) load(cfgPath, workDir, userHome string) error {
 	}
 	lock.build = b.build
 	b.cfg, b.lock = cfg, lock
+	owner := Layer{Name: LayerYours, Label: filepath.Base(cfg.Path()), Path: absPath(cfg.Path()), Tools: cfg.layerTools()}
+	seen := map[string]bool{filepath.Clean(owner.Path): true}
+	b.yoursIncludes = b.loadIncludes(owner, cfg, seen, 0)
+	if b.includeErr != nil {
+		return b.includeErr
+	}
 	if workDir == "" {
 		return nil
 	}
@@ -559,23 +571,93 @@ func (b *Bed) loadProducts(files []LayerFile) error {
 	}
 	slices.Sort(found)
 	for _, p := range found {
-		if !slices.ContainsFunc(files, func(f LayerFile) bool { return filepath.Clean(f.Path) == p }) {
+		if !slices.ContainsFunc(files, func(f LayerFile) bool { return absPath(f.Path) == p }) {
 			files = append(files, LayerFile{Name: LayerProduct, Label: strings.TrimSuffix(filepath.Base(p), ".yaml"), Path: p})
 		}
 	}
 	for _, f := range files {
-		c, err := LoadConfig(f.Path)
+		p := absPath(f.Path)
+		c, err := LoadConfig(p)
 		if err != nil {
 			return err
 		}
-		b.products = append(b.products, Layer{Name: cmp.Or(f.Name, LayerProduct), Label: f.Label, Path: f.Path, Tools: c.Tools})
+		owner := Layer{Name: cmp.Or(f.Name, LayerProduct), Label: f.Label, Path: p, Tools: c.layerTools()}
+		b.products = append(b.products, owner)
+		seen := map[string]bool{p: true}
+		b.products = append(b.products, b.loadIncludes(owner, c, seen, 0)...)
+		if b.includeErr != nil {
+			return b.includeErr
+		}
 	}
 	return nil
 }
 
+// absPath gives path clean and absolute.
+func absPath(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		return filepath.Clean(abs)
+	}
+	return filepath.Clean(p)
+}
+
+// loadIncludes reads the include layers of c after owner. It records a
+// missing file, a cycle and an absolute path for Doctor. A parse or resolve
+// error is stored in includeErr.
+func (b *Bed) loadIncludes(owner Layer, c *Config, seen map[string]bool, depth int) []Layer {
+	if depth >= 8 {
+		return nil
+	}
+	ownerPath := absPath(owner.Path)
+	var out []Layer
+	for _, inc := range c.Include {
+		raw := string(inc)
+		if filepath.IsAbs(raw) {
+			b.badIncludes = append(b.badIncludes, Finding{Subject: raw, Level: LevelNote, Text: "the include is an absolute path: " + raw})
+		}
+		p, err := inc.Resolve(filepath.Dir(ownerPath), b.env.Home, b.home.Sets())
+		if err != nil {
+			if b.includeErr == nil {
+				b.includeErr = fmt.Errorf("%s: include %q: %w", ownerPath, raw, err)
+			}
+			return out
+		}
+		p = absPath(p)
+		if seen[p] {
+			b.badIncludes = append(b.badIncludes, Finding{Subject: raw, Level: LevelNote, Text: "the include repeats in the chain: cycle skipped: " + raw})
+			continue
+		}
+		seen[p] = true
+		if _, err := os.Stat(p); errors.Is(err, fs.ErrNotExist) {
+			b.badIncludes = append(b.badIncludes, Finding{Subject: raw, Level: LevelProblem, Text: "the include file is not there: " + p})
+			out = append(out, Layer{Name: LayerInclude, Label: raw, Path: p, Parent: ownerPath, Tools: map[string]ToolSpec{}})
+			continue
+		} else if err != nil {
+			if b.includeErr == nil {
+				b.includeErr = fmt.Errorf("stat %s: %w", p, err)
+			}
+			return out
+		}
+		cc, err := LoadConfig(p)
+		if err != nil {
+			if b.includeErr == nil {
+				b.includeErr = err
+			}
+			return out
+		}
+		child := Layer{Name: LayerInclude, Label: raw, Path: p, Parent: ownerPath, Tools: cc.layerTools()}
+		out = append(out, child)
+		out = append(out, b.loadIncludes(child, cc, seen, depth+1)...)
+		if b.includeErr != nil {
+			return out
+		}
+	}
+	return out
+}
+
 // allLayers gives every layer in the order of priority.
 func (b *Bed) allLayers() []Layer {
-	out := []Layer{{Name: LayerYours, Label: filepath.Base(b.cfg.Path()), Path: b.cfg.Path(), Tools: b.cfg.Tools}}
+	out := []Layer{{Name: LayerYours, Label: filepath.Base(b.cfg.Path()), Path: absPath(b.cfg.Path()), Tools: b.cfg.layerTools()}}
+	out = append(out, b.yoursIncludes...)
 	out = append(out, b.products...)
 	if b.repo != nil {
 		tools := map[string]ToolSpec{}
@@ -875,6 +957,15 @@ func (b *Bed) notHere(name string, projectFile bool) error {
 		return fmt.Errorf("%w: %s is in toolbed.yaml; run without --project-file", ErrNotFound, name)
 	case !projectFile && slices.Contains(d.Layers, LayerRepo):
 		return fmt.Errorf("%w: %s is in the repository file; use --project-file", ErrNotFound, name)
+	case slices.Contains(d.Layers, LayerInclude):
+		label := Merge(b.allLayers()...).Label(LayerInclude)
+		for _, l := range b.allLayers() {
+			if _, ok := l.Tools[name]; ok && l.Name == LayerInclude {
+				label = l.Label
+				break
+			}
+		}
+		return fmt.Errorf("%w: %s is in the include %s, which this command does not change", ErrNotFound, name, label)
 	}
 	return fmt.Errorf("%w: %s is in the %s layer, which this command does not change", ErrNotFound, name,
 		Merge(b.allLayers()...).Label(d.Layer))

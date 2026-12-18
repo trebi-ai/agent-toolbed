@@ -1,0 +1,7 @@
+# Yours. toolbed keeps your comments.
+version: 1
+version_match: minor # exact | minor | major
+
+# The tools of the agent.
+tools:
+  gh:

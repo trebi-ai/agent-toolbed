@@ -38,9 +38,13 @@ func (h Home) Config() string   { return filepath.Join(h.dir, "toolbed.yaml") }
 func (h Home) Lock() string     { return filepath.Join(h.dir, "toolbed.lock") }
 func (h Home) Managers() string { return filepath.Join(h.dir, "managers") }
 func (h Home) Layers() string   { return filepath.Join(h.dir, "layers") }
-func (h Home) Bin() string      { return filepath.Join(h.dir, "bin") }
-func (h Home) Backups() string  { return filepath.Join(h.dir, "backups") }
-func (h Home) Cache() string    { return filepath.Join(h.dir, "cache") }
+func (h Home) Sets() string     { return filepath.Join(h.dir, "sets") }
+func (h Home) SetDir(name string) string {
+	return filepath.Join(h.dir, "sets", name)
+}
+func (h Home) Bin() string     { return filepath.Join(h.dir, "bin") }
+func (h Home) Backups() string { return filepath.Join(h.dir, "backups") }
+func (h Home) Cache() string   { return filepath.Join(h.dir, "cache") }
 
 // MCPAuth is the folder of the login store for MCP servers.
 func (h Home) MCPAuth() string { return filepath.Join(h.dir, "mcpauth") }

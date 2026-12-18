@@ -353,6 +353,93 @@ func TestBedFacts(t *testing.T) {
 	}
 }
 
+func TestIncludeLayerOrder(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	m.write(filepath.Join(m.home, "toolbed.yaml"), "version: 1\ninclude: [inc.yaml]\ntools:\n  gh:\n    version_match: exact\n")
+	m.write(filepath.Join(m.home, "inc.yaml"), "version: 1\ntools:\n  gh:\n    from: aqua:cli/cli\n")
+	b := m.open(Options{})
+	d, ok := b.Set().Lookup("gh")
+	if !ok {
+		t.Fatal("gh is not in the set")
+	}
+	if d.Layer != LayerYours || d.Spec.VersionMatch != MatchExact || d.Spec.From != "aqua:cli/cli" {
+		t.Fatalf("gh = %+v", d)
+	}
+	if !slices.Contains(d.Layers, LayerInclude) {
+		t.Fatalf("Layers = %q, want the include layer", d.Layers)
+	}
+	layers := b.Set().Layers()
+	if len(layers) < 2 || layers[0].Name != LayerYours || layers[1].Name != LayerInclude {
+		t.Fatalf("layers = %+v, want yours then include", layers)
+	}
+}
+
+func TestIncludeMissingFile(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	m.write(filepath.Join(m.home, "toolbed.yaml"), "version: 1\ninclude: [missing.yaml]\ntools:\n")
+	b := m.open(Options{})
+	rep, err := b.Doctor(t.Context(), DoctorOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs := slices.DeleteFunc(slices.Clone(rep.Findings), func(f Finding) bool { return f.Area != "Includes" || f.Level != LevelProblem })
+	if len(fs) != 1 {
+		t.Fatalf("include problems = %+v", rep.Findings)
+	}
+}
+
+func TestIncludeCycle(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	m.write(filepath.Join(m.home, "toolbed.yaml"), "version: 1\ninclude: [a.yaml]\ntools:\n")
+	m.write(filepath.Join(m.home, "a.yaml"), "version: 1\ninclude: [b.yaml]\n")
+	m.write(filepath.Join(m.home, "b.yaml"), "version: 1\ninclude: [a.yaml]\n")
+	b := m.open(Options{})
+	rep, err := b.Doctor(t.Context(), DoctorOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var notes []Finding
+	for _, f := range rep.Findings {
+		if f.Area == "Includes" && f.Level == LevelNote {
+			notes = append(notes, f)
+		}
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0].Text, "cycle") {
+		t.Fatalf("include notes = %+v", notes)
+	}
+}
+
+func TestRemoveFromInclude(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	m.write(filepath.Join(m.user, "dotfiles", "toolbed.yaml"), "version: 1\ntools:\n  gh:\n")
+	m.write(filepath.Join(m.home, "toolbed.yaml"), "version: 1\ninclude: [~/dotfiles/toolbed.yaml]\ntools:\n")
+	b := m.open(Options{})
+	_, err := b.Remove(t.Context(), "gh", RemoveOptions{})
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Remove error = %v, want ErrNotFound", err)
+	}
+	want := "toolbed: not found: gh is in the include ~/dotfiles/toolbed.yaml, which this command does not change"
+	if err.Error() != want {
+		t.Fatalf("error = %q, want %q", err, want)
+	}
+}
+
+func TestNeedsNamesInConfig(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	m.write(filepath.Join(m.home, "toolbed.yaml"), "version: 1\nneeds: [gh]\ntools:\n")
+	prod := m.write(filepath.Join(m.root, "product.yaml"), "version: 1\ntools:\n  gh:\n    from: github:cli/cli\n")
+	b := m.open(Options{Layers: []LayerFile{{Name: LayerProduct, Label: "Product", Path: prod}}})
+	d, ok := b.Set().Lookup("gh")
+	if !ok || d.Spec.From != "github:cli/cli" {
+		t.Fatalf("gh = %+v, want the product source", d)
+	}
+}
+
 func newFakeMachine(t *testing.T) *fakeMachine {
 	t.Helper()
 	root := t.TempDir()

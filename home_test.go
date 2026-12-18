@@ -58,6 +58,12 @@ func TestHomeSkills(t *testing.T) {
 func TestHomePaths(t *testing.T) {
 	t.Parallel()
 	h := NewHome(filepath.Join(t.TempDir(), ".toolbed"))
+	if got, want := h.Sets(), filepath.Join(h.Dir(), "sets"); got != want {
+		t.Fatalf("Sets = %q, want %q", got, want)
+	}
+	if got, want := h.SetDir("web-researcher"), filepath.Join(h.Dir(), "sets", "web-researcher"); got != want {
+		t.Fatalf("SetDir = %q, want %q", got, want)
+	}
 	if got, want := h.MCPAuth(), filepath.Join(h.Dir(), "mcpauth"); got != want {
 		t.Fatalf("MCPAuth = %q, want %q", got, want)
 	}

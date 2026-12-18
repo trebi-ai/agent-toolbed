@@ -331,6 +331,121 @@ func TestHasCommands(t *testing.T) {
 	}
 }
 
+func TestDecodeInclude(t *testing.T) {
+	t.Parallel()
+	forms := []struct {
+		name string
+		text string
+		want []Include
+	}{
+		{"a home path", "version: 1\ninclude: [~/team/research.toolbed.yaml]\n", []Include{"~/team/research.toolbed.yaml"}},
+		{"a set", "version: 1\ninclude: [set:web-researcher]\n", []Include{"set:web-researcher"}},
+		{"a relative path", "version: 1\ninclude: [../team/toolbed.yaml]\n", []Include{"../team/toolbed.yaml"}},
+		{"an absolute path", "version: 1\ninclude: [/etc/toolbed.yaml]\n", []Include{"/etc/toolbed.yaml"}},
+		{"more than one", "version: 1\ninclude: [set:web-researcher, ~/team/toolbed.yaml]\n", []Include{"set:web-researcher", "~/team/toolbed.yaml"}},
+	}
+	for _, tt := range forms {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			c, err := LoadConfig(writeTemp(t, "toolbed.yaml", tt.text))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(c.Include, tt.want) {
+				t.Fatalf("Include = %q, want %q", c.Include, tt.want)
+			}
+		})
+	}
+	_, err := LoadConfig(writeTemp(t, "toolbed.yaml", "version: 1\ninclude: {a: b}\n"))
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "line 2") {
+		t.Fatalf("mapping error = %v, want an invalid error with the line", err)
+	}
+}
+
+func TestDecodeNeeds(t *testing.T) {
+	t.Parallel()
+	c, err := LoadConfig(writeTemp(t, "toolbed.yaml", "version: 1\nneeds: [gh, jq]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(c.Needs, []string{"gh", "jq"}) {
+		t.Fatalf("Needs = %q", c.Needs)
+	}
+	_, err = LoadConfig(writeTemp(t, "toolbed.yaml", "version: 1\nneeds: [Bad Name]\n"))
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "line 2") {
+		t.Fatalf("bad name error = %v, want an invalid error with the line", err)
+	}
+	if _, err = LoadConfig(writeTemp(t, "toolbed.yaml", "version: 1\nneeds: gh\n")); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("scalar needs error = %v", err)
+	}
+}
+
+func TestAddRemoveInclude(t *testing.T) {
+	t.Parallel()
+	in, err := os.ReadFile("testdata/include.in.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := writeTemp(t, "toolbed.yaml", string(in))
+	c, err := LoadConfig(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := Include("~/team/research.toolbed.yaml")
+	if changed, err := c.AddInclude(first); err != nil || !changed {
+		t.Fatalf("AddInclude(first) = %v, %v", changed, err)
+	}
+	if changed, err := c.AddInclude(first); err != nil || changed {
+		t.Fatalf("second AddInclude = %v, %v; want no change", changed, err)
+	}
+	if changed, err := c.AddInclude("set:web-researcher"); err != nil || !changed {
+		t.Fatalf("AddInclude(set) = %v, %v", changed, err)
+	}
+	if changed, err := c.RemoveInclude(first); err != nil || !changed {
+		t.Fatalf("RemoveInclude = %v, %v", changed, err)
+	}
+	if changed, err := c.RemoveInclude(first); err != nil || changed {
+		t.Fatalf("second RemoveInclude = %v, %v; want no change", changed, err)
+	}
+	if err := c.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := readFile(t, p), readFile(t, "testdata/include.golden.yaml"); got != want {
+		t.Fatalf("file =\n%s\nwant\n%s", got, want)
+	}
+	if !reflect.DeepEqual(c.Include, []Include{"set:web-researcher"}) {
+		t.Fatalf("Include = %q", c.Include)
+	}
+}
+
+func TestIncludeResolve(t *testing.T) {
+	t.Parallel()
+	fileDir := filepath.Join(t.TempDir(), "dir")
+	userHome := filepath.Join(t.TempDir(), "user")
+	setsDir := filepath.Join(userHome, ".toolbed", "sets")
+	abs := filepath.Join(t.TempDir(), "other", "toolbed.yaml")
+	tests := []struct {
+		in   Include
+		want string
+	}{
+		{"set:web-researcher", filepath.Join(setsDir, "web-researcher", "toolbed.yaml")},
+		{"~/dotfiles/toolbed.yaml", filepath.Join(userHome, "dotfiles", "toolbed.yaml")},
+		{"../team/toolbed.yaml", filepath.Join(fileDir, "../team/toolbed.yaml")},
+		{Include(abs), abs},
+	}
+	for _, tt := range tests {
+		got, err := tt.in.Resolve(fileDir, userHome, setsDir)
+		if err != nil || got != tt.want {
+			t.Errorf("Resolve(%q) = %q, %v; want %q", tt.in, got, err, tt.want)
+		}
+	}
+	for _, bad := range []Include{"", "set:", "set:Bad", "set:-bad", "set:a_b"} {
+		if _, err := bad.Resolve(fileDir, userHome, setsDir); !errors.Is(err, ErrInvalid) {
+			t.Errorf("Resolve(%q) error = %v, want ErrInvalid", bad, err)
+		}
+	}
+}
+
 // writeTemp writes text to a new file in a temporary folder.
 func writeTemp(t *testing.T, name, text string) string {
 	t.Helper()

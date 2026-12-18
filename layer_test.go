@@ -1,7 +1,10 @@
 package toolbed
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -69,6 +72,49 @@ func TestFillSpecSkills(t *testing.T) {
 	got, _ = set.Lookup("y")
 	if !reflect.DeepEqual(got.Spec.Skills, productSkills) || got.Base != "/home/u/.toolbed/layers" {
 		t.Fatalf("y = %+v, base %q", got.Spec.Skills, got.Base)
+	}
+}
+
+func TestLayerNames(t *testing.T) {
+	t.Parallel()
+	want := []LayerName{LayerYours, LayerInclude, LayerProduct, LayerRepo, LayerNeeds}
+	if got := layerNames(); !slices.Equal(got, want) {
+		t.Fatalf("layerNames = %q, want %q", got, want)
+	}
+}
+
+func TestLayerTools(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	prod := filepath.Join(dir, "product.yaml")
+	child := filepath.Join(dir, "child.yaml")
+	if err := os.WriteFile(prod, []byte("version: 1\ninclude: [child.yaml]\nneeds: [gh]\ntools:\n  jq:\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(child, []byte("version: 1\nneeds: [curl]\ntools:\n  sling:\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b, err := Open(t.Context(), Options{Home: t.TempDir(), Layers: []LayerFile{{Name: LayerProduct, Label: "Product", Path: prod}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := b.LayerTools(prod), []string{"curl", "gh", "jq", "sling"}; !slices.Equal(got, want) {
+		t.Fatalf("LayerTools(product) = %q, want %q", got, want)
+	}
+	if got, want := b.LayerTools(child), []string{"curl", "sling"}; !slices.Equal(got, want) {
+		t.Fatalf("LayerTools(child) = %q, want %q", got, want)
+	}
+	if got := b.LayerTools(filepath.Join(dir, "unknown.yaml")); got != nil {
+		t.Fatalf("LayerTools(unknown) = %q, want nil", got)
+	}
+	var parent string
+	for _, l := range b.allLayers() {
+		if l.Name == LayerInclude {
+			parent = l.Parent
+		}
+	}
+	if parent != prod {
+		t.Fatalf("include parent = %q, want %q", parent, prod)
 	}
 }
 

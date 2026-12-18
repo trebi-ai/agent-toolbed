@@ -1,0 +1,8 @@
+# Yours. toolbed keeps your comments.
+version: 1
+include: ['set:web-researcher']
+version_match: minor # exact | minor | major
+
+# The tools of the agent.
+tools:
+  gh:

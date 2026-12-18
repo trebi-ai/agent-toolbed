@@ -40,6 +40,7 @@ func TestPinDoctor(t *testing.T) {
 			"            ✓ 0 of 2 commands have a link or a stub\n" +
 			"Versions    ✗ jq: 1.7.1 here, lock 1.6.0 → toolbed pin jq\n" +
 			"Lock        ✓ 1 tools locked for " + string(toolbed.CurrentPlatform()) + "\n" +
+			"Includes    ✓ none\n" +
 			"Collisions  ✓ none\nState       ✓ no state folders declared\nBinary      ✓ toolbed devel\n\n" +
 			"3 problems, 0 notes. Run: toolbed doctor --fix\n", ""},
 		{[]string{"doctor", "--fix"}, ExitError, "  ✓ fixed jq: no link\n  ✓ fixed toolbed: no link\n", ""},

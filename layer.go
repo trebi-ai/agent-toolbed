@@ -1,6 +1,7 @@
 package toolbed
 
 import (
+	"maps"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -19,10 +20,11 @@ type LayerFile struct {
 
 // Layer is the tools of one layer.
 type Layer struct {
-	Name  LayerName
-	Label string
-	Path  string
-	Tools map[string]ToolSpec
+	Name   LayerName
+	Label  string
+	Path   string
+	Parent string
+	Tools  map[string]ToolSpec
 }
 
 // Declared is one tool of the merged layers. Layer is the layer that wins.
@@ -44,6 +46,7 @@ type Set struct {
 
 const (
 	LayerYours   LayerName = "yours"
+	LayerInclude LayerName = "include"
 	LayerProduct LayerName = "product"
 	LayerRepo    LayerName = "repo"
 	LayerNeeds   LayerName = "needs"
@@ -145,4 +148,36 @@ func fillSpec(have, low ToolSpec) ToolSpec {
 	return have
 }
 
-func layerNames() []LayerName { return []LayerName{LayerYours, LayerProduct, LayerRepo, LayerNeeds} }
+func layerNames() []LayerName {
+	return []LayerName{LayerYours, LayerInclude, LayerProduct, LayerRepo, LayerNeeds}
+}
+
+// LayerTools gives the sorted tool names of the layer whose file is path,
+// the includes below it, and the needs names of these files. An unknown
+// path gives nil.
+func (b *Bed) LayerTools(path string) []string {
+	target := filepath.Clean(path)
+	layers := b.allLayers()
+	paths := map[string]bool{target: true}
+	found := false
+	names := map[string]bool{}
+	for _, l := range layers {
+		p := filepath.Clean(l.Path)
+		ok := p == target
+		if !ok && l.Name == LayerInclude && l.Parent != "" {
+			ok = paths[filepath.Clean(l.Parent)]
+		}
+		if !ok {
+			continue
+		}
+		found = true
+		paths[p] = true
+		for n := range l.Tools {
+			names[n] = true
+		}
+	}
+	if !found {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(names))
+}

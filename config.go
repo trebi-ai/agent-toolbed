@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -22,8 +23,42 @@ type Config struct {
 	VersionMatch Match
 	AutoInstall  *bool
 	Layers       []LayerName
+	Include      []Include
+	Needs        []string
 	Tools        map[string]ToolSpec
 	file         *yamlFile
+}
+
+// Include is a file that adds one more layer after the file that names it.
+type Include string
+
+// SetName gives the name of a set include: true for "set:<name>".
+func (i Include) SetName() (string, bool) {
+	name, ok := strings.CutPrefix(string(i), "set:")
+	return name, ok
+}
+
+// Resolve gives the absolute path of the include. A set is under setsDir, a
+// path that starts with "~/" is under userHome, a relative path is under
+// fileDir, and an absolute path stays.
+func (i Include) Resolve(fileDir, userHome, setsDir string) (string, error) {
+	s := string(i)
+	if s == "" {
+		return "", fmt.Errorf("%w: include is empty", ErrInvalid)
+	}
+	if name, ok := i.SetName(); ok {
+		if !setName.MatchString(name) {
+			return "", fmt.Errorf("%w: set name %q: use lowercase letters, digits and -", ErrInvalid, name)
+		}
+		return filepath.Join(setsDir, name, "toolbed.yaml"), nil
+	}
+	if rest, ok := strings.CutPrefix(s, "~/"); ok {
+		return filepath.Join(userHome, rest), nil
+	}
+	if filepath.IsAbs(s) {
+		return filepath.Clean(s), nil
+	}
+	return filepath.Join(fileDir, s), nil
 }
 
 // ToolSpec is the entry of one tool. The zero value is a tool with no options.
@@ -56,6 +91,7 @@ var (
 	ErrNotFound = errors.New("toolbed: not found")
 
 	toolName = regexp.MustCompile(`^(?:@[A-Za-z0-9][A-Za-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._@+-]*$`)
+	setName  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 )
 
 // LoadConfig reads a config file. A missing file gives an empty config.
@@ -256,8 +292,82 @@ func (s ToolSpec) HasCommands(tool string) bool {
 	return true
 }
 
+// AddInclude adds the include at the end of include. It gives false when the
+// include is already there.
+func (c *Config) AddInclude(i Include) (bool, error) {
+	if slices.Contains(c.Include, i) {
+		return false, nil
+	}
+	top := c.file.top()
+	inc := append(slices.Clone(c.Include), i)
+	seq := includeNode(inc)
+	ti := keyIndex(top, "include")
+	if ti >= 0 {
+		return true, c.edit(func() error {
+			seq.LineComment = top.Content[ti+1].LineComment
+			top.Content[ti+1] = seq
+			return c.file.setEntry(top, ti)
+		})
+	}
+	vi := keyIndex(top, "version")
+	change := func() error {
+		text, err := encodeEntry(scalar("include"), seq, 0)
+		if err != nil {
+			return err
+		}
+		if vi >= 0 {
+			_, end := c.file.entryLines(top, vi)
+			return c.file.splice(end+1, end, text)
+		}
+		return c.file.appendTop(scalar("include"), seq)
+	}
+	return true, c.edit(change)
+}
+
+// RemoveInclude removes the include from include. It gives false when the
+// include is not there.
+func (c *Config) RemoveInclude(i Include) (bool, error) {
+	if !slices.Contains(c.Include, i) {
+		return false, nil
+	}
+	top := c.file.top()
+	ti := keyIndex(top, "include")
+	inc := slices.DeleteFunc(slices.Clone(c.Include), func(x Include) bool { return x == i })
+	if len(inc) == 0 {
+		return true, c.edit(func() error { return c.file.deleteEntry(top, ti) })
+	}
+	return true, c.edit(func() error {
+		seq := includeNode(inc)
+		seq.LineComment = top.Content[ti+1].LineComment
+		top.Content[ti+1] = seq
+		return c.file.setEntry(top, ti)
+	})
+}
+
+func includeNode(includes []Include) *yaml.Node {
+	seq := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Style: yaml.FlowStyle}
+	for _, i := range includes {
+		seq.Content = append(seq.Content, scalar(string(i)))
+	}
+	return seq
+}
+
 // Save writes the file when its bytes change.
 func (c *Config) Save() error { return c.file.save() }
+
+// layerTools gives the tools of the config with its needs names.
+func (c *Config) layerTools() map[string]ToolSpec {
+	tools := make(map[string]ToolSpec, len(c.Tools)+len(c.Needs))
+	for n, s := range c.Tools {
+		tools[n] = s
+	}
+	for _, n := range c.Needs {
+		if _, ok := tools[n]; !ok {
+			tools[n] = ToolSpec{}
+		}
+	}
+	return tools
+}
 
 // edit runs one change of the text and reads the fields again.
 func (c *Config) edit(change func() error) error {
@@ -304,12 +414,47 @@ func (c *Config) decodeKey(k, v *yaml.Node) error {
 		c.AutoInstall = &b
 	case "layers":
 		return c.decodeLayers(v)
+	case "include":
+		return c.decodeInclude(v)
+	case "needs":
+		return c.decodeNeeds(v)
 	case "tools":
 		return c.decodeTools(v)
 	case "projects":
 		return f.errorf(k, "unknown key %q: a repository lists its tools in %s", k.Value, RepoFileName)
 	default:
 		return f.errorf(k, "unknown key %q", k.Value)
+	}
+	return nil
+}
+
+func (c *Config) decodeInclude(v *yaml.Node) error {
+	f := c.file
+	if v.Kind != yaml.SequenceNode {
+		return f.errorf(v, "include must be a sequence of strings")
+	}
+	for _, n := range v.Content {
+		if n.Kind != yaml.ScalarNode || n.Tag != "!!str" {
+			return f.errorf(n, "include must be a string")
+		}
+		c.Include = append(c.Include, Include(n.Value))
+	}
+	return nil
+}
+
+func (c *Config) decodeNeeds(v *yaml.Node) error {
+	f := c.file
+	if v.Kind != yaml.SequenceNode {
+		return f.errorf(v, "needs must be a sequence of tool names")
+	}
+	for _, n := range v.Content {
+		if n.Kind != yaml.ScalarNode || n.Tag != "!!str" {
+			return f.errorf(n, "needs must be a tool name")
+		}
+		if err := checkName(n.Value); err != nil {
+			return f.errorf(n, "needs: %s", detail(err))
+		}
+		c.Needs = append(c.Needs, n.Value)
 	}
 	return nil
 }

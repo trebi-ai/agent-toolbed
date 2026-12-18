@@ -102,6 +102,7 @@ func (b *Bed) Doctor(ctx context.Context, o DoctorOptions) (Report, error) {
 		{"links", b.checkLinks},
 		{"versions", func(ctx context.Context) ([]Finding, error) { return b.checkVersions(ctx, dry) }},
 		{"lock", b.checkLock},
+		{"Includes", b.checkIncludes},
 		{"collisions", func(ctx context.Context) ([]Finding, error) { return b.checkCollisions(ctx, dir) }},
 		{"state", b.checkState},
 		{"binary", b.checkBinary},
@@ -296,6 +297,14 @@ func (b *Bed) checkLock(_ context.Context) ([]Finding, error) {
 		}
 	}
 	return append(out, Finding{Level: LevelOK, Text: fmt.Sprintf("%d tools locked for %s", n, b.platform)}), nil
+}
+
+// checkIncludes reports missing include files, cycles and absolute paths.
+func (b *Bed) checkIncludes(_ context.Context) ([]Finding, error) {
+	if len(b.badIncludes) == 0 {
+		return []Finding{{Level: LevelOK, Text: "none"}}, nil
+	}
+	return slices.Clone(b.badIncludes), nil
 }
 
 func (b *Bed) checkCollisions(ctx context.Context, dir string) ([]Finding, error) {

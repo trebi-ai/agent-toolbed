@@ -63,7 +63,14 @@ tools:
     version_match: exact # optional: for this tool only
 ```
 
-The config holds no local path, because a folder can be in another place on another machine. A repository can list what it needs in `.toolbed.yaml` at its root. That file travels with `git clone`:
+The config holds no local path, because a folder can be in another place on another machine. A config file can name more layers with `include:` and list tool names that another layer declares with `needs:`. An `include:` path can be a `~/` path, a relative path, `set:<name>`, or an absolute path. An absolute path gives a doctor note.
+
+```yaml
+include: [~/team/research.toolbed.yaml, set:web-researcher]
+needs: [gh, jq]
+```
+
+A repository can list what it needs in `.toolbed.yaml` at its root. That file travels with `git clone`:
 
 ```yaml
 needs: [shellcheck, cliclick]
@@ -80,7 +87,7 @@ tools:
     bins: [sling]
 ```
 
-Layers, first wins: your file, then a product layer (only the product writes it; also `~/.toolbed/layers/*.yaml`), then the repository file, then a needs file.
+Layers, first wins: your file, then its includes in order (and their includes), then a product layer and its includes (only the product writes it; also `~/.toolbed/layers/*.yaml`), then the repository file, then a needs file. Each included file is one more layer right after the file that names it.
 
 ## Skills
 

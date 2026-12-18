@@ -15,7 +15,8 @@ Prefer types that own behavior. Prefer fewer, denser files. Prefer explicit wiri
 - **Copy**: one file on PATH that a manager installed, or that a person put there. The first copy on PATH is the one that runs.
 - **Manager**: a package manager of the machine (Homebrew, apt, npm, cargo, go, mise, and others).
 - **Manager file**: a YAML file that tells how to detect a manager, list its packages, find the owner of a path, and give its install command. The built-in files are in `manager/builtin/`. A file in `<home>/managers/` with the same name replaces a built-in file.
-- **Layer**: one source of tool names. In the order of priority: yours (`toolbed.yaml`), product (a file that only a product writes, also `<home>/layers/*.yaml`), repo (`.toolbed.yaml` at the root of a repository), needs (a needs file). For each field, the first layer that sets it wins.
+- **Layer**: one source of tool names. In the order of priority: yours (`toolbed.yaml`), its includes in order (and their includes), product layers (a file that only a product writes, also `<home>/layers/*.yaml`) and their includes, repo (`.toolbed.yaml` at the root of a repository), needs (a needs file). For each field, the first layer that sets it wins.
+- **Include layer**: a file that another layer names with `include:`. Each included file is one more layer right after the file that names it. A config file can also list `needs:`: tool names that another layer declares.
 - **Lock entry**: the version, the source, the commands, the assets, and the skills of one tool in `toolbed.lock`. It holds no local path and not the manager that installed the tool here. "Installed by" is always checked live.
 - **Skill**: one folder with a `SKILL.md`. A tool entry names one source: the skill standard of a CLI (`command`), a git source (`github:`), an own copy (`own`), or a local folder (`local:`). The one copy is in `<home>/skills/<name>/`; a variant is `<home>/skills/<name>@<variant>/`. The lock keeps the content hash of each skill, and the commit of a git source. A new hash of a command or git source is a note and the store keeps the locked copy; an own or local hash follows the copy with a report line and an event.
 - **Source**: where any machine gets the exact version: `github:`, `aqua:`, `go:`, `cargo:`, `npm:`, `pypi:`, `conda:`, or `system`.
@@ -71,7 +72,7 @@ cmd/toolbed ──▶ cli ──▶ toolbed ──▶ manager
 ## Rules for files and the machine
 
 - Write no file outside the home, except the repository file (`--project-file`), the shell files, the harness configs of the hook commands, the state folders that `state unpack` writes, and the file of `state pack -o`. Make a backup in `<home>/backups/<time>/` before each change of a shell file, a harness config, or a file of a state folder.
-- No local path goes into the config or the lock. A path differs between machines.
+- No local path goes into the config or the lock. A path differs between machines. An `include:` path can be a `~/` path, a relative path, `set:<name>`, or an absolute path. An absolute path gives a doctor note.
 - `add`, `remove`, and `import` edit the text of the YAML file by entry, so the comments, the blank lines, and the order of the user stay.
 - Each read-change-write of the config or the lock holds the advisory lock `<home>/cache/write.lock`, and reads the files again under it.
 - `<home>/cache/placed.json` records each entry that toolbed writes outside its home. A link whose target is in `<home>/skills` is owned even with no record.
