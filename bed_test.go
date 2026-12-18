@@ -525,27 +525,6 @@ tools:
 	}
 }
 
-func newFakeMachine(t *testing.T) *fakeMachine {
-	t.Helper()
-	root := t.TempDir()
-	m := &fakeMachine{t: t, root: root, bin: fakebin.New(t), prefix: filepath.Join(root, "brew"),
-		home: filepath.Join(root, "toolbed"), user: filepath.Join(root, "user")}
-	m.bin.File("brew.json", fakeBrewJSON)
-	m.bin.Program("brew", `case "$1" in
---prefix) echo '`+m.prefix+`';;
-info) /bin/cat "$FAKE_DIR/.out/brew.json";;
-uninstall) echo "$*" >"$FAKE_DIR/.out/uninstalled"; exit 1;;
-*) exit 1;;
-esac`)
-	for _, c := range []string{"jq/1.7.1/bin/jq", "imagemagick/7.1.1-41/bin/magick", "imagemagick/7.1.1-41/bin/convert", "rg/14.1.0/bin/rg"} {
-		m.exe(filepath.Join(m.prefix, "Cellar", c))
-		rel := filepath.Join("..", "Cellar", c)
-		m.symlink(rel, filepath.Join(m.prefix, "bin", filepath.Base(c)))
-	}
-	m.path = []string{m.bin.Path(), filepath.Join(m.prefix, "bin")}
-	return m
-}
-
 func (m *fakeMachine) exe(p string) {
 	m.t.Helper()
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
@@ -620,4 +599,142 @@ func (m *fakeMachine) repo() string {
 	r := filepath.Join(m.user, "src", "app")
 	m.write(filepath.Join(r, ".git", "HEAD"), "ref: refs/heads/main\n")
 	return r
+}
+
+func TestAddProbesSkills(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	d := fakebin.New(t)
+	m.path = append(m.path, d.Path())
+	d.SkillCLI("mycli", map[string]string{"notes": "# Notes\n"})
+	ask := &pickAsker{}
+	ch, err := m.open(Options{Asker: ask}).Add(t.Context(), "mycli", AddOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ask.q.Kind != AskAddSkills || ask.q.Subject != "mycli" || !ask.q.Default || !slices.Equal(ask.q.Detail, []string{"notes"}) {
+		t.Fatalf("question = %+v", ask.q)
+	}
+	text := readFile(t, filepath.Join(m.home, "toolbed.yaml"))
+	want := "version: 1\ntools:\n  mycli:\n    skills: {command: [mycli, skills, --setup, '{dir}']}\n"
+	if text != want {
+		t.Fatalf("config =\n%s\nwant\n%s", text, want)
+	}
+	if len(ch.Skills) != 1 || ch.Skills[0].Skill != "notes" || ch.Skills[0].Action != SkillNew {
+		t.Fatalf("skills = %+v", ch.Skills)
+	}
+	if _, err := os.Stat(filepath.Join(m.home, "skills", "notes", "SKILL.md")); err != nil {
+		t.Fatalf("the skill was not stored: %v", err)
+	}
+}
+
+func TestAddProbeNo(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	d := fakebin.New(t)
+	m.path = append(m.path, d.Path())
+	d.SkillCLI("mycli", map[string]string{"notes": "# Notes\n"})
+	ask := &noAsker{}
+	if _, err := m.open(Options{Asker: ask}).Add(t.Context(), "mycli", AddOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if ask.q.Kind != AskAddSkills {
+		t.Fatalf("question = %+v", ask.q)
+	}
+	if strings.Contains(readFile(t, filepath.Join(m.home, "toolbed.yaml")), "skills:") {
+		t.Fatal("a no answer wrote the skills part")
+	}
+}
+
+func TestAddProbeNoStandard(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	d := fakebin.New(t)
+	m.path = append(m.path, d.Path())
+	d.Program("nostdcli", "exit 2\n")
+	ask := &pickAsker{}
+	if _, err := m.open(Options{Asker: ask}).Add(t.Context(), "nostdcli", AddOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if ask.q.Kind != "" {
+		t.Fatalf("asked a question for a CLI with no standard: %+v", ask.q)
+	}
+	if strings.Contains(readFile(t, filepath.Join(m.home, "toolbed.yaml")), "skills:") {
+		t.Fatal("a CLI with no standard got a skills part")
+	}
+}
+
+func TestAddNoTerminal(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	d := fakebin.New(t)
+	m.path = append(m.path, d.Path())
+	d.SkillCLI("mycli", map[string]string{"notes": "# Notes\n"})
+	ch, err := m.open(Options{}).Add(t.Context(), "mycli", AddOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "add the skills with: toolbed add mycli --skills setup"
+	if !slices.Contains(ch.Notes, want) {
+		t.Fatalf("notes = %q, want %q", ch.Notes, want)
+	}
+	if strings.Contains(readFile(t, filepath.Join(m.home, "toolbed.yaml")), "skills:") {
+		t.Fatal("no terminal wrote the skills part")
+	}
+}
+
+func TestAddSkillsOwn(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	ch, err := m.open(Options{}).Add(t.Context(), "report-style", AddOptions{
+		Skills: &SkillSpec{From: SkillSource(SkillOwn)}, NoInstall: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := readFile(t, filepath.Join(m.home, "toolbed.yaml"))
+	if !strings.Contains(text, "    skills: own\n") {
+		t.Fatalf("config =\n%s", text)
+	}
+	if _, err := os.Stat(filepath.Join(m.home, "skills", "report-style")); !os.IsNotExist(err) {
+		t.Fatalf("Add made the store folder for an own copy: %v", err)
+	}
+	if ch.Skills != nil {
+		t.Fatalf("NoInstall ran the skill sync: %+v", ch.Skills)
+	}
+}
+
+func TestAddNeverExport(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	d := fakebin.New(t)
+	m.path = append(m.path, d.Path())
+	d.SkillCLI("mycli", map[string]string{"notes": "# Notes\n"})
+	if _, err := m.open(Options{Asker: yesAsker{}}).Add(t.Context(), "mycli", AddOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	text := readFile(t, filepath.Join(m.home, "toolbed.yaml"))
+	if strings.Contains(text, "--export") || !strings.Contains(text, "--setup") {
+		t.Fatalf("config =\n%s", text)
+	}
+}
+
+func newFakeMachine(t *testing.T) *fakeMachine {
+	t.Helper()
+	root := t.TempDir()
+	m := &fakeMachine{t: t, root: root, bin: fakebin.New(t), prefix: filepath.Join(root, "brew"),
+		home: filepath.Join(root, "toolbed"), user: filepath.Join(root, "user")}
+	m.bin.File("brew.json", fakeBrewJSON)
+	m.bin.Program("brew", `case "$1" in
+--prefix) echo '`+m.prefix+`';;
+info) /bin/cat "$FAKE_DIR/.out/brew.json";;
+uninstall) echo "$*" >"$FAKE_DIR/.out/uninstalled"; exit 1;;
+*) exit 1;;
+esac`)
+	for _, c := range []string{"jq/1.7.1/bin/jq", "imagemagick/7.1.1-41/bin/magick", "imagemagick/7.1.1-41/bin/convert", "rg/14.1.0/bin/rg"} {
+		m.exe(filepath.Join(m.prefix, "Cellar", c))
+		rel := filepath.Join("..", "Cellar", c)
+		m.symlink(rel, filepath.Join(m.prefix, "bin", filepath.Base(c)))
+	}
+	m.path = []string{m.bin.Path(), filepath.Join(m.prefix, "bin")}
+	return m
 }

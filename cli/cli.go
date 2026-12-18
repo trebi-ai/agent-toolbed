@@ -128,8 +128,8 @@ func Command(opts Options) *cli.Command {
 		Commands: []*cli.Command{
 			a.addCommand(), a.removeCommand(), a.lsCommand(), a.whichCommand(), a.lockCommand(), a.syncCommand(),
 			a.pinCommand(), a.doctorCommand(), a.setupCommand(), a.uninstallCommand(), a.envCommand(), a.execCommand(),
-			a.hookCommand(), a.stateCommand(), a.importCommand(), a.exportCommand(), a.skillsCommand(), a.versionCommand(), a.stubCommand(), a.hintCommand(),
-			a.mcpCommand(), a.tokenCommand(),
+			a.hookCommand(), a.stateCommand(), a.importCommand(), a.exportCommand(), a.skillsCommand(), a.diffCommand(), a.trustCommand(),
+			a.versionCommand(), a.stubCommand(), a.hintCommand(), a.mcpCommand(), a.tokenCommand(),
 		},
 		ExitErrHandler: func(context.Context, *cli.Command, error) {},
 		Action: func(_ context.Context, cmd *cli.Command) error {
@@ -291,6 +291,7 @@ func (a *app) skillsCommand() *cli.Command {
 			&cli.StringFlag{Name: "setup", Usage: "write the pointer skills to this folder"},
 			&cli.StringFlag{Name: "export", Usage: "write the full skills to this folder"},
 		},
+		Commands: []*cli.Command{a.skillsLsCommand()},
 		Action: func(_ context.Context, cmd *cli.Command) error {
 			return a.skillsDo(cmd)
 		},

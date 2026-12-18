@@ -1,0 +1,52 @@
+{
+  "name": "report-style",
+  "tool": "report-style",
+  "layer": "yours",
+  "kind": "command",
+  "source": "report-style skills --setup",
+  "path": "/Users/u/.toolbed/skills/report-style",
+  "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "locked": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "version": "1.0.0",
+  "pointer": true,
+  "harnesses": [
+    "claude",
+    "codex"
+  ],
+  "placed": {
+    "claude": true,
+    "codex": false
+  },
+  "links": [
+    {
+      "link": "/Users/u/.claude/skills/report-style",
+      "target": "/Users/u/.toolbed/skills/report-style",
+      "tool": "report-style",
+      "skill": "report-style",
+      "harnesses": [
+        "claude"
+      ]
+    }
+  ],
+  "variants": {
+    "codex": "/Users/u/.toolbed/skills/notes@codex"
+  },
+  "project": "/Users/u/src/app",
+  "status": "placed",
+  "notes": [
+    "one note"
+  ],
+  "seen": {
+    "claude": [
+      {
+        "path": "/Users/u/.claude/skills/report-style",
+        "yours": true
+      }
+    ],
+    "codex": [
+      {
+        "path": "/Users/u/.codex/skills/report-style"
+      }
+    ]
+  }
+}

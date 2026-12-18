@@ -1,0 +1,29 @@
+[
+  {
+    "name": "report-style",
+    "tool": "report-style",
+    "layer": "yours",
+    "kind": "own",
+    "source": "own",
+    "path": "$TMP/home/skills/report-style",
+    "hash": "sha256:9cfae57dd100176ffe9a06d4ab3811f312e5490bfeb4686fd5d96b8aa437baac",
+    "harnesses": [
+      "claude"
+    ],
+    "placed": {
+      "claude": true
+    },
+    "links": [
+      {
+        "link": "$TMP/user/.claude/skills/report-style",
+        "target": "$TMP/home/skills/report-style",
+        "tool": "report-style",
+        "skill": "report-style",
+        "harnesses": [
+          "claude"
+        ]
+      }
+    ],
+    "status": "placed"
+  }
+]

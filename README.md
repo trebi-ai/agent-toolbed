@@ -91,32 +91,67 @@ Layers, first wins: your file, then its includes in order (and their includes), 
 
 ## Skills
 
-A tool entry can have a `skills:` part. It names one source: the skill standard of the CLI, a git folder, an own copy, or a local folder. `sync` gets the skills into one copy in `<home>/skills/<name>/` and keeps the content hash in the lock. A new hash is never silent: for a command or git source it is a note and the store keeps the locked copy; for an own or local source it follows the copy and reports the change.
+A tool entry can have a `skills:` part. It names one of four sources:
+
+- `command`: the skill standard of a CLI. The command has `{dir}` once, for example `[notes-cli, skills, --setup, "{dir}"]`. `sync` runs it and keeps the pointer skill in the store.
+- `github`: a folder or skill in a git repository, for example `github:owner/repo/skills/report-style@main`. The lock keeps the commit.
+- `own`: a copy that you keep in `<home>/skills/<tool>/`. `sync` follows its content hash.
+- `local`: a folder in your home or in the repository of a `./` path. `sync` copies it to the store and follows its content hash.
 
 ```yaml
 tools:
-  slack-cli:
-    skills: {command: [slack-cli, skills, --setup, "{dir}"]}
-  humanizer:
-    skills: {from: "github:blader/humanizer/skills/humanizer"}
+  notes-cli:
+    skills: {command: [notes-cli, skills, --setup, "{dir}"]}
   report-style:
-    skills: own
-  grok-notes:
-    skills: {from: "local:~/notes/skills/grok-notes", harnesses: [grok]}
+    skills: {from: "github:owner/repo/skills/report-style"}
+  notes:
+    skills:
+      from: own
+      for: {codex: notes@codex}
 ```
+
+`sync` keeps one copy of each skill in `<home>/skills/<name>/` and the content hash in the lock. A new hash is never silent: for a command or git source it is a note and the store keeps the locked copy; for an own or local source it follows the copy and reports the change. The lock can have a `skills:` entry with no `version:` when a tool gives skills and no commands.
 
 ```yaml
 # toolbed.lock
 tools:
-  slack-cli:
-    version: 0.31.0
-    skills: {slack-cli: "sha256:4f1c…"}
-  humanizer:
+  notes-cli:
+    version: 0.4.0
+    skills: {notes-cli: "sha256:9f1c0a…"}
+  report-style:
     skills:
-      humanizer: {sha256: "sha256:9a0e…", commit: a1b2c3d4e5f6…}
+      report-style: {sha256: "sha256:77d03e…", commit: a1b2c3d4e5f6…}
 ```
 
-`SyncOptions.Parts` limits `sync` to the parts that it handles and `SyncOptions.Harnesses` limits the harnesses of the skill links. `SyncReport.Skills` gives one result for each skill. With `DryRun`, `sync` runs no command and fetches nothing: it gives `SkillSkipped` with the note "dry run".
+`sync` places each skill in the smallest set of skill folders of the installed harnesses and records each link in `cache/placed.json`. A variant (`for:`) goes into a folder that only its harness reads, and an entry of the user always wins. Use `skills --setup` for the pointer form; toolbed never uses `--export` at sync.
+
+A repository can ask for skills in `.toolbed.yaml`. `sync` asks once before it links a repository skill, records the consent in `trust.json`, and writes the marked block to `.git/info/exclude` so the links stay out of `git status`. `toolbed trust` trusts the repository without a question, and `toolbed trust --revoke` removes the trust.
+
+```text
+$ toolbed skills ls
+skill          tool          source               harnesses                     status
+notes-cli      notes-cli     notes-cli --setup    claude codex opencode omp     placed
+report-style   report-style  github a1b2c3d       codex                         yours in claude opencode omp
+
+$ toolbed which skill report-style
+report-style: skill of report-style in github a1b2c3d (yours) · ~/.toolbed/skills/report-style · yours
+
+$ toolbed diff notes-cli --skill
+skill notes-cli: sha256:4f1c… (lock) → sha256:0b7e… (notes-cli now)
+--- notes-cli/SKILL.md
++++ notes-cli/SKILL.md
+@@ -9,3 +9,4 @@
+ | messages | notes-cli skills messages |
++| canvases | notes-cli skills canvases |
+Run: toolbed pin notes-cli
+
+$ toolbed pin notes-cli
+✓ lock: notes-cli 0.4.0 → 0.5.0 (github:owner/notes-cli, 4 platforms)
+  other machines get 0.5.0 at their next sync
+✓ skill notes-cli: sha256:4f1c… → sha256:0b7e…
+```
+
+`SyncOptions.Parts` limits `sync` to the parts that it handles and `SyncOptions.Harnesses` limits the harnesses of the skill links. `SyncReport.Skills` gives one result for each skill. With `DryRun`, `sync` runs no command and fetches nothing: it gives `SkillSkipped` with the note "dry run". `toolbed add <tool>` probes the first command for the skill standard and asks before it writes the `--setup` line; use `--skills SOURCE` or `--no-skills` to choose the answer. `doctor` checks the skills in its own area.
 
 ## Install the declared tools
 

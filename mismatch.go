@@ -2,11 +2,17 @@ package toolbed
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
+
+	"github.com/trebi-ai/agent-toolbed/harness"
 )
 
 // Mismatch is a local copy whose version the version_match of its tool
@@ -22,11 +28,22 @@ type Mismatch struct {
 	Since   time.Time `json:"since,omitzero"`
 }
 
+// NoticeKind names the kind of a notice.
+type NoticeKind string
+
+// The kinds of notice.
+const (
+	NoticeVersion    NoticeKind = "version"
+	NoticeSkill      NoticeKind = "skill"
+	NoticeRepoSkills NoticeKind = "repo_skills"
+)
+
 // Notice is one line about a mismatch for a shell or a session.
 type Notice struct {
-	ID   string `json:"id"`
-	Tool string `json:"tool"`
-	Text string `json:"text"`
+	ID   string     `json:"id"`
+	Kind NoticeKind `json:"kind"`
+	Tool string     `json:"tool"`
+	Text string     `json:"text"`
 }
 
 // NoticeOptions configures Notices. With Once, each mismatch gives a notice
@@ -56,9 +73,11 @@ func (b *Bed) Mismatches(ctx context.Context) ([]Mismatch, error) {
 	return out, b.saveMachine(st)
 }
 
-// Notices gives one notice for each mismatch that is not kept. It runs no
-// command when no copy changed. With Once, it gives only the mismatches
-// that no earlier call gave, and records them.
+// Notices gives one notice for each mismatch that is not kept, each skill
+// whose fresh hash differs at the same tool version, and the untrusted or
+// unplaced skills of the repository of WorkDir. It runs no command when no
+// copy changed. With Once, it gives only the notices that no earlier call
+// gave, and records them.
 func (b *Bed) Notices(ctx context.Context, o NoticeOptions) ([]Notice, error) {
 	st, err := loadMachine(b.home.Machine())
 	if err != nil {
@@ -73,15 +92,139 @@ func (b *Bed) Notices(ctx context.Context, o NoticeOptions) ([]Notice, error) {
 		now = time.Now()
 	}
 	out := []Notice{}
+	mismatched := map[string]bool{}
 	for _, m := range mms {
+		mismatched[m.Tool] = true
 		if m.Kept || (o.Once && !st.see(m.ID(), now)) {
 			continue
 		}
-		out = append(out, Notice{ID: m.ID(), Tool: m.Tool, Text: fmt.Sprintf(
-			"%s: %s is %s here, the lock says %s. Run: %s pin %s (or pin --keep)",
-			b.name, m.Tool, m.Local, m.Locked, b.name, m.Tool)})
+		text := fmt.Sprintf("%s: %s is %s here, the lock says %s",
+			b.name, m.Tool, m.Local, m.Locked)
+		if b.skillChangedForTool(m.Tool, st) {
+			text += " (the skill changed too)"
+		}
+		text += fmt.Sprintf(". Run: %s pin %s (or pin --keep)", b.name, m.Tool)
+		out = append(out, Notice{ID: m.ID(), Kind: NoticeVersion, Tool: m.Tool, Text: text})
+	}
+	skillNotices, err := b.skillNotices(st, mismatched, o, now)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, skillNotices...)
+	repo, err := b.repoSkillNotice(st, o, now)
+	if err != nil {
+		return nil, err
+	}
+	if repo != nil {
+		out = append(out, *repo)
 	}
 	return out, b.saveMachine(st)
+}
+
+// skillChangedForTool is true when machine.json has a fresh skill hash of
+// tool that differs from the lock.
+func (b *Bed) skillChangedForTool(tool string, st *machineState) bool {
+	e, _ := b.lock.Entry(tool)
+	for _, name := range slices.Sorted(maps.Keys(st.Skills)) {
+		s := st.Skills[name]
+		if s.Tool != tool || s.Fresh == "" {
+			continue
+		}
+		if s.Fresh != e.Skills[name].SHA256 {
+			return true
+		}
+	}
+	return false
+}
+
+// skillNotices gives one notice for each fresh skill hash whose tool
+// version agrees with the lock.
+func (b *Bed) skillNotices(st *machineState, mismatched map[string]bool, o NoticeOptions, now time.Time) ([]Notice, error) {
+	var out []Notice
+	declared := map[string]bool{}
+	for _, d := range b.Set().Tools() {
+		declared[d.Name] = true
+	}
+	for _, name := range slices.Sorted(maps.Keys(st.Skills)) {
+		s := st.Skills[name]
+		if s.Fresh == "" || mismatched[s.Tool] || !declared[s.Tool] {
+			continue
+		}
+		e, ok := b.lock.Entry(s.Tool)
+		if !ok {
+			continue
+		}
+		locked := e.Skills[name].SHA256
+		if locked == s.Fresh {
+			continue
+		}
+		version := e.Version
+		if version == "" {
+			version = s.Version
+		}
+		id := fmt.Sprintf("%s skill %s %s→%s", s.Tool, name, locked, s.Fresh)
+		if o.Once && !st.see(id, now) {
+			continue
+		}
+		out = append(out, Notice{ID: id, Kind: NoticeSkill, Tool: s.Tool,
+			Text: fmt.Sprintf("%s: the skill %s changed (same version %s). Run: %s diff %s --skill, then %s pin %s",
+				b.name, name, version, b.name, s.Tool, b.name, s.Tool)})
+	}
+	return out, nil
+}
+
+// repoSkillNotice gives one notice when the repository of WorkDir asks for
+// skills that are not trusted or not placed.
+func (b *Bed) repoSkillNotice(st *machineState, o NoticeOptions, now time.Time) (*Notice, error) { //nolint:gocyclo // one branch per trust and link rule
+	if b.repo == nil || b.repoPath == "" {
+		return nil, nil
+	}
+	root := filepath.Dir(b.repoPath)
+	decls := b.repoSkillDecls(root, b.repo)
+	if len(decls) == 0 {
+		return nil, nil
+	}
+	trust, err := LoadTrust(b.home.Trust())
+	if err != nil {
+		return nil, err
+	}
+	placed, err := harness.LoadPlaced(b.home.Placed())
+	if err != nil {
+		return nil, err
+	}
+	need := false
+	for _, d := range decls {
+		if !trust.Allows(root, d.Name, d.Source) {
+			need = true
+			break
+		}
+		found := false
+		for _, ps := range placed.Skills {
+			if samePath(ps.Project, root) && ps.Skill == d.Name && exists(ps.Link) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			need = true
+			break
+		}
+	}
+	if !need {
+		return nil, nil
+	}
+	var parts []string
+	for _, d := range decls {
+		parts = append(parts, d.Name+"\x00"+string(d.Source))
+	}
+	slices.Sort(parts)
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\n")))
+	id := fmt.Sprintf("repo %s %s", root, hex.EncodeToString(sum[:]))
+	if o.Once && !st.see(id, now) {
+		return nil, nil
+	}
+	return &Notice{ID: id, Kind: NoticeRepoSkills,
+		Text: fmt.Sprintf("%s: this repository asks for %d skill(s). Run: %s sync", b.name, len(decls), b.name)}, nil
 }
 
 func (b *Bed) mismatches(ctx context.Context, st *machineState) ([]Mismatch, error) {

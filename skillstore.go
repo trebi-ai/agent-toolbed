@@ -280,7 +280,7 @@ func (b *Bed) fetchCommandSkill(ctx context.Context, d Declared, newTemp func() 
 	for i, a := range spec.Command {
 		argv[i] = strings.ReplaceAll(a, "{dir}", dir)
 	}
-	if slices.Contains(b.commands(d), argv[0]) {
+	if slices.Contains(b.commands(d), argv[0]) && exists(filepath.Join(b.home.Bin(), argv[0])) {
 		argv[0] = filepath.Join(b.home.Bin(), argv[0])
 	} else if prog, err := b.env.LookPath(argv[0]); err == nil {
 		argv[0] = prog

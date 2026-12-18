@@ -81,7 +81,7 @@ func TestCommandFlags(t *testing.T) {
 			t.Fatalf("--%s is local; each command needs it", name)
 		}
 	}
-	writers := []string{"add", "remove", "lock", "sync", "pin", "doctor", "setup", "uninstall", "hook add", "hook remove", "state pack", "state unpack", "import", "export"}
+	writers := []string{"add", "remove", "lock", "sync", "pin", "doctor", "setup", "uninstall", "hook add", "hook remove", "state pack", "state unpack", "import", "export", "trust"}
 	var check func(prefix string, cs []*cli.Command)
 	check = func(prefix string, cs []*cli.Command) {
 		for _, c := range cs {
@@ -112,9 +112,9 @@ func TestAddLsWhichRemove(t *testing.T) {
 		{[]string{"add", "sling", "--from", "github:slingdata-io/sling-cli", "--state", "~/.sling"}, 0,
 			"added sling to toolbed.yaml\n✓  sling 1.6.8  github release  exact\n" +
 				"! github:slingdata-io/sling-cli is not in a registry; check the source\nbin: 1 linked · 0 stubbed · 0 removed\n"},
-		{[]string{"ls"}, 0, "TOOL   VERSION  INSTALLED BY  SOURCE                         STATE\n" +
-			"jq     1.7.1    Homebrew      ?                              -\n" +
-			"sling  1.6.8    mise          github:slingdata-io/sling-cli  ~/.sling\n\n" +
+		{[]string{"ls"}, 0, "TOOL   VERSION  INSTALLED BY  SOURCE                         STATE     SKILLS\n" +
+			"jq     1.7.1    Homebrew      ?                              -         0\n" +
+			"sling  1.6.8    mise          github:slingdata-io/sling-cli  ~/.sling  0\n\n" +
 			"2 tools · all on this machine\njq has no source for other machines: toolbed add jq --from <source>\n"},
 		{[]string{"which", "jq"}, 0, "jq → $TMP/brew/bin/jq 1.7.1 (Homebrew jq, the one copy)\n  linked from $TMP/home/bin/jq\n  declared as jq in toolbed.yaml (yours) · no source\n"},
 		{[]string{"which", "nope"}, 0, "nope: not on PATH\n  not declared: it runs in your shell, not in a strict run\n  to add it: toolbed add nope\n"},
@@ -330,36 +330,6 @@ func TestSkillsJSON(t *testing.T) {
 	}
 }
 
-func newMachine(t *testing.T) *machine {
-	t.Helper()
-	bin := fakebin.New(t)
-	root := t.TempDir()
-	prefix := filepath.Join(root, "brew")
-	bin.File("brew.json", `{"formulae":[{"name":"jq","installed":[{"version":"1.7.1"}]}]}`)
-	bin.Program("brew", `echo "$*" >>"$FAKE_DIR/.out/brew.argv"; case "$1" in --prefix) echo '`+prefix+`';; info) /bin/cat "$FAKE_DIR/.out/brew.json";; *) exit 1;; esac`)
-	for _, p := range []string{filepath.Join(prefix, "Cellar/jq/1.7.1/bin/jq"), filepath.Join(root, "local/bin/jq")} {
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.MkdirAll(filepath.Join(prefix, "bin"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("../Cellar/jq/1.7.1/bin/jq", filepath.Join(prefix, "bin/jq")); err != nil {
-		t.Fatal(err)
-	}
-	mise := fakebin.New(t)
-	mise.Mise(slingLock)
-	mise.File("cmd.github-slingdata-io-sling-cli", "sling")
-	return &machine{t: t, root: root, wd: root, mise: mise, bin: bin, env: map[string]string{
-		"HOME": filepath.Join(root, "user"),
-		"PATH": strings.Join([]string{bin.Path(), filepath.Join(prefix, "bin")}, string(os.PathListSeparator)),
-	}}
-}
-
 func (m *machine) run(args ...string) (int, string, string) {
 	m.t.Helper()
 	var stdout, stderr bytes.Buffer
@@ -398,4 +368,64 @@ func (m *machine) run(args ...string) (int, string, string) {
 		Exec:          run,
 	}, append([]string{"toolbed"}, args...))
 	return code, strings.ReplaceAll(stdout.String(), m.root, "$TMP"), stderr.String()
+}
+
+func TestAddSkillsFlag(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	code, out, errOut := m.run("add", "jq", "--skills", "own")
+	if code != 0 {
+		t.Fatalf("add --skills own: code %d, stdout %s, stderr %s", code, out, errOut)
+	}
+	cfg := readTestFile(t, filepath.Join(m.root, "home", "toolbed.yaml"))
+	if !strings.Contains(cfg, "skills: own") {
+		t.Fatalf("config =\n%s", cfg)
+	}
+	if !strings.Contains(out, "skill") {
+		t.Fatalf("the printed change has no skill line: %q", out)
+	}
+	m2 := newMachine(t)
+	code, _, errOut = m2.run("add", "jq", "--skills", "setup")
+	if code != 0 {
+		t.Fatalf("add --skills setup: code %d, %s", code, errOut)
+	}
+	cfg = readTestFile(t, filepath.Join(m2.root, "home", "toolbed.yaml"))
+	if !strings.Contains(cfg, "--setup") || !strings.Contains(cfg, "[jq, skills, --setup,") {
+		t.Fatalf("config =\n%s", cfg)
+	}
+	m3 := newMachine(t)
+	code, _, errOut = m3.run("add", "jq", "--skills", "own", "--no-skills")
+	if code != ExitUsage || !strings.Contains(errOut, "not both") {
+		t.Fatalf("conflicting flags: code %d, %s", code, errOut)
+	}
+}
+
+func newMachine(t *testing.T) *machine {
+	t.Helper()
+	bin := fakebin.New(t)
+	root := t.TempDir()
+	prefix := filepath.Join(root, "brew")
+	bin.File("brew.json", `{"formulae":[{"name":"jq","installed":[{"version":"1.7.1"}]}]}`)
+	bin.Program("brew", `echo "$*" >>"$FAKE_DIR/.out/brew.argv"; case "$1" in --prefix) echo '`+prefix+`';; info) /bin/cat "$FAKE_DIR/.out/brew.json";; *) exit 1;; esac`)
+	for _, p := range []string{filepath.Join(prefix, "Cellar/jq/1.7.1/bin/jq"), filepath.Join(root, "local/bin/jq")} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(prefix, "bin"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../Cellar/jq/1.7.1/bin/jq", filepath.Join(prefix, "bin/jq")); err != nil {
+		t.Fatal(err)
+	}
+	mise := fakebin.New(t)
+	mise.Mise(slingLock)
+	mise.File("cmd.github-slingdata-io-sling-cli", "sling")
+	return &machine{t: t, root: root, wd: root, mise: mise, bin: bin, env: map[string]string{
+		"HOME": filepath.Join(root, "user"),
+		"PATH": strings.Join([]string{bin.Path(), filepath.Join(prefix, "bin")}, string(os.PathListSeparator)),
+	}}
 }

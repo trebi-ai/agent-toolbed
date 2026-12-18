@@ -30,8 +30,8 @@ func TestPinDoctor(t *testing.T) {
 		out  string
 		err  string
 	}{
-		{[]string{"ls"}, 0, "TOOL  VERSION  INSTALLED BY  SOURCE  STATE  NOTE\n" +
-			"jq    1.7.1    Homebrew      system  -      ! lock says 1.6.0\n\n1 tools · all on this machine\n" +
+		{[]string{"ls"}, 0, "TOOL  VERSION  INSTALLED BY  SOURCE  STATE  SKILLS  NOTE\n" +
+			"jq    1.7.1    Homebrew      system  -      0       ! lock says 1.6.0\n\n1 tools · all on this machine\n" +
 			"jq: run toolbed pin jq to follow this machine, or pin jq --keep\n", ""},
 		{[]string{"doctor", "--dry-run"}, ExitError, "", ""},
 		{[]string{"doctor"}, ExitError, "Managers    ✓ 1 found: brew\n" +
@@ -40,6 +40,7 @@ func TestPinDoctor(t *testing.T) {
 			"            ✓ 0 of 2 commands have a link or a stub\n" +
 			"Versions    ✗ jq: 1.7.1 here, lock 1.6.0 → toolbed pin jq\n" +
 			"Lock        ✓ 1 tools locked for " + string(toolbed.CurrentPlatform()) + "\n" +
+			"Skills      ✓ 0 skills placed\n" +
 			"Includes    ✓ none\n" +
 			"Collisions  ✓ none\nState       ✓ no state folders declared\nBinary      ✓ toolbed devel\n\n" +
 			"3 problems, 0 notes. Run: toolbed doctor --fix\n", ""},

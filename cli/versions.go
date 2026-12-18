@@ -117,6 +117,9 @@ func (a *app) printPin(p printer, res toolbed.PinResult, keep, dry bool) error {
 			line += " (" + strings.Join(from, ", ") + ")"
 		}
 		lines = append(lines, line, fmt.Sprintf("  other machines get %s at their next sync", res.To))
+		for _, sp := range res.Skills {
+			lines = append(lines, fmt.Sprintf("✓ skill %s: %s → %s", sp.Skill, sp.From, sp.To))
+		}
 	}
 	for _, w := range res.Warnings {
 		lines = append(lines, "! "+w)

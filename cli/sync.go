@@ -208,20 +208,25 @@ func (a *app) printLock(p printer, rep toolbed.LockReport, dry bool) error {
 }
 
 func (a *app) printSync(p printer, b *toolbed.Bed, rep toolbed.SyncReport, dry bool) error {
-	if len(rep.Results) == 0 {
+	if len(rep.Results) == 0 && len(rep.Skills) == 0 && len(rep.SkillNotes) == 0 {
 		return p.Line("no tools yet: %s add <tool>", a.opts.Name)
 	}
-	t := p.Table()
-	for _, r := range rep.Results {
-		t.Row(syncRow(b, r)...)
-	}
-	if err := t.Flush(); err != nil {
-		return err
+	if len(rep.Results) > 0 {
+		t := p.Table()
+		for _, r := range rep.Results {
+			t.Row(syncRow(b, r)...)
+		}
+		if err := t.Flush(); err != nil {
+			return err
+		}
 	}
 	for _, w := range rep.Warnings {
 		if err := p.Line("! %s", w); err != nil {
 			return err
 		}
+	}
+	if err := printSkillReport(p, rep.Skills, rep.SkillNotes); err != nil {
+		return err
 	}
 	if dry {
 		return p.Line("dry run: nothing installed")

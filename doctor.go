@@ -102,6 +102,7 @@ func (b *Bed) Doctor(ctx context.Context, o DoctorOptions) (Report, error) {
 		{"links", b.checkLinks},
 		{"versions", func(ctx context.Context) ([]Finding, error) { return b.checkVersions(ctx, dry) }},
 		{"lock", b.checkLock},
+		{"skills", b.checkSkills},
 		{"Includes", b.checkIncludes},
 		{"collisions", func(ctx context.Context) ([]Finding, error) { return b.checkCollisions(ctx, dir) }},
 		{"state", b.checkState},

@@ -1,0 +1,7 @@
+skill notes: sha256:170765427f2ec3e3d4e80a2ab68dc543f6bac7ab2c5d07d1ee285f129d392f81 (lock) → sha256:f7450f8bff03b280a5891faf750b77f923378aafdb86498b38ca7beed03f8cfb (tool now)
+--- notes/SKILL.md
++++ notes/SKILL.md
+@@ -1,1 +1,1 @@
+-# Notes v1
++# Notes v2
+Run: toolbed pin tool

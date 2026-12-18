@@ -25,14 +25,23 @@ type PinOptions struct {
 // the same. Local is the version of the copy of this machine. SecondCopy is
 // the file of the kept version.
 type PinResult struct {
-	Tool       string   `json:"tool"`
-	From       string   `json:"from"`
-	To         string   `json:"to"`
-	Local      string   `json:"local"`
-	Source     Source   `json:"source,omitempty"`
-	Platforms  int      `json:"platforms,omitempty"`
-	SecondCopy string   `json:"second_copy,omitempty"`
-	Warnings   []string `json:"warnings,omitempty"`
+	Tool       string     `json:"tool"`
+	From       string     `json:"from"`
+	To         string     `json:"to"`
+	Local      string     `json:"local"`
+	Source     Source     `json:"source,omitempty"`
+	Platforms  int        `json:"platforms,omitempty"`
+	SecondCopy string     `json:"second_copy,omitempty"`
+	Warnings   []string   `json:"warnings,omitempty"`
+	Skills     []SkillPin `json:"skills,omitempty"`
+}
+
+// SkillPin is one skill that Pin moved from the locked hash to a fresh hash.
+type SkillPin struct {
+	Skill  string `json:"skill"`
+	From   string `json:"from,omitempty"`
+	To     string `json:"to"`
+	Commit string `json:"commit,omitempty"`
 }
 
 var (
@@ -48,48 +57,162 @@ var (
 // moves to the local version and locks its downloads again; other machines
 // get it at their next sync. With Keep, the lock stays, the pinned mise
 // installs the locked version, and the link in <home>/bin points to it.
-// The shell of the user keeps its own copy first.
-func (b *Bed) Pin(ctx context.Context, tool string, o PinOptions) (PinResult, error) {
+// The shell of the user keeps its own copy first. After the version step it
+// also fetches each skill of the tool and moves the lock hash of each fresh
+// skill.
+func (b *Bed) Pin(ctx context.Context, tool string, o PinOptions) (PinResult, error) { //nolint:gocyclo // one branch per version and skill path
 	dry := o.DryRun || b.dryRun
 	if !dry {
 		if err := b.writable(); err != nil {
 			return PinResult{}, err
 		}
 	}
-	if _, ok := b.Set().Lookup(tool); !ok {
+	d, ok := b.Set().Lookup(tool)
+	if !ok {
 		return PinResult{}, fmt.Errorf("%w: %s is not declared; run `%s add %s`", ErrNotFound, tool, b.name, tool)
 	}
 	e, ok := b.lock.Entry(tool)
-	if !ok || e.Version == "" {
+	if !ok || (e.Version == "" && len(e.Skills) == 0) {
 		return PinResult{}, fmt.Errorf("%w: %s has no lock entry; run `%s lock %s`", ErrNotFound, tool, b.name, tool)
 	}
-	ms, err := b.managers(ctx)
-	if err != nil {
-		return PinResult{}, err
+	res := PinResult{Tool: tool, From: e.Version, To: e.Version}
+	if e.Version != "" {
+		var mismatch bool
+		var err error
+		res, mismatch, err = b.pinVersion(ctx, tool, e, o, dry)
+		if err != nil {
+			return res, err
+		}
+		if mismatch {
+			if o.Keep {
+				return res, nil
+			}
+			pins, changed, err := b.pinSkills(ctx, tool, d, dry)
+			if err != nil {
+				return res, err
+			}
+			if changed {
+				res.Skills = pins
+			}
+			return res, nil
+		}
 	}
-	path := b.findCopy(ctx, ms, tool)
-	if path == "" {
-		return PinResult{}, fmt.Errorf("%w: %s is not on this machine; run `%s sync`", ErrNotFound, tool, b.name)
+	if o.Keep {
+		return res, fmt.Errorf("%w: %s", ErrNoMismatch, b.pinMessage(tool, res, e))
 	}
-	pk, err := b.owner(ctx, ms, path)
-	if err != nil {
-		return PinResult{}, err
-	}
-	if pk.Version == "" {
-		return PinResult{}, fmt.Errorf("%w: no version found for %s", ErrNotFound, path)
-	}
-	res := PinResult{Tool: tool, From: e.Version, To: e.Version, Local: pk.Version, Source: e.Source, Platforms: len(e.Assets)}
-	if b.accepts(tool, e.Version, pk.Version) {
-		return res, fmt.Errorf("%w: %s is %s here and %s in the lock", ErrNoMismatch, tool, pk.Version, e.Version)
-	}
-	st, err := loadMachine(b.home.Machine())
+	pins, changed, err := b.pinSkills(ctx, tool, d, dry)
 	if err != nil {
 		return res, err
 	}
-	if o.Keep {
-		return res, b.pinKeep(ctx, e, &res, st, dry)
+	if changed {
+		res.Skills = pins
+		return res, nil
 	}
-	return res, b.pinFollow(ctx, e, &res, st, dry)
+	return res, fmt.Errorf("%w: %s", ErrNoMismatch, b.pinMessage(tool, res, e))
+}
+
+// pinMessage gives the text after ErrNoMismatch.
+func (b *Bed) pinMessage(tool string, res PinResult, e LockEntry) string {
+	if e.Version == "" {
+		return tool + " has no mismatch"
+	}
+	return fmt.Sprintf("%s is %s here and %s in the lock", tool, res.Local, e.Version)
+}
+
+// pinVersion runs the version step of Pin.
+func (b *Bed) pinVersion(ctx context.Context, tool string, e LockEntry, o PinOptions, dry bool) (PinResult, bool, error) {
+	ms, err := b.managers(ctx)
+	if err != nil {
+		return PinResult{}, false, err
+	}
+	path := b.findCopy(ctx, ms, tool)
+	if path == "" {
+		return PinResult{}, false, fmt.Errorf("%w: %s is not on this machine; run `%s sync`", ErrNotFound, tool, b.name)
+	}
+	pk, err := b.owner(ctx, ms, path)
+	if err != nil {
+		return PinResult{}, false, err
+	}
+	if pk.Version == "" {
+		return PinResult{}, false, fmt.Errorf("%w: no version found for %s", ErrNotFound, path)
+	}
+	res := PinResult{Tool: tool, From: e.Version, To: e.Version, Local: pk.Version, Source: e.Source, Platforms: len(e.Assets)}
+	if b.accepts(tool, e.Version, pk.Version) {
+		return res, false, nil
+	}
+	st, err := loadMachine(b.home.Machine())
+	if err != nil {
+		return res, false, err
+	}
+	if o.Keep {
+		return res, true, b.pinKeep(ctx, e, &res, st, dry)
+	}
+	return res, true, b.pinFollow(ctx, e, &res, st, dry)
+}
+
+// pinSkills moves each fresh skill hash in the lock and replaces its store
+// copy. A dry run computes the changes and writes nothing.
+func (b *Bed) pinSkills(ctx context.Context, tool string, d Declared, dry bool) ([]SkillPin, bool, error) {
+	if d.Spec.Skills == nil {
+		return nil, false, nil
+	}
+	oldEntry, _ := b.lock.Entry(tool)
+	freshEntry := oldEntry
+	freshEntry.Skills = nil
+	fetched, cleanup, err := b.fetchSkills(ctx, d, freshEntry)
+	if err != nil {
+		cleanup()
+		return nil, false, err
+	}
+	defer cleanup()
+	changed := map[string]fetchedSkill{}
+	var pins []SkillPin
+	for _, f := range fetched {
+		old := oldEntry.Skills[f.name]
+		if old.SHA256 == f.hash {
+			continue
+		}
+		pins = append(pins, SkillPin{Skill: f.name, From: old.SHA256, To: f.hash, Commit: f.commit})
+		changed[f.name] = f
+	}
+	if len(pins) == 0 {
+		return nil, false, nil
+	}
+	slices.SortFunc(pins, func(a, b SkillPin) int { return strings.Compare(a.Skill, b.Skill) })
+	if dry {
+		return pins, true, nil
+	}
+	unlock, err := b.beginWrite(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	defer unlock()
+	ne, _ := b.lock.Entry(tool)
+	if ne.Skills == nil {
+		ne.Skills = map[string]LockSkill{}
+	} else {
+		ne.Skills = maps.Clone(ne.Skills)
+	}
+	store := b.SkillStore()
+	for _, p := range pins {
+		f := changed[p.Skill]
+		if filepath.Clean(f.dir) != filepath.Clean(store.Path(f.name)) {
+			if err := store.Replace(f.name, f.dir); err != nil {
+				return nil, false, err
+			}
+		}
+		lk := ne.Skills[f.name]
+		lk.SHA256 = f.hash
+		if f.commit != "" {
+			lk.Commit = f.commit
+		}
+		ne.Skills[f.name] = lk
+	}
+	b.lock.Set(tool, ne)
+	if err := b.lock.Save(); err != nil {
+		return nil, false, err
+	}
+	return pins, true, nil
 }
 
 // pinFollow moves the lock to the local version.

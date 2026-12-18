@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/urfave/cli/v3"
@@ -35,6 +36,8 @@ func (a *app) addCommand() *cli.Command {
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "from", Usage: "the source, when no source is found (for example cargo:rbw)"},
 			&cli.StringFlag{Name: "state", Usage: "the folder that holds the state of the tool"},
+			&cli.StringFlag{Name: "skills", Usage: "the skills source: setup, own, github:<owner>/<repo>[/<path>][@<ref>], or local:<path>"},
+			&cli.BoolFlag{Name: "no-skills", Usage: "do not probe the command for the skill standard"},
 			&cli.BoolFlag{Name: "project-file", Usage: "add it to " + toolbed.RepoFileName + " of this repository"},
 			&cli.BoolFlag{Name: "dry-run", Usage: "show the change and write nothing"},
 		},
@@ -57,6 +60,17 @@ func (a *app) addCommand() *cli.Command {
 			if s := cmd.String("state"); s != "" {
 				o.State = &toolbed.StateSpec{Path: s}
 			}
+			if cmd.IsSet("skills") {
+				if cmd.Bool("no-skills") {
+					return usageError{errors.New("add: use --skills or --no-skills, not both")}
+				}
+				spec, err := addSkillSpec(name, cmd.String("skills"))
+				if err != nil {
+					return usageError{err}
+				}
+				o.Skills = spec
+			}
+			o.NoSkills = cmd.Bool("no-skills")
 			b, err := a.open(ctx, cmd, cmd.Bool("dry-run"))
 			if err != nil {
 				return err
@@ -80,6 +94,7 @@ func (a *app) removeCommand() *cli.Command {
 		ArgsUsage: "<tool>",
 		Flags: []cli.Flag{
 			&cli.BoolFlag{Name: "project-file", Usage: "remove it from " + toolbed.RepoFileName + " of this repository"},
+			&cli.BoolFlag{Name: "skills", Usage: "remove only the skills part and keep the commands"},
 			&cli.BoolFlag{Name: "dry-run", Usage: "show the change and write nothing"},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -120,11 +135,19 @@ func (a *app) lsCommand() *cli.Command {
 			if err != nil {
 				return err
 			}
+			skills, err := b.SkillList(ctx, toolbed.SkillListOptions{Project: true})
+			if err != nil {
+				return err
+			}
+			counts := map[string]int{}
+			for _, s := range skills {
+				counts[s.Tool]++
+			}
 			p := a.out(cmd)
 			if p.json {
 				return p.JSON(rows)
 			}
-			return a.printRows(p, b, rows)
+			return a.printRows(p, b, rows, counts)
 		},
 	}
 }
@@ -132,9 +155,12 @@ func (a *app) lsCommand() *cli.Command {
 func (a *app) whichCommand() *cli.Command {
 	return &cli.Command{
 		Name:      "which",
-		Usage:     "Tell where a command comes from and why",
+		Usage:     "Tell where a command comes from and why, or where a skill is (which skill <name>)",
 		ArgsUsage: "<command>",
 		Action: func(ctx context.Context, cmd *cli.Command) error {
+			if argv := cmd.Args().Slice(); len(argv) == 2 && argv[0] == "skill" {
+				return a.whichSkill(ctx, cmd, argv[1])
+			}
 			if err := args(cmd, 1, "one command"); err != nil {
 				return err
 			}
@@ -155,7 +181,7 @@ func (a *app) whichCommand() *cli.Command {
 	}
 }
 
-func (a *app) printChange(cmd *cli.Command, b *toolbed.Bed, verb, prep, name string, ch toolbed.Change) error {
+func (a *app) printChange(cmd *cli.Command, b *toolbed.Bed, verb, prep, name string, ch toolbed.Change) error { //nolint:gocyclo // one branch per change part
 	p := a.out(cmd)
 	file := filepath.Base(ch.File)
 	dry := cmd.Bool("dry-run")
@@ -197,6 +223,9 @@ func (a *app) printChange(cmd *cli.Command, b *toolbed.Bed, verb, prep, name str
 		}
 	}
 	if ch.Sync == nil {
+		if len(ch.Skills) > 0 {
+			return printSkillReport(p, ch.Skills, nil)
+		}
 		return nil
 	}
 	if err := a.printSync(p, b, *ch.Sync, false); err != nil {
@@ -205,11 +234,11 @@ func (a *app) printChange(cmd *cli.Command, b *toolbed.Bed, verb, prep, name str
 	return syncExit(*ch.Sync, false)
 }
 
-func (a *app) printRows(p printer, b *toolbed.Bed, rows []toolbed.Row) error {
+func (a *app) printRows(p printer, b *toolbed.Bed, rows []toolbed.Row, skills map[string]int) error {
 	if len(rows) == 0 {
 		return p.Line("no tools yet: %s add <tool>", a.opts.Name)
 	}
-	header := []string{"TOOL", "VERSION", "INSTALLED BY", "SOURCE", "STATE"}
+	header := []string{"TOOL", "VERSION", "INSTALLED BY", "SOURCE", "STATE", "SKILLS"}
 	mismatch := slices.ContainsFunc(rows, func(r toolbed.Row) bool { return r.Mismatch != nil })
 	if mismatch {
 		header = append(header, "NOTE")
@@ -226,7 +255,7 @@ func (a *app) printRows(p printer, b *toolbed.Bed, rows []toolbed.Row) error {
 			src = "?"
 			noSource = append(noSource, fmt.Sprintf("%s has no source for other machines: %s add %s --from <source>", r.Name, a.opts.Name, r.Name))
 		}
-		cells := []string{r.Name, r.Version, installedBy(b, r, present), src, stateText(r.State)}
+		cells := []string{r.Name, r.Version, installedBy(b, r, present), src, stateText(r.State), strconv.Itoa(skills[r.Name])}
 		if mismatch {
 			cells = append(cells, mismatchText(r))
 		}
@@ -348,4 +377,19 @@ func stateText(s *toolbed.StateSpec) string {
 		return s.Path
 	}
 	return fmt.Sprintf("%s (skip %s)", s.Path, strings.Join(s.Skip, ", "))
+}
+
+// addSkillSpec reads the --skills value of add.
+func addSkillSpec(name, value string) (*toolbed.SkillSpec, error) {
+	if value == "" {
+		return nil, errors.New("add: --skills needs a source")
+	}
+	if value == "setup" {
+		return &toolbed.SkillSpec{Command: []string{name, "skills", "--setup", "{dir}"}}, nil
+	}
+	src, err := toolbed.ParseSkillSource(value)
+	if err != nil {
+		return nil, err
+	}
+	return &toolbed.SkillSpec{From: src}, nil
 }

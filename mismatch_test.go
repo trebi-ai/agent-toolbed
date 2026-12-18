@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/trebi-ai/agent-toolbed/internal/fakebin"
 )
 
 // versionMachine is a fake machine with a Homebrew that logs each call to
@@ -212,28 +214,6 @@ func TestListMismatch(t *testing.T) {
 	}
 }
 
-// newVersionMachine has the formulae of tools in Homebrew, himalaya and jq
-// in the config, and himalayaLock.
-func newVersionMachine(t *testing.T, tools map[string]string) *versionMachine {
-	t.Helper()
-	m := &versionMachine{fakeMachine: newFakeMachine(t), formulae: map[string]string{"imagemagick": "7.1.1-41", "jq": "1.7.1", "rg": "14.1.0"}}
-	m.bin.Program("brew", `echo "$*" >>"$FAKE_DIR/.out/brew.calls"
-case "$1" in
---prefix) echo '`+m.prefix+`';;
-info) /bin/cat "$FAKE_DIR/.out/brew.json";;
-*) exit 1;;
-esac`)
-	for _, n := range slices.Sorted(maps.Keys(tools)) {
-		m.brewInstall(n, tools[n])
-	}
-	m.writeBrewJSON()
-	m.fakeMise(himalayaMiseLock)
-	m.miseBin.File("registry.himalaya", "github:pimalaya/himalaya\n")
-	m.write(filepath.Join(m.home, "toolbed.yaml"), "version: 1\ntools:\n  himalaya:\n  jq:\n")
-	m.write(filepath.Join(m.home, "toolbed.lock"), himalayaLock)
-	return m
-}
-
 // brewInstall puts a formula version in the Cellar and links it, as brew
 // upgrade does.
 func (m *versionMachine) brewInstall(name, version string) {
@@ -272,6 +252,120 @@ func (m *versionMachine) resetCalls() {
 	if err := os.Remove(filepath.Join(m.bin.Path(), ".out", "brew.calls")); err != nil && !os.IsNotExist(err) {
 		m.t.Fatal(err)
 	}
+}
+
+func TestNoticeSkill(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	m.write(filepath.Join(m.home, "toolbed.yaml"), "version: 1\ntools:\n  report-style:\n    skills: own\n")
+	oldHash := "sha256:" + strings.Repeat("a", 64)
+	newHash := "sha256:" + strings.Repeat("b", 64)
+	m.write(filepath.Join(m.home, "toolbed.lock"), "version: 1\ntools:\n  report-style:\n    version: 1.0.0\n    skills:\n      report-style: "+oldHash+"\n")
+	m.write(filepath.Join(m.home, "cache", "machine.json"), `{"version": 1, "skills": {"report-style": {"tool": "report-style", "fresh": "`+newHash+`", "version": "1.0.0"}}}`)
+	ns, err := m.open(Options{}).Notices(t.Context(), NoticeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "toolbed: the skill report-style changed (same version 1.0.0). Run: toolbed diff report-style --skill, then toolbed pin report-style"
+	if len(ns) != 1 || ns[0].Kind != NoticeSkill || ns[0].Tool != "report-style" || ns[0].Text != want || ns[0].ID == "" {
+		t.Fatalf("notices = %+v", ns)
+	}
+	if again, err := m.open(Options{}).Notices(t.Context(), NoticeOptions{Once: true, Now: time.Now()}); err != nil || len(again) != 1 {
+		t.Fatalf("first once = %+v, %v", again, err)
+	}
+	if again, err := m.open(Options{}).Notices(t.Context(), NoticeOptions{Once: true, Now: time.Now()}); err != nil || len(again) != 0 {
+		t.Fatalf("second once = %+v, %v", again, err)
+	}
+}
+
+func TestNoticeVersionSkillToo(t *testing.T) {
+	t.Parallel()
+	m := newVersionMachine(t, map[string]string{"himalaya": "3.0.0"})
+	oldHash := "sha256:" + strings.Repeat("a", 64)
+	newHash := "sha256:" + strings.Repeat("b", 64)
+	lock := strings.Replace(himalayaLock, "    bins: [himalaya]\n", "    bins: [himalaya]\n    skills:\n      notes: "+oldHash+"\n", 1)
+	m.write(filepath.Join(m.home, "toolbed.lock"), lock)
+	m.write(filepath.Join(m.home, "toolbed.yaml"), "version: 1\ntools:\n  himalaya:\n  jq:\n")
+	m.write(filepath.Join(m.home, "cache", "machine.json"), `{"version": 1, "skills": {"notes": {"tool": "himalaya", "fresh": "`+newHash+`", "version": "3.0.0"}}}`)
+	ns, err := m.open(Options{}).Notices(t.Context(), NoticeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ns) != 1 || ns[0].Kind != NoticeVersion || ns[0].Tool != "himalaya" || !strings.Contains(ns[0].Text, "(the skill changed too)") {
+		t.Fatalf("notices = %+v", ns)
+	}
+}
+
+func TestNoticeRepoSkills(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	root := m.repo()
+	m.write(filepath.Join(root, RepoFileName), "tools:\n  notes:\n    skills: {from: \"local:./skills/notes\"}\n")
+	m.write(filepath.Join(root, "skills", "notes", "SKILL.md"), "# Notes\n")
+	b := m.open(Options{WorkDir: root})
+	now := time.Date(2026, 12, 7, 10, 14, 0, 0, time.UTC)
+	ns, err := b.Notices(t.Context(), NoticeOptions{Once: true, Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "toolbed: this repository asks for 1 skill(s). Run: toolbed sync"
+	if len(ns) != 1 || ns[0].Kind != NoticeRepoSkills || ns[0].Text != want {
+		t.Fatalf("notices = %+v", ns)
+	}
+	firstID := ns[0].ID
+	if again, err := m.open(Options{WorkDir: root}).Notices(t.Context(), NoticeOptions{Once: true, Now: now}); err != nil || len(again) != 0 {
+		t.Fatalf("second once = %+v, %v", again, err)
+	}
+	m.write(filepath.Join(root, RepoFileName), "tools:\n  notes:\n    skills: {from: \"local:./skills/notes\"}\n  other:\n    skills: {from: \"local:./skills/other\"}\n")
+	m.write(filepath.Join(root, "skills", "other", "SKILL.md"), "# Other\n")
+	ns, err = m.open(Options{WorkDir: root}).Notices(t.Context(), NoticeOptions{Once: true, Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ns) != 1 || ns[0].Kind != NoticeRepoSkills || ns[0].ID == firstID || !strings.Contains(ns[0].Text, "asks for 2 skill(s)") {
+		t.Fatalf("after a new skill = %+v", ns)
+	}
+}
+
+func TestNoticesNoCommand(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	d := fakebin.New(t)
+	m.path = append(m.path, d.Path())
+	d.Program("badcli", "echo \"$@\" >>\"$FAKE_DIR/.out/called\"\nexit 2\n")
+	oldHash := "sha256:" + strings.Repeat("a", 64)
+	newHash := "sha256:" + strings.Repeat("b", 64)
+	m.write(filepath.Join(m.home, "toolbed.yaml"), "version: 1\ntools:\n  tool:\n    skills: {command: [badcli, skills, --setup, \"{dir}\"]}\n")
+	m.write(filepath.Join(m.home, "toolbed.lock"), "version: 1\ntools:\n  tool:\n    version: 1.0.0\n    skills:\n      notes: "+oldHash+"\n")
+	m.write(filepath.Join(m.home, "cache", "machine.json"), `{"version": 1, "skills": {"notes": {"tool": "tool", "fresh": "`+newHash+`", "version": "1.0.0"}}}`)
+	if _, err := m.open(Options{}).Notices(t.Context(), NoticeOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(d.Path(), ".out", "called")); err == nil && len(data) > 0 {
+		t.Fatalf("Notices ran the command: %q", data)
+	}
+}
+
+// newVersionMachine has the formulae of tools in Homebrew, himalaya and jq
+// in the config, and himalayaLock.
+func newVersionMachine(t *testing.T, tools map[string]string) *versionMachine {
+	t.Helper()
+	m := &versionMachine{fakeMachine: newFakeMachine(t), formulae: map[string]string{"imagemagick": "7.1.1-41", "jq": "1.7.1", "rg": "14.1.0"}}
+	m.bin.Program("brew", `echo "$*" >>"$FAKE_DIR/.out/brew.calls"
+case "$1" in
+--prefix) echo '`+m.prefix+`';;
+info) /bin/cat "$FAKE_DIR/.out/brew.json";;
+*) exit 1;;
+esac`)
+	for _, n := range slices.Sorted(maps.Keys(tools)) {
+		m.brewInstall(n, tools[n])
+	}
+	m.writeBrewJSON()
+	m.fakeMise(himalayaMiseLock)
+	m.miseBin.File("registry.himalaya", "github:pimalaya/himalaya\n")
+	m.write(filepath.Join(m.home, "toolbed.yaml"), "version: 1\ntools:\n  himalaya:\n  jq:\n")
+	m.write(filepath.Join(m.home, "toolbed.lock"), himalayaLock)
+	return m
 }
 
 func misePlatform(name string) string {

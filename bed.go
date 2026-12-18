@@ -1,15 +1,19 @@
 package toolbed
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"maps"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -158,6 +162,10 @@ type AddOptions struct {
 	RepoRoot string
 	// DryRun writes nothing, as Options.DryRun.
 	DryRun bool
+	// Skills writes this skills part of the tool entry.
+	Skills *SkillSpec
+	// NoSkills skips the probe for the skill standard.
+	NoSkills bool
 }
 
 // RemoveOptions configures Remove.
@@ -176,8 +184,17 @@ type Change struct {
 	Lock    []LockChange `json:"lock,omitempty"`
 	Notes   []string     `json:"notes,omitempty"`
 	// Sync is the install of a tool that had no copy.
-	Sync *SyncReport `json:"sync,omitempty"`
-	Bin  *BinReport  `json:"bin,omitempty"`
+	Sync   *SyncReport   `json:"sync,omitempty"`
+	Bin    *BinReport    `json:"bin,omitempty"`
+	Skills []SkillResult `json:"skills,omitempty"`
+}
+
+// SkillProbe is what a CLI shows of the skill standard.
+type SkillProbe struct {
+	Standard bool            `json:"standard"`
+	Setup    bool            `json:"setup"`
+	Skills   []string        `json:"skills,omitempty"`
+	Index    json.RawMessage `json:"index,omitempty"`
 }
 
 // LockChange is one lock entry that changed. An empty From is a new entry;
@@ -351,8 +368,10 @@ func (b *Bed) ManagerLabel(name string) string {
 
 // Add adds the tool to the user file, or to the repository file with
 // ProjectFile. With a copy on this machine, it locks the version, the
-// commands and the source of the copy.
-func (b *Bed) Add(ctx context.Context, name string, o AddOptions) (Change, error) {
+// commands and the source of the copy. Without o.Skills or o.NoSkills it
+// probes the first command for the skill standard and asks to add its
+// skills part.
+func (b *Bed) Add(ctx context.Context, name string, o AddOptions) (Change, error) { //nolint:gocyclo // one branch per add part and option
 	if err := b.checkAdd(name, o); err != nil {
 		return Change{}, err
 	}
@@ -371,9 +390,13 @@ func (b *Bed) Add(ctx context.Context, name string, o AddOptions) (Change, error
 		ch.File = f.Path()
 		ch.Before, _ = f.Bytes() // Bytes never fails
 		if rf, ok := f.(*RepoFile); ok {
-			ch.Changed, err = rf.Add(name)
+			if o.Skills != nil {
+				ch.Changed, err = rf.SetSkill(name, *o.Skills)
+			} else {
+				ch.Changed, err = rf.Add(name)
+			}
 		} else {
-			ch.Changed, err = b.cfg.Add(name, ToolSpec{From: o.From, State: o.State})
+			ch.Changed, err = b.cfg.Add(name, ToolSpec{From: o.From, State: o.State, Skills: o.Skills})
 		}
 		if err != nil {
 			return err
@@ -387,13 +410,87 @@ func (b *Bed) Add(ctx context.Context, name string, o AddOptions) (Change, error
 	}
 	if !found && !o.NoInstall && b.autoInstall() {
 		ch.Notes = slices.DeleteFunc(ch.Notes, func(n string) bool { return strings.HasPrefix(n, noCopyNote) })
-		rep, err := b.Sync(ctx, SyncOptions{Tools: []string{name}})
+		rep, err := b.Sync(ctx, SyncOptions{Tools: []string{name}, Parts: []Part{PartCommands}})
 		ch.Sync, ch.Bin = &rep, &rep.Bin
+		if err != nil {
+			return ch, err
+		}
+	}
+	if o.Skills == nil && !o.NoSkills {
+		if err := b.addDetectSkills(ctx, name, o, &ch); err != nil {
+			return ch, err
+		}
+	}
+	if !o.NoInstall {
+		rep, err := b.Sync(ctx, SyncOptions{Tools: []string{name}, Parts: []Part{PartSkills}})
+		if err != nil {
+			return ch, err
+		}
+		ch.Skills = rep.Skills
+		if ch.Sync != nil {
+			ch.Sync.Skills = append(ch.Sync.Skills, rep.Skills...)
+			ch.Sync.SkillNotes = append(ch.Sync.SkillNotes, rep.SkillNotes...)
+		}
+	}
+	if ch.Sync == nil {
+		rep, err := b.Reconcile(ctx)
+		ch.Bin = &rep
 		return ch, err
 	}
-	rep, err := b.Reconcile(ctx)
-	ch.Bin = &rep
-	return ch, err
+	return ch, nil
+}
+
+// ProbeSkills runs the skill standard commands of a CLI. A failed command is
+// no error: it gives Standard false.
+func (b *Bed) ProbeSkills(ctx context.Context, command string) (SkillProbe, error) {
+	var out SkillProbe
+	prog, err := b.env.LookPath(command)
+	if err != nil {
+		return out, nil
+	}
+	env := b.probeEnv()
+	if data, ok := b.runProbe(ctx, prog, []string{"skills", "--json"}, 3*time.Second, env); ok {
+		trimmed := bytes.TrimSpace(data)
+		var obj map[string]json.RawMessage
+		if len(trimmed) > 0 && trimmed[0] == '{' && json.Unmarshal(trimmed, &obj) == nil {
+			out.Standard = true
+			out.Index = append(json.RawMessage(nil), trimmed...)
+		}
+	}
+	cache := filepath.Join(b.home.Cache(), "skills")
+	if err := os.MkdirAll(cache, 0o700); err != nil {
+		return out, fmt.Errorf("make %s: %w", cache, err)
+	}
+	dir, err := os.MkdirTemp(cache, "probe-")
+	if err != nil {
+		return out, fmt.Errorf("make a probe folder: %w", err)
+	}
+	defer os.RemoveAll(dir) //nolint:errcheck // a temporary folder
+	wait := b.skillTimeout
+	if wait <= 0 {
+		wait = skillWaitDefault
+	}
+	if _, ok := b.runProbe(ctx, prog, []string{"skills", "--setup", dir}, wait, env); ok {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return out, fmt.Errorf("read %s: %w", dir, err)
+		}
+		var skills []string
+		for _, e := range entries {
+			if !e.IsDir() {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(dir, e.Name(), "SKILL.md")); err == nil {
+				skills = append(skills, e.Name())
+			}
+		}
+		slices.Sort(skills)
+		if len(skills) > 0 {
+			out.Setup = true
+			out.Skills = skills
+		}
+	}
+	return out, nil
 }
 
 // Remove removes the tool from the user file, or from the repository file
@@ -504,6 +601,100 @@ func (b *Bed) Which(ctx context.Context, command string) (Which, error) {
 	return w, nil
 }
 
+// addDetectSkills probes the first command and asks to add its skills part.
+func (b *Bed) addDetectSkills(ctx context.Context, name string, o AddOptions, ch *Change) error {
+	d, ok := b.Set().Lookup(name)
+	if !ok {
+		return nil
+	}
+	cmds := b.commands(d)
+	if len(cmds) == 0 {
+		cmds = []string{name}
+	}
+	cmd := cmds[0]
+	probe, err := b.ProbeSkills(ctx, cmd)
+	if err != nil {
+		return err
+	}
+	if !probe.Setup {
+		return nil
+	}
+	word := "skills"
+	if len(probe.Skills) == 1 {
+		word = "skill"
+	}
+	q := Question{Kind: AskAddSkills, Subject: name, Default: true,
+		Text: fmt.Sprintf("skills: %s skills --setup gives %d %s (%s). Add the skills part?",
+			cmd, len(probe.Skills), word, strings.Join(probe.Skills, ", ")),
+		Detail: slices.Clone(probe.Skills)}
+	okAsk, err := b.confirm(ctx, q)
+	if errors.Is(err, ErrNeedsAnswer) {
+		ch.Notes = append(ch.Notes, fmt.Sprintf("add the skills with: %s add %s --skills setup", b.name, name))
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !okAsk {
+		return nil
+	}
+	spec := SkillSpec{Command: []string{cmd, "skills", "--setup", "{dir}"}}
+	return b.addSkillsPart(ctx, name, spec, o, ch)
+}
+
+// addSkillsPart writes the skills part into the target file.
+func (b *Bed) addSkillsPart(ctx context.Context, name string, spec SkillSpec, o AddOptions, ch *Change) error {
+	return b.change(ctx, o.ProjectFile, o.RepoRoot, false, func(f editable) error {
+		var changed bool
+		var err error
+		switch x := f.(type) {
+		case *RepoFile:
+			changed, err = x.SetSkill(name, spec)
+		default:
+			changed, err = b.cfg.SetSkill(name, spec)
+		}
+		if err != nil {
+			return err
+		}
+		if changed {
+			ch.Changed = true
+			ch.File = f.Path()
+			ch.After, _ = f.Bytes() // Bytes never fails
+		}
+		return nil
+	})
+}
+
+// probeEnv gives the env of a probe command: the PATH of the bed and the
+// HOME of the user as Options.UserHome.
+func (b *Bed) probeEnv() []string {
+	env := slices.DeleteFunc(os.Environ(), func(e string) bool {
+		k, _, _ := strings.Cut(e, "=")
+		return k == "PATH" || k == "HOME" || k == "USERPROFILE"
+	})
+	env = append(env, "PATH="+strings.Join(b.env.Path, string(os.PathListSeparator)))
+	if b.env.Home != "" {
+		env = append(env, "HOME="+b.env.Home, "USERPROFILE="+b.env.Home)
+	}
+	return env
+}
+
+// runProbe runs one probe command with a timeout.
+func (b *Bed) runProbe(ctx context.Context, prog string, args []string, timeout time.Duration, env []string) ([]byte, bool) {
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, prog, args...)
+	cmd.Env = env
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = io.Discard
+	cmd.WaitDelay = 100 * time.Millisecond
+	if err := cmd.Run(); err != nil {
+		return nil, false
+	}
+	return stdout.Bytes(), true
+}
+
 // checkAdd checks the name and the options of Add.
 func (b *Bed) checkAdd(name string, o AddOptions) error {
 	if err := b.writable(); err != nil {
@@ -514,6 +705,16 @@ func (b *Bed) checkAdd(name string, o AddOptions) error {
 	}
 	if o.ProjectFile && (o.From != "" || o.State != nil) {
 		return fmt.Errorf("%w: --from and --state go to toolbed.yaml; the repository file holds only names", ErrInvalid)
+	}
+	if o.Skills != nil {
+		if err := o.Skills.validate(); err != nil {
+			return fmt.Errorf("%w: %s", ErrInvalid, detail(err))
+		}
+		if o.ProjectFile {
+			if err := validateRepoSkill(*o.Skills); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

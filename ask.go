@@ -35,6 +35,8 @@ const (
 	AskImportBase QuestionKind = "import_base"
 	// AskTrustRepo asks to trust the skills of a repository.
 	AskTrustRepo QuestionKind = "trust_repo"
+	// AskAddSkills asks to add the skills part of a tool.
+	AskAddSkills QuestionKind = "add_skills"
 	// AskCopySkill asks to copy a skill into a set.
 	AskCopySkill QuestionKind = "copy_skill"
 	// AskOpenBrowser asks whether to open the browser to log in.

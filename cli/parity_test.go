@@ -46,6 +46,10 @@ var commandMethods = map[string]string{
 	"mcp logout":   "Logins().Logout",
 	"mcp status":   "Logins().MCPStatus",
 	"token":        "Logins().Token",
+	"skills ls":    "SkillList",
+	"which skill":  "WhichSkill",
+	"diff":         "SkillDiff",
+	"trust":        "TrustRepo",
 }
 
 func TestCommandParity(t *testing.T) {
@@ -59,11 +63,13 @@ func TestCommandParity(t *testing.T) {
 	walk = func(prefix string, cs []*cli.Command) {
 		for _, c := range cs {
 			path := strings.TrimSpace(prefix + " " + c.Name)
+			if path == "which" {
+				seen["which skill"] = true
+			}
 			if len(c.Commands) > 0 {
 				walk(path, c.Commands)
-				continue
 			}
-			if path == "version" || path == "skills" {
+			if c.Action == nil || path == "version" || path == "skills" {
 				continue
 			}
 			method, ok := commandMethods[path]
