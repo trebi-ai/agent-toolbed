@@ -1,4 +1,4 @@
-package hook
+package harness
 
 import (
 	"context"
@@ -10,16 +10,16 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/trebi-ai/agent-toolbed/internal/shell"
+	"github.com/trebi-ai/agent-toolbed/internal/fileedit"
 )
 
-// Claude is the SessionStart handler in the user settings.json of Claude
+// claudeHook is the SessionStart handler in the user settings.json of Claude
 // Code. The handler writes PATH to $CLAUDE_ENV_FILE and prints the notices
 // and the skills line as session context.
-type Claude struct {
+type claudeHook struct {
 	settings string
 	self     []string
-	ed       *shell.Editor
+	ed       *fileedit.Editor
 	tested   bool
 }
 
@@ -47,30 +47,30 @@ const (
 // ErrNoProgram means that the hook command has no absolute program path.
 var ErrNoProgram = errors.New("hook: the harness hook needs the absolute path of the program")
 
-// NewClaude makes the target of settings.json in claudeDir (~/.claude, or
+// newClaude makes the target of settings.json in claudeDir (~/.claude, or
 // $CLAUDE_CONFIG_DIR). tested is ClaudeTested, except in a test.
-func NewClaude(claudeDir string, self []string, ed *shell.Editor, tested bool) *Claude {
-	return &Claude{settings: filepath.Join(claudeDir, "settings.json"), self: self, ed: ed, tested: tested}
+func newClaude(claudeDir string, self []string, ed *fileedit.Editor, tested bool) *claudeHook {
+	return &claudeHook{settings: filepath.Join(claudeDir, "settings.json"), self: self, ed: ed, tested: tested}
 }
 
-func (c *Claude) Name() string { return "claude" }
+func (c *claudeHook) Name() string { return "claude" }
 
 // Command is the handler command. It reads stdin and does nothing when the
 // program is gone.
-func (c *Claude) Command() string { return harnessCommand(c.self, "claude") }
+func (c *claudeHook) Command() string { return harnessCommand(c.self, "claude") }
 
 // Add puts one handler in hooks.SessionStart. It keeps every other entry
 // and the key order of the file.
-func (c *Claude) Add(_ context.Context) (Status, error) {
-	if len(c.self) == 0 || !shell.IsAbs(c.self[0]) {
-		return c.status(StateMissing), ErrNoProgram
+func (c *claudeHook) Add(_ context.Context) (HookStatus, error) {
+	if len(c.self) == 0 || !IsAbs(c.self[0]) {
+		return c.status(HookMissing), ErrNoProgram
 	}
 	ed, err := c.ed.Edit(c.settings, func(cfg []byte) ([]byte, bool, error) {
 		out, err := editTable(cfg, c.Command())
 		return out, err == nil, err
 	})
 	if err != nil {
-		return c.status(StateMissing), err
+		return c.status(HookMissing), err
 	}
 	st := c.status(c.installed())
 	st.Changed, st.Backup = ed.Changed, ed.Backup
@@ -79,56 +79,56 @@ func (c *Claude) Add(_ context.Context) (Status, error) {
 
 // Remove takes out only the handlers of toolbed. An event with no
 // groups left and an empty hooks table go away.
-func (c *Claude) Remove(_ context.Context) (Status, error) {
+func (c *claudeHook) Remove(_ context.Context) (HookStatus, error) {
 	if _, err := os.Stat(c.settings); errors.Is(err, fs.ErrNotExist) {
-		return c.status(StateMissing), nil
+		return c.status(HookMissing), nil
 	}
 	ed, err := c.ed.Edit(c.settings, func(cfg []byte) ([]byte, bool, error) {
 		out, err := editTable(cfg, "")
 		return out, err == nil, err
 	})
 	if err != nil {
-		return c.status(StateInstalled), err
+		return c.status(HookInstalled), err
 	}
-	st := c.status(StateMissing)
+	st := c.status(HookMissing)
 	st.Changed, st.Backup = ed.Changed, ed.Backup
 	return st, nil
 }
 
 // Status finds the handlers of toolbed in hooks.SessionStart.
-func (c *Claude) Status(_ context.Context) (Status, error) {
+func (c *claudeHook) Status(_ context.Context) (HookStatus, error) {
 	cfg, err := os.ReadFile(c.settings)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return c.status(StateMissing), fmt.Errorf("read %s: %w", c.settings, err)
+		return c.status(HookMissing), fmt.Errorf("read %s: %w", c.settings, err)
 	}
 	cmds, err := ourCommands(cfg)
 	if err != nil {
-		st := c.status(StateMissing)
+		st := c.status(HookMissing)
 		st.Note = err.Error()
 		return st, nil
 	}
 	switch {
 	case len(cmds) == 0:
-		return c.status(StateMissing), nil
+		return c.status(HookMissing), nil
 	case len(cmds) > 1:
-		st := c.status(StateDuplicate)
+		st := c.status(HookDuplicate)
 		st.Note = fmt.Sprintf("%d toolbed handlers", len(cmds))
 		return st, nil
 	case cmds[0] != c.Command():
-		return c.status(StateOutdated), nil
+		return c.status(HookOutdated), nil
 	}
 	return c.status(c.installed()), nil
 }
 
-func (c *Claude) installed() State {
+func (c *claudeHook) installed() HookState {
 	if c.tested {
-		return StateInstalled
+		return HookInstalled
 	}
-	return StateUntested
+	return HookUntested
 }
 
-func (c *Claude) status(s State) Status {
-	return Status{Target: c.Name(), File: c.settings, State: s}
+func (c *claudeHook) status(s HookState) HookStatus {
+	return HookStatus{Target: c.Name(), File: c.settings, State: s}
 }
 
 // harnessCommand is the hook command line of a harness: the marker, then
@@ -137,7 +137,7 @@ func harnessCommand(self []string, harness string) string {
 	q := make([]string, len(self))
 	for i, a := range self {
 		if i == 0 {
-			a = shell.MSYSPath(a) // Claude Code runs a hook with Git Bash on Windows
+			a = MSYSPath(a) // Claude Code runs a hook with Git Bash on Windows
 		}
 		q[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
 	}

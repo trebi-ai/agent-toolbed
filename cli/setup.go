@@ -3,30 +3,29 @@ package cli
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 
 	"github.com/urfave/cli/v3"
 
 	toolbed "github.com/trebi-ai/agent-toolbed"
-	"github.com/trebi-ai/agent-toolbed/internal/hook"
-	"github.com/trebi-ai/agent-toolbed/internal/shell"
+	"github.com/trebi-ai/agent-toolbed/harness"
 )
 
 // setupView is the JSON of setup.
 type setupView struct {
-	Managers []string          `json:"managers"`
-	Hooks    []hookRow         `json:"hooks"`
-	Notes    []string          `json:"notes,omitempty"`
-	Bin      toolbed.BinReport `json:"bin"`
-	DryRun   bool              `json:"dry_run"`
+	Managers []string             `json:"managers"`
+	Hooks    []harness.HookStatus `json:"hooks"`
+	Notes    []string             `json:"notes,omitempty"`
+	Bin      toolbed.BinReport    `json:"bin"`
+	DryRun   bool                 `json:"dry_run"`
 }
 
 // uninstallView is the JSON of uninstall.
 type uninstallView struct {
-	Hooks []hookRow `json:"hooks"`
+	Hooks []harness.HookStatus `json:"hooks"`
 	toolbed.UninstallReport
 	DryRun bool `json:"dry_run"`
 }
@@ -63,7 +62,7 @@ func (a *app) setupCommand() *cli.Command {
 			if err != nil {
 				return err
 			}
-			run := &setupRun{view: setupView{DryRun: dry, Managers: []string{}, Hooks: []hookRow{}}}
+			run := &setupRun{view: setupView{DryRun: dry, Managers: []string{}, Hooks: []harness.HookStatus{}}}
 			if err := a.setupManagers(ctx, b, run); err != nil {
 				return err
 			}
@@ -103,18 +102,16 @@ func (a *app) uninstallCommand() *cli.Command {
 					return a.out(cmd).Line("nothing removed")
 				}
 			}
-			ts, err := a.targets(cmd, a.editor(cmd, dry), pickAll, dry)
+			h := a.hooks(cmd, dry)
+			sts, err := h.RemoveAll(ctx)
 			if err != nil {
 				return err
 			}
-			view := uninstallView{DryRun: dry, Hooks: []hookRow{}}
-			for _, t := range ts {
-				st, err := t.Remove(ctx)
-				if err != nil {
-					return err
-				}
-				view.Hooks = append(view.Hooks, hookRow{Status: st})
+			view := uninstallView{DryRun: dry, Hooks: sts}
+			if view.Hooks == nil {
+				view.Hooks = []harness.HookStatus{}
 			}
+			failed := slices.ContainsFunc(sts, func(st harness.HookStatus) bool { return st.Error != "" })
 			b, err := a.open(ctx, cmd, dry)
 			if err != nil {
 				return err
@@ -122,7 +119,13 @@ func (a *app) uninstallCommand() *cli.Command {
 			if view.UninstallReport, err = b.Uninstall(ctx, toolbed.UninstallOptions{Purge: purge}); err != nil {
 				return err
 			}
-			return a.printUninstall(cmd, view, home, purge)
+			if err := a.printUninstall(cmd, view, home, purge); err != nil {
+				return err
+			}
+			if failed {
+				return exitError{ExitError}
+			}
+			return nil
 		},
 	}
 }
@@ -148,53 +151,35 @@ func (a *app) setupManagers(ctx context.Context, b *toolbed.Bed, run *setupRun) 
 // untested hook. On Windows it also puts the tools folder in the user
 // PATH.
 func (a *app) setupHooks(ctx context.Context, cmd *cli.Command, run *setupRun, dry bool) error {
-	ed := a.editor(cmd, dry)
-	if t := a.userPathTarget(cmd, dry); t != nil {
-		run.add(ctx, a, t, dry)
+	h := a.hooks(cmd, dry)
+	sel, err := a.hookSelect(cmd, h)
+	if err != nil {
+		return err
 	}
-	shells := splitList(cmd.StringSlice("shell"))
-	if len(shells) == 0 {
-		if sh, ok := a.defaultShell(); ok {
-			shells = []string{string(sh)}
-		} else {
-			run.note("Shell     · $SHELL names no known shell; run: %s hook add --shell bash", a.opts.Name)
+	setup, err := h.Setup(ctx, sel)
+	if err != nil {
+		if errors.Is(err, harness.ErrUnknownShell) {
+			return usageError{errors.New("$SHELL names no known shell; use --shell bash, zsh, fish or pwsh")}
 		}
+		return err
 	}
-	for _, s := range shells {
-		sh, err := shell.Parse(s)
-		if err != nil {
-			return usageError{err}
-		}
-		for _, t := range a.shellTargets(cmd, sh, ed) {
-			run.add(ctx, a, t, dry)
-		}
+	for _, st := range setup.Statuses {
+		run.addStatus(a, st, dry)
 	}
-	asked := splitList(cmd.StringSlice("harness"))
-	for _, h := range harnesses() {
-		t, dir := a.harnessTarget(cmd, h, ed)
-		switch {
-		case slices.Contains(asked, h):
-			run.add(ctx, a, t, dry)
-		case len(asked) > 0, !dirExists(dir):
-		case !a.tested(h):
-			run.note("%-10s· not tested yet; run: %s exec -- %s", targetLabel(h), a.opts.Name, h)
-		default:
-			run.add(ctx, a, t, dry)
-		}
+	for _, n := range setup.Notes {
+		run.note("%s", n)
 	}
 	return nil
 }
 
-// add adds the hook of one target and records its line.
-func (r *setupRun) add(ctx context.Context, a *app, t hook.Target, dry bool) {
-	st, err := t.Add(ctx)
-	row := hookRow{Status: st}
-	if err != nil {
-		row.Error, r.fail = err.Error(), true
+// addStatus records the hook status of one target and its line.
+func (r *setupRun) addStatus(a *app, st harness.HookStatus, dry bool) {
+	if st.Error != "" {
+		r.fail = true
 	}
-	r.view.Hooks = append(r.view.Hooks, row)
-	mark, text := a.hookText("add", row, dry)
-	r.lines = append(r.lines, fmt.Sprintf("%-10s%s %s", targetLabel(row.Target), mark, text))
+	r.view.Hooks = append(r.view.Hooks, st)
+	mark, text := a.hookText("add", st, dry)
+	r.lines = append(r.lines, fmt.Sprintf("%-10s%s %s", targetLabel(st.Target), mark, text))
 }
 
 func (r *setupRun) note(format string, args ...any) {
@@ -212,7 +197,7 @@ func (a *app) printSetup(cmd *cli.Command, run *setupRun) error {
 		lines := append([]string{fmt.Sprintf("%s %s · %s", a.opts.Name, cmp.Or(a.opts.Build, "devel"), toolbed.CurrentPlatform()), ""}, run.lines...)
 		n := run.view.Bin
 		lines = append(lines, fmt.Sprintf("Bin       ✓ %d linked · %d stubbed · %d removed", len(n.Linked), len(n.Stubbed), len(n.Removed)))
-		if slices.ContainsFunc(run.view.Hooks, func(r hookRow) bool { return r.Target == "claude" && r.Error == "" }) {
+		if slices.ContainsFunc(run.view.Hooks, func(r harness.HookStatus) bool { return r.Target == "claude" && r.Error == "" }) {
 			lines = append(lines, fmt.Sprintf("Skills    ✓ the Claude hook names `%s skills`", a.opts.Name))
 		}
 		switch {
@@ -271,9 +256,4 @@ func (a *app) printUninstall(cmd *cli.Command, v uninstallView, home toolbed.Hom
 		}
 	}
 	return nil
-}
-
-func dirExists(p string) bool {
-	st, err := os.Stat(p)
-	return err == nil && st.IsDir()
 }

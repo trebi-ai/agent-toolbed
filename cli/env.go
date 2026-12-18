@@ -15,8 +15,8 @@ import (
 	"github.com/urfave/cli/v3"
 
 	toolbed "github.com/trebi-ai/agent-toolbed"
-	"github.com/trebi-ai/agent-toolbed/internal/hook"
-	"github.com/trebi-ai/agent-toolbed/internal/shell"
+
+	"github.com/trebi-ai/agent-toolbed/harness"
 )
 
 // noticeTimeout limits the version notices at shell start.
@@ -35,7 +35,7 @@ func (a *app) envCommand() *cli.Command {
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			home := toolbed.NewHome(cmd.String("home"))
 			if cmd.Bool("claude") {
-				_, err := fmt.Fprintln(a.opts.Stdout, hook.EnvLine(home.Bin()))
+				_, err := fmt.Fprintln(a.opts.Stdout, harness.EnvLine(home.Bin()))
 				return err
 			}
 			sh, err := a.shellOf(cmd)
@@ -43,7 +43,7 @@ func (a *app) envCommand() *cli.Command {
 				return err
 			}
 			strict, needs := cmd.Bool("strict"), cmd.String("needs")
-			o := shell.EnvOptions{Bin: home.Bin(), Self: a.self(cmd), Hint: !strict, Strict: strict, System: a.systemPath()}
+			o := harness.EnvOptions{Bin: home.Bin(), Self: a.self(cmd), Hint: !strict, Strict: strict, System: a.systemPath()}
 			b, err := a.open(ctx, cmd, false, needs)
 			switch {
 			case err != nil && needs != "":
@@ -117,9 +117,9 @@ func (a *app) execCommand() *cli.Command {
 
 // shellOf gives the shell of --shell, else of $SHELL, else pwsh on
 // Windows, else bash.
-func (a *app) shellOf(cmd *cli.Command) (shell.Shell, error) {
+func (a *app) shellOf(cmd *cli.Command) (harness.Shell, error) {
 	if s := cmd.String("shell"); s != "" {
-		sh, err := shell.Parse(s)
+		sh, err := harness.ParseShell(s)
 		if err != nil {
 			return "", usageError{err}
 		}
@@ -128,7 +128,7 @@ func (a *app) shellOf(cmd *cli.Command) (shell.Shell, error) {
 	if sh, ok := a.defaultShell(); ok {
 		return sh, nil
 	}
-	return shell.Bash, nil
+	return harness.Bash, nil
 }
 
 // viewOf gives the view of the tools of a needs file, else bin.

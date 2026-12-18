@@ -1,6 +1,6 @@
 //go:build live
 
-package hook
+package harness
 
 import (
 	"bytes"
@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/trebi-ai/agent-toolbed/internal/shell"
+	"github.com/trebi-ai/agent-toolbed/internal/fileedit"
 )
 
 // The live tests start a real harness with its real login. Run them by
 // hand only, never in CI:
 //
-//	TOOLBED_LIVE_HOME=$HOME go test -tags live -run Live -v ./internal/hook
+//	TOOLBED_LIVE_HOME=$HOME go test -tags live -run Live -v ./harness
 //
 // TOOLBED_LIVE_CLAUDE and TOOLBED_LIVE_CODEX give the path of
 // a harness program that is not in ~/.local/bin or the Homebrew folder.
@@ -35,8 +35,8 @@ func TestClaudeLive(t *testing.T) {
 	tbHome := filepath.Join(scratch, "tb")
 	probe(t, filepath.Join(tbHome, "bin"))
 	self := buildSelf(t, scratch)
-	ed := shell.NewEditor(filepath.Join(scratch, "backups"), scratch, nil)
-	c := NewClaude(filepath.Join(scratch, ".claude"), []string{self, "--home", tbHome}, ed, true)
+	ed := fileedit.NewEditor(filepath.Join(scratch, "backups"), scratch, nil)
+	c := newClaude(filepath.Join(scratch, ".claude"), []string{self, "--home", tbHome}, ed, true)
 	if _, err := c.Add(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -75,8 +75,8 @@ func TestCodexLive(t *testing.T) {
 	if err := os.Symlink(filepath.Join(home, ".codex", "auth.json"), filepath.Join(codexHome, "auth.json")); err != nil {
 		t.Fatal(err)
 	}
-	ed := shell.NewEditor(filepath.Join(t.TempDir(), "backups"), home, nil)
-	c := NewCodex(codexHome, "/usr/bin:/bin:"+bin, ed, true)
+	ed := fileedit.NewEditor(filepath.Join(t.TempDir(), "backups"), home, nil)
+	c := newCodex(codexHome, "/usr/bin:/bin:"+bin, ed, true)
 	if _, err := c.Add(t.Context()); err != nil {
 		t.Fatal(err)
 	}

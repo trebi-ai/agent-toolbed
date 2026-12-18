@@ -44,8 +44,8 @@ contract/            # the sidecar format that the shim and toolbed share
 internal/mise/       # the pinned mise release (a zip with mise.exe on Windows), its private config root, mise.lock
 internal/shimfile/   # the .shim sidecar: read and write
 internal/fakebin/    # test isolation, fake manager programs, and a fake mise
-internal/shell/      # shell text (env, not-found hook), the marked block, the file editor with backups
-internal/hook/       # hook targets: shell files, the Windows user PATH, Claude Code settings, Codex config, the session hook
+internal/fileedit/   # the file editor with backups and the named marked blocks
+harness/             # hooks of shells and harnesses, the Windows user PATH, the shell text; later skill links and MCP entries
 internal/skills/     # the embedded skill for agents and the skills output
 ```
 
@@ -58,9 +58,9 @@ cmd/toolbed ──▶ cli ──▶ toolbed ──▶ manager
 ```
 
 - `manager` imports only the leaf `internal/shimfile`, to follow a `.shim` file to its copy. `statepack`, `sessionlog`, `internal/mise`, and `internal/shimfile` import nothing from this repository. `cli` maps a config `state:` entry to a `statepack.Entry`. The root package uses `sessionlog` for `import`, and `internal/mise` and `internal/shimfile`.
-- `cli` uses only the exported API of the root package, `manager`, `statepack`, and `sessionlog`, plus `internal/shell`, `internal/hook`, and `internal/skills`.
-- `internal/shell` and `internal/skills` import nothing from this repository. `internal/hook` uses the root package and `internal/shell`. The root package never imports them.
-- Only the root package, `manager`, `statepack`, `sessionlog`, and `cli` are part of the public API. Put other code under `internal/`.
+- `cli` uses only the exported API of the root package, `manager`, `statepack`, `sessionlog`, and `harness`, plus `internal/skills`.
+- `harness` imports `internal/fileedit` only (agent-wire comes later). `internal/fileedit` and `internal/skills` import nothing from this repository. The root package may import `harness`; `harness` never imports the root package.
+- Only the root package, `manager`, `statepack`, `sessionlog`, `harness`, and `cli` are part of the public API. Put other code under `internal/`.
 
 ## Rules for files and the machine
 
@@ -71,7 +71,7 @@ cmd/toolbed ──▶ cli ──▶ toolbed ──▶ manager
 - Each file write goes through a temporary file and a rename. Files have mode 0600 and folders 0700.
 - Never change the PATH order of the user: the toolbed folder goes last.
 - Never run sudo, and never start an admin process on Windows. For a manager that needs root, print the command and exit 127. Never run an uninstall command of a manager.
-- On Windows, write the user PATH (`HKCU\Environment\Path`) only through `internal/hook`, with a backup of the old value. Never write the machine PATH. Tests use a fake of the registry value.
+- On Windows, write the user PATH (`HKCU\Environment\Path`) only through `harness`, with a backup of the old value. Never write the machine PATH. Tests use a fake of the registry value.
 - Each command takes `--json`, `--yes`, and `--config PATH`. Each command that writes takes `--dry-run`. In the read-only mode (`TOOLBED_READ_ONLY` or `cli.Options.ReadOnly`), each command that writes fails.
 - Exit codes: 0 on success, 1 on an error, 2 on a usage error or on a question with no terminal and no `--yes`, 127 when a tool is not on this machine and nothing installed it.
 - Install only through the pinned mise (`internal/mise`) or a manager that needs no root. Never use the mise of the user PATH. Never put mise shims on PATH: a link in `<home>/bin` points to the install folder.

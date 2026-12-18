@@ -1,7 +1,4 @@
-// Package shell writes the text that a shell runs at start: the PATH line,
-// the not-found handler and the notices. It also edits the marked block in a
-// shell file.
-package shell
+package harness
 
 import (
 	"errors"
@@ -42,10 +39,10 @@ const prevHandler = "__toolbed_prev_cnf"
 // same shell keeps the old handler.
 const hintGuard = "__toolbed_hint"
 
-var ErrUnknown = errors.New("shell: unknown shell; want bash, zsh, fish or pwsh")
+var ErrUnknownShell = errors.New("shell: unknown shell; want bash, zsh, fish or pwsh")
 
 // All gives each shell, in a fixed order.
-func All() []Shell { return []Shell{Bash, Zsh, Fish, Pwsh} }
+func Shells() []Shell { return []Shell{Bash, Zsh, Fish, Pwsh} }
 
 // SystemPath gives the system folders of a strict PATH.
 func SystemPath() []string { return []string{"/usr/bin", "/bin", "/usr/sbin", "/sbin"} }
@@ -73,22 +70,22 @@ func MSYSPath(p string) string {
 }
 
 // Parse reads a shell name.
-func Parse(s string) (Shell, error) {
-	for _, sh := range All() {
+func ParseShell(s string) (Shell, error) {
+	for _, sh := range Shells() {
 		if string(sh) == s {
 			return sh, nil
 		}
 	}
-	return "", fmt.Errorf("%w: %q", ErrUnknown, s)
+	return "", fmt.Errorf("%w: %q", ErrUnknownShell, s)
 }
 
 // FromEnv gives the shell of a $SHELL value, for example /bin/zsh. A login
 // shell name such as -zsh also works.
-func FromEnv(shellVar string) (Shell, bool) {
+func ShellFromEnv(shellVar string) (Shell, bool) {
 	if shellVar == "" {
 		return "", false
 	}
-	s, err := Parse(strings.TrimPrefix(filepath.Base(shellVar), "-"))
+	s, err := ParseShell(strings.TrimPrefix(filepath.Base(shellVar), "-"))
 	return s, err == nil
 }
 

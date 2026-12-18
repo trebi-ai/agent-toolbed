@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/trebi-ai/agent-toolbed/internal/shell"
+	"github.com/trebi-ai/agent-toolbed/internal/fileedit"
 	"github.com/trebi-ai/agent-toolbed/internal/skills"
 )
 
@@ -122,13 +122,13 @@ func TestSetupIdempotent(t *testing.T) {
 		}
 		bins = names
 	}
-	if n, _ := shell.Count([]byte(readTestFile(t, filepath.Join(user, ".bashrc")))); n != 1 {
+	if n, _ := (fileedit.Block{}).Count([]byte(readTestFile(t, filepath.Join(user, ".bashrc")))); n != 1 {
 		t.Fatalf("%d blocks", n)
 	}
 	if n := strings.Count(readTestFile(t, filepath.Join(user, ".claude", "settings.json")), "toolbed-hook="); n != 1 {
 		t.Fatalf("%d Claude handlers", n)
 	}
-	if strings.Contains(readTestFile(t, filepath.Join(user, ".codex", "config.toml")), shell.Begin) {
+	if strings.Contains(readTestFile(t, filepath.Join(user, ".codex", "config.toml")), (fileedit.Block{}).Begin()) {
 		t.Fatal("setup added the untested Codex entry")
 	}
 	if code, out, _ := m.run("hook", "status", "--json"); code != 0 || !strings.Contains(out, `"state": "installed"`) {
@@ -158,7 +158,7 @@ func TestSetupUntestedHarness(t *testing.T) {
 	if code, out, _ = m.run("setup", "--dry-run", "--harness", "codex"); code != 0 || !strings.Contains(out, "dry run") {
 		t.Fatalf("setup --dry-run: %d\n%s", code, out)
 	}
-	if strings.Contains(readTestFile(t, filepath.Join(m.env["HOME"], ".codex", "config.toml")), shell.Begin) {
+	if strings.Contains(readTestFile(t, filepath.Join(m.env["HOME"], ".codex", "config.toml")), (fileedit.Block{}).Begin()) {
 		t.Fatal("a dry run wrote the Codex entry")
 	}
 }
@@ -249,7 +249,7 @@ func TestDoctorHooks(t *testing.T) {
 	m := hookMachine(t)
 	m.env["SHELL"] = "/bin/zsh"
 	user := m.env["HOME"]
-	two := "export A=1\n" + shell.Begin + "\nx\n" + shell.End + "\n" + shell.Begin + "\ny\n" + shell.End + "\n"
+	two := "export A=1\n" + (fileedit.Block{}).Begin() + "\nx\n" + (fileedit.Block{}).End() + "\n" + (fileedit.Block{}).Begin() + "\ny\n" + (fileedit.Block{}).End() + "\n"
 	writeTestFile(t, filepath.Join(user, ".bashrc"), two)
 	_, out, _ := m.run("doctor")
 	for _, want := range []string{
@@ -263,7 +263,7 @@ func TestDoctorHooks(t *testing.T) {
 		}
 	}
 	m.run("doctor", "--fix")
-	if n, _ := shell.Count([]byte(readTestFile(t, filepath.Join(user, ".bashrc")))); n != 1 {
+	if n, _ := (fileedit.Block{}).Count([]byte(readTestFile(t, filepath.Join(user, ".bashrc")))); n != 1 {
 		t.Fatalf("doctor --fix left %d blocks", n)
 	}
 }

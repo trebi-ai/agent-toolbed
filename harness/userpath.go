@@ -1,4 +1,4 @@
-package hook
+package harness
 
 import (
 	"context"
@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/trebi-ai/agent-toolbed/internal/shell"
+	"github.com/trebi-ai/agent-toolbed/internal/fileedit"
 )
 
 // ValueStore reads and writes the values of one registry key. The product
@@ -30,8 +30,8 @@ type UserPath struct {
 	now       func() time.Time
 }
 
-// UserPathTarget is the folder at the end of the user PATH, as a Target.
-type UserPathTarget struct {
+// userPathTarget is the folder at the end of the user PATH, as a Target.
+type userPathTarget struct {
 	path *UserPath
 	dir  string
 	dry  bool
@@ -147,7 +147,7 @@ func (p *UserPath) read() (string, uint32, bool, error) {
 // write backs up the old value, writes the new one, and tells the
 // running programs.
 func (p *UserPath) write(old string, existed bool, val string, kind uint32) error {
-	dir := filepath.Join(p.backups, p.now().Format(shell.BackupStamp))
+	dir := filepath.Join(p.backups, p.now().Format(fileedit.BackupStamp))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("user PATH: backup: %w", err)
 	}
@@ -185,67 +185,67 @@ func (p *UserPath) same(entry, dir string) bool {
 	return e != "" && strings.EqualFold(e, clean(dir))
 }
 
-// NewUserPathTarget makes the target that puts dir at the end of the user
+// newUserPathTarget makes the target that puts dir at the end of the user
 // PATH. With dry it writes nothing.
-func NewUserPathTarget(p *UserPath, dir string, dry bool) *UserPathTarget {
-	return &UserPathTarget{path: p, dir: dir, dry: dry}
+func newUserPathTarget(p *UserPath, dir string, dry bool) *userPathTarget {
+	return &userPathTarget{path: p, dir: dir, dry: dry}
 }
 
-func (t *UserPathTarget) Name() string { return "user-path" }
+func (t *userPathTarget) Name() string { return "user-path" }
 
-func (t *UserPathTarget) Add(_ context.Context) (Status, error) {
+func (t *userPathTarget) Add(_ context.Context) (HookStatus, error) {
 	if t.dry {
 		has, err := t.path.Has(t.dir)
-		st := t.status(StateInstalled)
+		st := t.status(HookInstalled)
 		st.Changed = !has
 		return st, err
 	}
 	changed, err := t.path.Append(t.dir)
 	if err != nil {
-		return t.status(StateMissing), err
+		return t.status(HookMissing), err
 	}
-	st := t.status(StateInstalled)
+	st := t.status(HookInstalled)
 	st.Changed = changed
 	return st, nil
 }
 
-func (t *UserPathTarget) Remove(_ context.Context) (Status, error) {
+func (t *userPathTarget) Remove(_ context.Context) (HookStatus, error) {
 	if t.dry {
 		has, err := t.path.Has(t.dir)
-		st := t.status(StateMissing)
+		st := t.status(HookMissing)
 		st.Changed = has
 		return st, err
 	}
 	changed, err := t.path.Remove(t.dir)
 	if err != nil {
-		return t.status(StateInstalled), err
+		return t.status(HookInstalled), err
 	}
-	st := t.status(StateMissing)
+	st := t.status(HookMissing)
 	st.Changed = changed
 	return st, nil
 }
 
 // Status is installed when the folder is the last entry, outdated when it
 // is there but not last, else missing.
-func (t *UserPathTarget) Status(_ context.Context) (Status, error) {
+func (t *userPathTarget) Status(_ context.Context) (HookStatus, error) {
 	has, err := t.path.Has(t.dir)
 	if err != nil || !has {
-		return t.status(StateMissing), err
+		return t.status(HookMissing), err
 	}
 	last, err := t.path.Last(t.dir)
 	if err != nil {
-		return t.status(StateMissing), err
+		return t.status(HookMissing), err
 	}
 	if !last {
-		st := t.status(StateOutdated)
+		st := t.status(HookOutdated)
 		st.Note = "the folder is not the last entry of the user PATH"
 		return st, nil
 	}
-	return t.status(StateInstalled), nil
+	return t.status(HookInstalled), nil
 }
 
-func (t *UserPathTarget) status(s State) Status {
-	return Status{Target: t.Name(), File: UserPathFile, State: s}
+func (t *userPathTarget) status(s HookState) HookStatus {
+	return HookStatus{Target: t.Name(), File: UserPathFile, State: s}
 }
 
 func hasPrefixFold(s, prefix string) bool {

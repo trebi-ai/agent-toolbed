@@ -1,4 +1,7 @@
-package shell
+// Package fileedit edits the files of the user: it keeps backups before
+// each change, and writes a named marked block without touching other
+// blocks.
+package fileedit
 
 import (
 	"bytes"

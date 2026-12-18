@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/trebi-ai/agent-toolbed/internal/hook"
+	"github.com/trebi-ai/agent-toolbed/harness"
 )
 
 // registryValues is a fake of the Environment key of the registry.
@@ -35,7 +35,7 @@ func TestSetupWindows(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	const before = `%USERPROFILE%\.local\bin;C:\Tools;`
-	store := &registryValues{vals: map[string]string{"Path": before}, kinds: map[string]uint32{"Path": hook.RegExpandSZ}}
+	store := &registryValues{vals: map[string]string{"Path": before}, kinds: map[string]uint32{"Path": harness.RegExpandSZ}}
 	m.goos, m.docs, m.userPath = "windows", filepath.Join(m.root, "docs"), store
 	m.bin.Program("pwsh", "exit 0")
 	profiles := []string{filepath.Join(m.docs, "PowerShell", "profile.ps1"), filepath.Join(m.docs, "WindowsPowerShell", "profile.ps1")}
@@ -68,7 +68,7 @@ func TestSetupWindows(t *testing.T) {
 	}
 
 	code, out, errOut = m.run("uninstall")
-	if code != 0 || store.vals["Path"] != before || store.kinds["Path"] != hook.RegExpandSZ {
+	if code != 0 || store.vals["Path"] != before || store.kinds["Path"] != harness.RegExpandSZ {
 		t.Fatalf("uninstall: %d, PATH %q\n%s\n%s", code, store.vals["Path"], out, errOut)
 	}
 	for _, p := range profiles {

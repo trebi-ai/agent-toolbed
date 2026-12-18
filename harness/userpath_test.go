@@ -1,4 +1,4 @@
-package hook
+package harness
 
 import (
 	"os"
@@ -134,19 +134,19 @@ func TestUserPathTarget(t *testing.T) {
 	store := newFakeValues()
 	store.vals["Path"], store.kinds["Path"] = `C:\Other`, RegExpandSZ
 	p, _, _ := newTestUserPath(t, store)
-	dry := NewUserPathTarget(p, testBin, true)
+	dry := newUserPathTarget(p, testBin, true)
 	if st, err := dry.Add(t.Context()); err != nil || !st.Changed || store.writes != 0 {
 		t.Fatalf("dry Add = %+v, %v; %d writes", st, err, store.writes)
 	}
-	tg := NewUserPathTarget(p, testBin, false)
-	if st, _ := tg.Status(t.Context()); st.State != StateMissing || st.File != UserPathFile {
+	tg := newUserPathTarget(p, testBin, false)
+	if st, _ := tg.Status(t.Context()); st.State != HookMissing || st.File != UserPathFile {
 		t.Fatalf("Status = %+v", st)
 	}
 	if st, err := tg.Add(t.Context()); err != nil || !st.Changed {
 		t.Fatalf("Add = %+v, %v", st, err)
 	}
 	store.vals["Path"] += `;C:\Later`
-	if st, _ := tg.Status(t.Context()); st.State != StateOutdated {
+	if st, _ := tg.Status(t.Context()); st.State != HookOutdated {
 		t.Fatalf("Status with a later entry = %+v", st)
 	}
 	if st, err := tg.Remove(t.Context()); err != nil || !st.Changed || store.vals["Path"] != `C:\Other;C:\Later` {

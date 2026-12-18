@@ -1,20 +1,13 @@
-package shell
+package harness
 
 import (
 	"bytes"
-	"flag"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/trebi-ai/agent-toolbed/internal/fakebin"
 )
-
-var update = flag.Bool("update", false, "write the golden files again")
-
-func TestMain(m *testing.M) { fakebin.Main(m) }
 
 func TestEnvText(t *testing.T) {
 	t.Parallel()
@@ -24,7 +17,7 @@ func TestEnvText(t *testing.T) {
 		Hint:    true,
 		Notices: []string{"toolbed: jq is 1.8.0 here, the lock says 1.7.1. Run: toolbed pin jq (or pin --keep)", "it's a second notice"},
 	}
-	for _, s := range All() {
+	for _, s := range Shells() {
 		got := s.Env(o)
 		golden := filepath.Join("testdata", "env."+string(s)+".golden")
 		if *update {
@@ -213,7 +206,7 @@ func TestParseRCFile(t *testing.T) {
 	env := map[string]string{"ZDOTDIR": "/z", "XDG_CONFIG_HOME": "/x"}
 	getenv := func(k string) string { return env[k] }
 	for in, want := range map[string]string{"/bin/bash": "/h/.bashrc", "-zsh": "/z/.zshrc", "/usr/local/bin/fish": "/x/fish/config.fish"} {
-		s, ok := FromEnv(in)
+		s, ok := ShellFromEnv(in)
 		if !ok || s.RCFile("/h", getenv) != filepath.FromSlash(want) {
 			t.Errorf("%s: %s %v", in, s.RCFile("/h", getenv), ok)
 		}
@@ -221,10 +214,10 @@ func TestParseRCFile(t *testing.T) {
 	if Zsh.RCFile("/h", nil) != filepath.FromSlash("/h/.zshrc") {
 		t.Error("zsh with no ZDOTDIR")
 	}
-	if _, ok := FromEnv("/bin/tcsh"); ok {
+	if _, ok := ShellFromEnv("/bin/tcsh"); ok {
 		t.Error("tcsh is not a shell of the list")
 	}
-	if _, err := Parse("cmd"); err == nil {
+	if _, err := ParseShell("cmd"); err == nil {
 		t.Error("cmd parses")
 	}
 }

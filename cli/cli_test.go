@@ -12,8 +12,8 @@ import (
 
 	"github.com/urfave/cli/v3"
 
+	"github.com/trebi-ai/agent-toolbed/harness"
 	"github.com/trebi-ai/agent-toolbed/internal/fakebin"
-	"github.com/trebi-ai/agent-toolbed/internal/hook"
 )
 
 func TestMain(m *testing.M) { fakebin.Main(m) }
@@ -38,7 +38,7 @@ type machine struct {
 	// goos, docs and userPath make a Windows machine.
 	goos     string
 	docs     string
-	userPath hook.ValueStore
+	userPath harness.ValueStore
 }
 
 // slingLock is the mise.lock that the fake mise writes.
