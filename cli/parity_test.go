@@ -64,6 +64,7 @@ var commandMethods = map[string]string{
 	"instructions diff":       "InstructionDiff",
 	"instructions import":     "ImportInstructions",
 	"instructions set":        "SetInstructions",
+	"instructions scan":       "ScanInstructions",
 }
 
 func TestCommandParity(t *testing.T) {

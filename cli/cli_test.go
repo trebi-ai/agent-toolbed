@@ -82,7 +82,7 @@ func TestCommandFlags(t *testing.T) {
 		}
 	}
 	writers := []string{"add", "remove", "lock", "sync", "pin", "doctor", "setup", "uninstall", "hook add", "hook remove", "state pack", "state unpack", "import", "export", "trust", "skills undo",
-		"instructions import", "instructions set"}
+		"instructions import", "instructions set", "instructions scan"}
 	var check func(prefix string, cs []*cli.Command)
 	check = func(prefix string, cs []*cli.Command) {
 		for _, c := range cs {

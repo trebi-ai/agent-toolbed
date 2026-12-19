@@ -1,0 +1,4 @@
+stub     CLAUDE.md
+alone    docs/GEMINI.md  (no AGENTS.md next to it)
+differs  web/CLAUDE.md  (+1 line not in AGENTS.md)
+Run: toolbed instructions scan --fix

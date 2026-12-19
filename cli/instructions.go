@@ -19,6 +19,7 @@ func (a *app) instructionsCommand() *cli.Command {
 		Usage: "Show the global instructions: the one copy, and the file of each harness",
 		Commands: []*cli.Command{
 			a.instructionsDiffCommand(), a.instructionsImportCommand(), a.instructionsSetCommand(),
+			a.instructionsScanCommand(),
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			if err := args(cmd, 0, "no arguments"); err != nil {
@@ -157,6 +158,91 @@ func (a *app) instructionsSet(ctx context.Context, cmd *cli.Command) error {
 		return p.JSON(rep)
 	}
 	return a.printInstructionReport(p, rep, dry)
+}
+
+func (a *app) instructionsScanCommand() *cli.Command {
+	return &cli.Command{
+		Name:      "scan",
+		Usage:     "Check the CLAUDE.md and GEMINI.md of a folder tree: each one must point to the AGENTS.md next to it",
+		ArgsUsage: "[root]",
+		Flags: []cli.Flag{
+			&cli.BoolFlag{Name: "fix", Usage: "replace each file with other text by @AGENTS.md, after a question and a backup"},
+			&cli.BoolFlag{Name: "dry-run", Usage: "show the change and write nothing"},
+		},
+		Action: a.instructionsScan,
+	}
+}
+
+// instructionsScan checks the instruction files of a folder tree. With no
+// root, it reads the work folder.
+func (a *app) instructionsScan(ctx context.Context, cmd *cli.Command) error {
+	if cmd.Args().Len() > 1 {
+		return usageError{errors.New("scan: want at most one root")}
+	}
+	fix := cmd.Bool("fix")
+	if fix {
+		if err := a.writer(cmd); err != nil {
+			return err
+		}
+	}
+	dry := cmd.Bool("dry-run")
+	b, err := a.open(ctx, cmd, dry)
+	if err != nil {
+		return err
+	}
+	scan, err := b.ScanInstructions(ctx, toolbed.InstructionScanOptions{Root: cmd.Args().First(), Fix: fix, DryRun: dry})
+	if errors.Is(err, toolbed.ErrNeedsAnswer) {
+		return answerError{"no terminal: run again with --yes"}
+	}
+	if errors.Is(err, toolbed.ErrNotFound) {
+		return usageError{err} // the root of the command is wrong
+	}
+	if err != nil {
+		return err
+	}
+	p := a.out(cmd)
+	if p.json {
+		return p.JSON(scan)
+	}
+	return a.printInstructionScan(p, scan, dry)
+}
+
+// printInstructionScan writes one line for each instruction file of the
+// scan. A file with other text names the line that a fix drops. A fix
+// writes one line for each file. A scan that finds a file with other text
+// and no fix names the command that fixes it.
+func (a *app) printInstructionScan(p printer, scan toolbed.InstructionScan, dry bool) error {
+	differs := false
+	for _, f := range scan.Files {
+		note := ""
+		switch f.State {
+		case toolbed.RepoInstructionDiffers:
+			differs = true
+			note = fmt.Sprintf("  (+%s not in AGENTS.md)", plural(f.Extra, "line"))
+		case toolbed.RepoInstructionAlone:
+			note = "  (no AGENTS.md next to it)"
+		}
+		if err := p.Line("%-8s %s%s", f.State, f.Path, note); err != nil {
+			return err
+		}
+	}
+	if len(scan.Files) == 0 {
+		if err := p.Line("no CLAUDE.md or GEMINI.md below %s", a.tilde(scan.Root)); err != nil {
+			return err
+		}
+	}
+	for _, fix := range scan.Fixed {
+		if err := p.Line("fixed    %s", a.tilde(fix.Path)); err != nil {
+			return err
+		}
+	}
+	if dry && len(scan.Fixed) > 0 {
+		return p.Line("dry run: nothing written")
+	}
+	if differs && len(scan.Fixed) == 0 {
+		return p.Line("Run: %s instructions scan --fix", a.opts.Name)
+	}
+	return nil
 }
 
 // printInstructions writes the source, the one copy, and one row for each

@@ -303,6 +303,95 @@ func TestSyncInstructionsLines(t *testing.T) {
 	}
 }
 
+func TestInstructionsScan(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	root := filepath.Join(m.root, "src")
+	writeTestFile(t, filepath.Join(root, "AGENTS.md"), "# Rules\n")
+	writeTestFile(t, filepath.Join(root, "CLAUDE.md"), "@AGENTS.md\n")
+	writeTestFile(t, filepath.Join(root, "web", "AGENTS.md"), "# Web\nKeep\n")
+	writeTestFile(t, filepath.Join(root, "web", "CLAUDE.md"), "@AGENTS.md\nKeep\nMine\n")
+	writeTestFile(t, filepath.Join(root, "docs", "GEMINI.md"), "@AGENTS.md\n")
+	writeTestFile(t, filepath.Join(root, "node_modules", "pkg", "CLAUDE.md"), "# Skipped\n")
+
+	// The scan reads and writes nothing, and it names the command that fixes.
+	code, out, errOut := m.run("instructions", "scan", root)
+	want := "stub     CLAUDE.md\n" +
+		"alone    docs/GEMINI.md  (no AGENTS.md next to it)\n" +
+		"differs  web/CLAUDE.md  (+1 line not in AGENTS.md)\n" +
+		"Run: toolbed instructions scan --fix\n"
+	if code != 0 || out != want || errOut != "" {
+		t.Fatalf("instructions scan: code %d, stdout\n%s\nstderr %q\nwant\n%s", code, out, errOut, want)
+	}
+	golden(t, filepath.Join("testdata", "instructions-scan.txt"), []byte(out), *updateContract)
+	if code, out, errOut = m.run("instructions", "scan", root, "--json"); code != 0 || errOut != "" ||
+		!strings.Contains(out, `"path": "web/CLAUDE.md"`) || !strings.Contains(out, `"state": "differs"`) || !strings.Contains(out, `"extra": 1`) {
+		t.Fatalf("instructions scan --json: code %d, %s %s", code, out, errOut)
+	}
+	// With no root, the scan reads the work folder.
+	if code, _, errOut = m.run("instructions", "scan"); code != 0 || errOut != "" {
+		t.Fatalf("instructions scan with no root: code %d, %s", code, errOut)
+	}
+	if code, _, errOut = m.run("instructions", "scan", filepath.Join(root, "nope")); code != ExitUsage || !strings.Contains(errOut, "not found") {
+		t.Fatalf("instructions scan with a root that is not a folder: code %d, %q; want exit 2", code, errOut)
+	}
+
+	drift := filepath.Join(root, "web", "CLAUDE.md")
+	fixed := "fixed    $TMP/src/web/CLAUDE.md\n"
+	// A dry run lists the fix and writes nothing.
+	before := cliTree(t, m.root)
+	code, out, errOut = m.run("instructions", "scan", root, "--fix", "--dry-run")
+	if code != 0 || !strings.HasSuffix(out, fixed+"dry run: nothing written\n") || strings.Contains(out, "Run:") || errOut != "" {
+		t.Fatalf("instructions scan --fix --dry-run: code %d, stdout\n%s\nstderr %q", code, out, errOut)
+	}
+	if after := cliTree(t, m.root); !equalTrees(before, after) {
+		t.Fatal("a dry run changed files")
+	}
+	// With no terminal and no --yes, nothing is written.
+	if code, _, errOut = m.run("instructions", "scan", root, "--fix"); code != ExitUsage || !strings.Contains(errOut, "--yes") {
+		t.Fatalf("instructions scan --fix with no terminal: code %d, %q; want exit 2", code, errOut)
+	}
+	if got := readTestFile(t, drift); got != "@AGENTS.md\nKeep\nMine\n" {
+		t.Fatalf("a fix with no answer wrote the file: %q", got)
+	}
+	m.env["TOOLBED_READ_ONLY"] = "1"
+	if code, _, errOut = m.run("instructions", "scan", root, "--fix", "--yes"); code != ExitError ||
+		!strings.Contains(errOut, toolbed.ErrReadOnly.Error()) {
+		t.Fatalf("instructions scan --fix in the read-only mode: code %d, %q; want exit 1 and %q", code, errOut, toolbed.ErrReadOnly)
+	}
+	delete(m.env, "TOOLBED_READ_ONLY")
+	// With --yes, the file with other text becomes the stub, and the old
+	// text is in a backup. The other files do not change.
+	code, out, errOut = m.run("instructions", "scan", root, "--fix", "--yes")
+	if code != 0 || !strings.Contains(out, fixed) || strings.Contains(out, "Run:") || errOut != "" {
+		t.Fatalf("instructions scan --fix --yes: code %d, stdout\n%s\nstderr %q", code, out, errOut)
+	}
+	if got := readTestFile(t, drift); got != "@AGENTS.md\n" {
+		t.Fatalf("the fixed file = %q", got)
+	}
+	if got := readTestFile(t, filepath.Join(root, "docs", "GEMINI.md")); got != "@AGENTS.md\n" {
+		t.Fatalf("an alone file changed: %q", got)
+	}
+	// The file is below no user home, so its backup is below root/.
+	var backups []string
+	backupRoot := filepath.Join(m.root, "home", "backups")
+	if err := filepath.WalkDir(backupRoot, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && d.Name() == "CLAUDE.md" {
+			backups = append(backups, p)
+		}
+		return err
+	}); err != nil || len(backups) != 1 {
+		t.Fatalf("backups of the fix = %v, %v", backups, err)
+	}
+	if got := readTestFile(t, backups[0]); got != "@AGENTS.md\nKeep\nMine\n" {
+		t.Fatalf("the backup of the fix = %q", got)
+	}
+	// A second scan finds no file with other text, so it names no command.
+	if code, out, errOut = m.run("instructions", "scan", root); code != 0 || strings.Contains(out, "Run:") || errOut != "" {
+		t.Fatalf("second scan: code %d, stdout\n%s\nstderr %q", code, out, errOut)
+	}
+}
+
 // instructionsMachine has the one copy, an own entry for claude, codex and
 // grok, and one harness file in each state.
 func instructionsMachine(t *testing.T) *machine {
