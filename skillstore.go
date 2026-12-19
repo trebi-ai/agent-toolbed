@@ -205,6 +205,34 @@ func (g gitHub) Fetch(ctx context.Context, owner, repo, commit, dir, dst string)
 	return extractSkillTar(tar.NewReader(gz), dst, dir)
 }
 
+// FetchFile gives the bytes of one file of a commit, at most maxSkillBytes.
+// An empty file is AGENTS.md.
+func (g gitHub) FetchFile(ctx context.Context, owner, repo, commit, file string) ([]byte, error) {
+	if file == "" {
+		file = "AGENTS.md"
+	}
+	base := cmp.Or(g.api, githubAPIDefault)
+	parts := strings.Split(file, "/")
+	for i, p := range parts {
+		parts[i] = url.PathEscape(p)
+	}
+	u := fmt.Sprintf("%s/repos/%s/%s/contents/%s?ref=%s", strings.TrimSuffix(base, "/"),
+		url.PathEscape(owner), url.PathEscape(repo), strings.Join(parts, "/"), url.PathEscape(commit))
+	resp, err := g.get(ctx, u, "application/vnd.github.raw")
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close() //nolint:errcheck // a read response has no close error
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxSkillBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", u, err)
+	}
+	if len(data) > maxSkillBytes {
+		return nil, fmt.Errorf("GET %s: more than 32 MiB", u)
+	}
+	return data, nil
+}
+
 func (g gitHub) get(ctx context.Context, u, accept string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {

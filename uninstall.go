@@ -31,7 +31,8 @@ type UninstallReport struct {
 
 // Uninstall removes the hooks, the entries that it wrote in <home>/bin,
 // the folder when it is empty, and the views. A link to a product in
-// bin/toolbed and a file that it did not write stay. The config, the
+// bin/toolbed and a file that it did not write stay. Each global instruction
+// file that toolbed linked becomes a plain file again. The config, the
 // lock, the manager files, the backups and each installed tool stay. With
 // Purge, it asks first and then removes each part of the home except
 // backups/, which holds the only copy of the shell files before the first
@@ -58,6 +59,9 @@ func (b *Bed) Uninstall(ctx context.Context, o UninstallOptions) (UninstallRepor
 		return rep, err
 	}
 	if err := b.removeMCPEntries(ctx, dry, &rep); err != nil {
+		return rep, err
+	}
+	if err := b.releaseInstructions(ctx, dry, &rep); err != nil {
 		return rep, err
 	}
 	if o.Purge {
@@ -231,7 +235,7 @@ func (b *Bed) uninstallLinks(dry bool, rep UninstallReport) (UninstallReport, er
 	if err != nil {
 		return rep, err
 	}
-	rep.Kept = kept
+	rep.Kept = append(rep.Kept, kept...)
 	for _, p := range []string{b.home.Bin(), b.home.Views()} {
 		if _, err := os.Stat(p); err != nil || (p == b.home.Bin() && len(kept) > 0) {
 			continue

@@ -111,6 +111,11 @@
       "area": "mcp",
       "text": "0 servers in 0 harnesses",
       "level": "ok"
+    },
+    {
+      "area": "instructions",
+      "text": "not managed",
+      "level": "ok"
     }
   ]
 }

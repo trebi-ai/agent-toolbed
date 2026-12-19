@@ -120,6 +120,7 @@ func (b *Bed) Doctor(ctx context.Context, o DoctorOptions) (Report, error) {
 		{"views", b.checkViews},
 		{"hooks", b.checkHooks},
 		{"mcp", b.checkMCP},
+		{"instructions", b.checkInstructions},
 	}, append(b.platformChecks(), o.Extra...)...)
 	first := runChecks(ctx, checks)
 	if !o.Fix || dry {

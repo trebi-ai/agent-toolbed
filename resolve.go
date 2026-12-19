@@ -68,13 +68,15 @@ type Result struct {
 
 // SyncReport is the outcome of Sync.
 type SyncReport struct {
-	Results     []Result               `json:"results"`
-	LockChanged bool                   `json:"lock_changed"`
-	Warnings    []string               `json:"warnings,omitempty"`
-	Bin         BinReport              `json:"bin"`
-	Skills      []SkillResult          `json:"skills,omitempty"`
-	SkillNotes  []harness.SkillNote    `json:"skill_notes,omitempty"`
-	MCP         []harness.MCPPlacement `json:"mcp,omitempty"`
+	Results          []Result                    `json:"results"`
+	LockChanged      bool                        `json:"lock_changed"`
+	Warnings         []string                    `json:"warnings,omitempty"`
+	Bin              BinReport                   `json:"bin"`
+	Skills           []SkillResult               `json:"skills,omitempty"`
+	SkillNotes       []harness.SkillNote         `json:"skill_notes,omitempty"`
+	MCP              []harness.MCPPlacement      `json:"mcp,omitempty"`
+	Instructions     []harness.InstructionChange `json:"instructions,omitempty"`
+	InstructionNotes []string                    `json:"instruction_notes,omitempty"`
 }
 
 const (
@@ -170,6 +172,13 @@ func (b *Bed) sync(ctx context.Context, o SyncOptions) (SyncReport, error) {
 			return rep, err
 		}
 		if err := b.syncMCP(ctx, set, o, &rep); err != nil {
+			return rep, err
+		}
+	}
+	// The instructions belong to no tool, so a sync that names tools or a
+	// needs file leaves them.
+	if hasPart(o.Parts, PartInstructions) && len(o.Tools) == 0 && o.Needs == "" {
+		if err := b.syncInstructions(ctx, o, &rep); err != nil {
 			return rep, err
 		}
 	}

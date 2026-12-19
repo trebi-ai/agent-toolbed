@@ -46,10 +46,11 @@ type LockEntry struct {
 // WrittenBy is the program and the version of the last build that saved it,
 // for example "toolbed 0.1.0".
 type Lock struct {
-	Version   int                  `yaml:"version"`
-	WrittenBy string               `yaml:"written_by,omitempty"`
-	Tools     map[string]LockEntry `yaml:"tools"`
-	path      string
+	Version      int                  `yaml:"version"`
+	WrittenBy    string               `yaml:"written_by,omitempty"`
+	Tools        map[string]LockEntry `yaml:"tools"`
+	Instructions *LockSkill           `yaml:"instructions,omitempty"`
+	path         string
 	// build is the version of this build. Save writes it to WrittenBy
 	// when it is known.
 	build string
@@ -354,6 +355,11 @@ func (l *Lock) validate() error {
 			return fmt.Errorf("%s: %w", name, err)
 		}
 	}
+	if l.Instructions != nil {
+		if err := l.Instructions.validate("instructions"); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -380,13 +386,21 @@ func (e LockEntry) validate() error {
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(e.Skills)) {
-		sk := e.Skills[name]
-		if !skillHex.MatchString(sk.SHA256) {
-			return fmt.Errorf("%w: skill %s: sha256 must be sha256: and 64 hex characters", ErrInvalid, name)
+		if err := e.Skills[name].validate("skill " + name); err != nil {
+			return err
 		}
-		if sk.Commit != "" && !commitHex.MatchString(sk.Commit) {
-			return fmt.Errorf("%w: skill %s: commit must be 40 hex characters", ErrInvalid, name)
-		}
+	}
+	return nil
+}
+
+// validate checks the hash and the commit of one locked content. Name is
+// for the error.
+func (l LockSkill) validate(name string) error {
+	if !skillHex.MatchString(l.SHA256) {
+		return fmt.Errorf("%w: %s: sha256 must be sha256: and 64 hex characters", ErrInvalid, name)
+	}
+	if l.Commit != "" && !commitHex.MatchString(l.Commit) {
+		return fmt.Errorf("%w: %s: commit must be 40 hex characters", ErrInvalid, name)
 	}
 	return nil
 }

@@ -6,19 +6,20 @@ import (
 	"github.com/trebi-ai/agent-toolbed/harness"
 )
 
-// Part is one part of a tool.
+// Part is a part of a tool, or the instructions of the user.
 type Part string
 
-// The parts of a tool.
+// The parts of a tool, then the instructions of the user.
 const (
-	PartCommands Part = "commands"
-	PartSkills   Part = "skills"
-	PartMCP      Part = "mcp"
-	PartLogin    Part = "login"
+	PartCommands     Part = "commands"
+	PartSkills       Part = "skills"
+	PartMCP          Part = "mcp"
+	PartLogin        Part = "login"
+	PartInstructions Part = "instructions"
 )
 
-// Parts gives each part of a tool, in a fixed order.
-func Parts() []Part { return []Part{PartCommands, PartSkills, PartMCP, PartLogin} }
+// Parts gives each part, in a fixed order.
+func Parts() []Part { return []Part{PartCommands, PartSkills, PartMCP, PartLogin, PartInstructions} }
 
 // EventKind names the kind of an Event.
 type EventKind string
@@ -36,6 +37,9 @@ const (
 	EventSkillPlaced EventKind = "skill_placed"
 	// EventMCPPlaced is a change of an MCP entry of a harness.
 	EventMCPPlaced EventKind = "mcp_placed"
+	// EventInstructionPlaced is a change of the global instruction file of
+	// a harness.
+	EventInstructionPlaced EventKind = "instruction_placed"
 	// EventSetExport is a set written by export.
 	EventSetExport EventKind = "set_export"
 	// EventSetAdd is a set added by add.
