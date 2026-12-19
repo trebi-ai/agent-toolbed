@@ -102,6 +102,40 @@ func TestFactsMCPFile(t *testing.T) {
 	}
 }
 
+func TestInstructionPath(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	f := NewFacts(home, "darwin", nil)
+	tests := []struct {
+		id   ID
+		want string
+	}{
+		{Claude, filepath.Join(home, ".claude", "CLAUDE.md")},
+		{Codex, filepath.Join(home, ".codex", "AGENTS.md")},
+		{OMP, filepath.Join(home, ".omp", "agent", "AGENTS.md")},
+	}
+	for _, tt := range tests {
+		if got, ok := f.InstructionPath(tt.id); !ok || got != tt.want {
+			t.Errorf("InstructionPath(%s) = %q, %v; want %q", tt.id, got, ok, tt.want)
+		}
+	}
+	cx := filepath.Join(t.TempDir(), "cx")
+	f = NewFacts(home, "darwin", func(k string) string {
+		if k == "CLAUDE_CONFIG_DIR" {
+			return cx
+		}
+		return ""
+	})
+	if got, ok := f.InstructionPath(Claude); !ok || got != filepath.Join(cx, "CLAUDE.md") {
+		t.Fatalf("InstructionPath(Claude) with CLAUDE_CONFIG_DIR = %q, %v", got, ok)
+	}
+	for _, id := range []ID{Cursor, ClaudeDesktop} {
+		if got, ok := f.InstructionPath(id); ok {
+			t.Errorf("InstructionPath(%s) = %q, %v; want false", id, got, ok)
+		}
+	}
+}
+
 func TestFactsDedups(t *testing.T) {
 	t.Parallel()
 	f := NewFacts(t.TempDir(), "darwin", nil)

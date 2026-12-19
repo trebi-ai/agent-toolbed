@@ -10,7 +10,8 @@ import (
 )
 
 // Facts gives the vendor facts of the harnesses: their config folders, their
-// skill folders, and their user MCP files. The values come from agent-wire.
+// skill folders, their user MCP files, and their global instruction files.
+// The values come from agent-wire.
 type Facts struct {
 	userHome string
 	goos     string
@@ -146,6 +147,16 @@ func (f Facts) MCPFile(id ID) (MCPFile, bool) {
 	}
 	return MCPFile{Harness: id, Path: agentwire.UserMCPPath(facts, f.userHome, f.goos, f.getenv),
 		Format: facts.Format, Key: facts.Key, Shape: string(facts.Shape), wire: facts}, true
+}
+
+// InstructionPath gives the global instruction file of id, with its env
+// override. ClaudeDesktop and Cursor give false.
+func (f Facts) InstructionPath(id ID) (string, bool) {
+	h, ok := id.wire()
+	if !ok {
+		return "", false
+	}
+	return agentwire.UserMemoryPath(h, f.userHome, f.getenv)
 }
 
 // skillFolders unions the skill folders of all known harnesses. Project

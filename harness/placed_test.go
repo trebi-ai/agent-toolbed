@@ -118,6 +118,73 @@ func TestPlacedOwnsLink(t *testing.T) {
 	}
 }
 
+func TestPlacedInstructions(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "cache", "placed.json")
+	p, err := LoadPlaced(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.SetInstruction(PlacedInstruction{Harness: Codex, Link: "/z/AGENTS.md", Target: "/copy/AGENTS.md"})
+	p.SetInstruction(PlacedInstruction{Harness: Claude, Link: "/a/CLAUDE.md", Target: "/copy/AGENTS.md", Copy: true, SHA256: "sha256:aa"})
+	// A second record of the same link replaces the first one.
+	p.SetInstruction(PlacedInstruction{Harness: Claude, Link: "/a/CLAUDE.md", Target: "/copy/AGENTS.md"})
+	if err := p.Save(); err != nil {
+		t.Fatal(err)
+	}
+	first, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(first), `"instructions"`) {
+		t.Fatalf("the record has no instructions key:\n%s", first)
+	}
+	if a, z := strings.Index(string(first), `"/a/CLAUDE.md"`), strings.Index(string(first), `"/z/AGENTS.md"`); a < 0 || z < 0 || a > z {
+		t.Fatalf("the records are not sorted by link:\n%s", first)
+	}
+	got, err := LoadPlaced(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, p) {
+		t.Fatalf("loaded = %+v, want %+v", got, p)
+	}
+	if err := got.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if second, err := os.ReadFile(path); err != nil || !bytes.Equal(first, second) {
+		t.Fatalf("second save differs:\n%s\n%s\n%v", first, second, err)
+	}
+	if rec, ok := got.Instruction("/a/CLAUDE.md"); !ok || rec.Harness != Claude || rec.Copy || rec.SHA256 != "" {
+		t.Fatalf("Instruction = %+v, %v", rec, ok)
+	}
+	if _, ok := got.Instruction("/none"); ok {
+		t.Fatal("a link with no record is found")
+	}
+	if !got.DropInstruction("/a/CLAUDE.md") || got.DropInstruction("/a/CLAUDE.md") {
+		t.Fatal("DropInstruction result is wrong")
+	}
+	if len(got.Instructions) != 1 || got.Instructions[0].Harness != Codex {
+		t.Fatalf("instructions after the drop = %+v", got.Instructions)
+	}
+
+	// A file with no instructions key loads, and a bad record fails.
+	if err := os.WriteFile(path, []byte(`{"version": 1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := LoadPlaced(path)
+	if err != nil || plain.Instructions != nil {
+		t.Fatalf("a file with no instructions key: %+v, %v", plain, err)
+	}
+	if err := os.WriteFile(path, []byte(`{"version": 1, "instructions": [{"harness": "codex", "link": "/z/AGENTS.md", "target": "/copy/AGENTS.md"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadPlaced(path)
+	if err != nil || len(loaded.Instructions) != 1 || loaded.Instructions[0].Harness != Codex {
+		t.Fatalf("a file with an instructions key: %+v, %v", loaded, err)
+	}
+}
+
 func TestPlacedVersion(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "placed.json")

@@ -11,15 +11,17 @@ import (
 )
 
 // Placed is the record of the entries that the tool writes outside its home:
-// skill links in harness folders, MCP entries in harness configs, and exclude
-// files of repositories. harness does not lock. The root package holds the
-// write lock around each load-change-save of the record.
+// skill links in harness folders, MCP entries in harness configs, links to
+// the global instructions, and exclude files of repositories. harness does
+// not lock. The root package holds the write lock around each
+// load-change-save of the record.
 type Placed struct {
-	Version  int             `json:"version"`
-	Skills   []PlacedSkill   `json:"skills"`
-	MCP      []PlacedMCP     `json:"mcp"`
-	Excludes []PlacedExclude `json:"excludes,omitempty"`
-	path     string
+	Version      int                 `json:"version"`
+	Skills       []PlacedSkill       `json:"skills"`
+	MCP          []PlacedMCP         `json:"mcp"`
+	Excludes     []PlacedExclude     `json:"excludes,omitempty"`
+	Instructions []PlacedInstruction `json:"instructions,omitempty"`
+	path         string
 }
 
 // PlacedSkill is one skill link in a harness folder. Link is the absolute
@@ -49,6 +51,17 @@ type PlacedMCP struct {
 type PlacedExclude struct {
 	Repo string `json:"repo"`
 	File string `json:"file"`
+}
+
+// PlacedInstruction is one link from the global instruction file of a
+// harness to the one copy. Link is the path of the harness file. Copy marks
+// a Windows copy in place of a link; SHA256 is then the hash of the copy.
+type PlacedInstruction struct {
+	Harness ID     `json:"harness"`
+	Link    string `json:"link"`
+	Target  string `json:"target"`
+	Copy    bool   `json:"copy,omitempty"`
+	SHA256  string `json:"sha256,omitempty"`
 }
 
 // ErrPlacedVersion means that placed.json has a version this build does not
@@ -98,6 +111,7 @@ func (p *Placed) Save() error {
 	slices.SortFunc(p.Excludes, func(a, b PlacedExclude) int {
 		return cmpPlacedExclude(a, b)
 	})
+	slices.SortFunc(p.Instructions, func(a, b PlacedInstruction) int { return strings.Compare(a.Link, b.Link) })
 	data, err := json.MarshalIndent(p, "", "  ")
 	if err != nil {
 		return fmt.Errorf("save %s: %w", p.path, err)
@@ -212,6 +226,38 @@ func (p *Placed) DropExclude(repo string) bool {
 		return false
 	}
 	p.Excludes = slices.Delete(p.Excludes, i, i+1)
+	return true
+}
+
+// Instruction gives the record of the instruction link of link.
+func (p *Placed) Instruction(link string) (PlacedInstruction, bool) {
+	for _, i := range p.Instructions {
+		if i.Link == link {
+			return i, true
+		}
+	}
+	return PlacedInstruction{}, false
+}
+
+// SetInstruction adds or replaces the record of the link of i.Link.
+func (p *Placed) SetInstruction(i PlacedInstruction) {
+	for n := range p.Instructions {
+		if p.Instructions[n].Link == i.Link {
+			p.Instructions[n] = i
+			return
+		}
+	}
+	p.Instructions = append(p.Instructions, i)
+}
+
+// DropInstruction removes the record of the instruction link of link and
+// reports whether it was there.
+func (p *Placed) DropInstruction(link string) bool {
+	i := slices.IndexFunc(p.Instructions, func(r PlacedInstruction) bool { return r.Link == link })
+	if i < 0 {
+		return false
+	}
+	p.Instructions = slices.Delete(p.Instructions, i, i+1)
 	return true
 }
 

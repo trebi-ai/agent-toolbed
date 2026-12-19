@@ -23,6 +23,9 @@ type Editor struct {
 	dry      bool
 }
 
+// ErrNoLink means that the file system refuses a file link.
+var ErrNoLink = errors.New("fileedit: links are not available on this file system")
+
 // Edit is the result of one Edit call. Backup is the copy of the old file,
 // empty when there was no file or no change.
 type Edit struct {
@@ -88,6 +91,75 @@ func (e *Editor) Edit(path string, change func([]byte) ([]byte, bool, error)) (E
 		}
 	}
 	return res, write(path, out, mode)
+}
+
+// Link makes a link at path that points to target. When path holds a file
+// or a link, it copies the old bytes, read through a link, to the backups
+// folder first. It makes the link at a temporary name and renames it over
+// path. A dry editor writes nothing and gives the Edit.
+func (e *Editor) Link(path, target string) (Edit, error) {
+	res := Edit{Path: path}
+	if _, err := os.Stat(target); err != nil {
+		return res, fmt.Errorf("link %s: target %s: %w", path, target, err)
+	}
+	old, err := os.ReadFile(path)
+	missing := errors.Is(err, fs.ErrNotExist)
+	if err != nil && !missing {
+		return res, fmt.Errorf("read %s: %w", path, err)
+	}
+	res.Changed, res.Created = true, missing
+	if e.dry {
+		return res, nil
+	}
+	tmp, err := symlink(path, target)
+	if err != nil {
+		return res, err
+	}
+	if !missing {
+		if res.Backup, err = e.backup(path, old); err != nil {
+			_ = os.Remove(tmp) // the link is not placed
+			return res, err
+		}
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp) // the rename error wins
+		return res, fmt.Errorf("link %s: %w", path, err)
+	}
+	return res, nil
+}
+
+// Put writes data to path as a plain file. It does not follow a link at
+// path: the link or the file is replaced. Like Edit, it copies the old
+// bytes to the backups folder first and writes through a temporary file and
+// a rename. The mode is 0600, or the old mode of a plain file. A plain file
+// with the same bytes gives no change.
+func (e *Editor) Put(path string, data []byte) (Edit, error) {
+	res := Edit{Path: path}
+	old, err := os.ReadFile(path)
+	missing := errors.Is(err, fs.ErrNotExist)
+	if err != nil && !missing {
+		return res, fmt.Errorf("read %s: %w", path, err)
+	}
+	mode := fs.FileMode(0o600)
+	if !missing {
+		link := true
+		if st, serr := os.Lstat(path); serr == nil && st.Mode()&os.ModeSymlink == 0 {
+			link, mode = false, st.Mode().Perm()
+		}
+		if !link && bytes.Equal(old, data) {
+			return res, nil
+		}
+	}
+	res.Changed, res.Created = true, missing
+	if e.dry {
+		return res, nil
+	}
+	if !missing {
+		if res.Backup, err = e.backup(path, old); err != nil {
+			return res, err
+		}
+	}
+	return res, write(path, data, mode)
 }
 
 // backup writes old to a new file under the backups folder.
@@ -160,4 +232,26 @@ func write(path string, data []byte, mode fs.FileMode) error {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil
+}
+
+// symlink makes a link to target at a temporary name in the folder of path.
+// It gives the temporary name.
+func symlink(path, target string) (string, error) {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("link %s: %w", path, err)
+	}
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".toolbed.*")
+	if err == nil {
+		err = os.Remove(tmp.Name()) // the link takes the name
+	}
+	if err == nil {
+		if err = os.Symlink(target, tmp.Name()); noLink(err) {
+			err = fmt.Errorf("%w: %w", ErrNoLink, err)
+		}
+	}
+	if err != nil {
+		return "", fmt.Errorf("link %s: %w", path, err)
+	}
+	return tmp.Name(), nil
 }
