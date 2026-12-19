@@ -99,6 +99,21 @@ func (f *yamlFile) appendTop(key, value *yaml.Node) error {
 	return f.splice(n+1, n, text)
 }
 
+// insertTop adds a top-level entry after version. Without version, the
+// entry goes at the end of the file.
+func (f *yamlFile) insertTop(key string, value *yaml.Node) error {
+	text, err := encodeEntry(scalar(key), value, 0)
+	if err != nil {
+		return err
+	}
+	top := f.top()
+	if vi := keyIndex(top, "version"); vi >= 0 {
+		_, end := f.entryLines(top, vi)
+		return f.splice(end+1, end, text)
+	}
+	return f.appendTop(scalar(key), value)
+}
+
 // entryLines gives the first and the last line (1-based) of entry i of m.
 // The first line is the first comment line above the key at the column of
 // the key. The entry ends before the next line at that column or less.

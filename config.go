@@ -30,6 +30,9 @@ type Config struct {
 	Include      []Include
 	Needs        []string
 	Tools        map[string]ToolSpec
+	// Instructions is the top-level instructions entry. Only the user file
+	// counts: an include and a product layer cannot set it.
+	Instructions *InstructionSpec
 	file         *yamlFile
 }
 
@@ -414,6 +417,38 @@ func (c *Config) RemoveMCP(tool string) (bool, error) {
 	return true, c.edit(func() error { return nil })
 }
 
+// SetInstructions sets or replaces the instructions entry and keeps the
+// comments and the order of the user. A new entry goes after version. A zero
+// spec removes the entry. It gives false when nothing changes.
+func (c *Config) SetInstructions(s InstructionSpec) (bool, error) {
+	zero := s.From == "" && len(s.Harnesses) == 0
+	if !zero {
+		if err := s.validate(); err != nil {
+			return false, fmt.Errorf("%w: %s", ErrInvalid, detail(err))
+		}
+	}
+	top := c.file.top()
+	ti := keyIndex(top, "instructions")
+	if zero {
+		if ti < 0 {
+			return false, nil
+		}
+		return true, c.edit(func() error { return c.file.deleteEntry(top, ti) })
+	}
+	node := s.node()
+	if ti >= 0 {
+		if sameNode(top.Content[ti+1], node) {
+			return false, nil
+		}
+		return true, c.edit(func() error {
+			node.LineComment = top.Content[ti+1].LineComment
+			top.Content[ti+1] = node
+			return c.file.setEntry(top, ti)
+		})
+	}
+	return true, c.edit(func() error { return c.file.insertTop("instructions", node) })
+}
+
 // HasCommands is true when the entry gives commands of its own.
 func (s ToolSpec) HasCommands(tool string) bool {
 	if s.From != "" || len(s.Bins) > 0 || s.State != nil {
@@ -445,19 +480,7 @@ func (c *Config) AddInclude(i Include) (bool, error) {
 			return c.file.setEntry(top, ti)
 		})
 	}
-	vi := keyIndex(top, "version")
-	change := func() error {
-		text, err := encodeEntry(scalar("include"), seq, 0)
-		if err != nil {
-			return err
-		}
-		if vi >= 0 {
-			_, end := c.file.entryLines(top, vi)
-			return c.file.splice(end+1, end, text)
-		}
-		return c.file.appendTop(scalar("include"), seq)
-	}
-	return true, c.edit(change)
+	return true, c.edit(func() error { return c.file.insertTop("include", seq) })
 }
 
 // RemoveInclude removes the include from include. It gives false when the
@@ -554,12 +577,25 @@ func (c *Config) decodeKey(k, v *yaml.Node) error {
 		return c.decodeInclude(v)
 	case "needs":
 		return c.decodeNeeds(v)
-	case "tools":
-		return c.decodeTools(v)
+	case "tools", "instructions":
+		return c.decodeSection(k.Value, v)
 	case "projects":
 		return f.errorf(k, "unknown key %q: a repository lists its tools in %s", k.Value, RepoFileName)
 	default:
 		return f.errorf(k, "unknown key %q", k.Value)
+	}
+	return nil
+}
+
+// decodeSection reads one section of the file: the tools mapping, or the
+// instructions entry.
+func (c *Config) decodeSection(key string, v *yaml.Node) error {
+	if key == "tools" {
+		return c.decodeTools(v)
+	}
+	c.Instructions = &InstructionSpec{}
+	if err := c.Instructions.UnmarshalYAML(v); err != nil {
+		return c.file.errorf(v, "%s", detail(err))
 	}
 	return nil
 }

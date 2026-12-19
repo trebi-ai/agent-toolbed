@@ -55,6 +55,21 @@ func TestHomeSkills(t *testing.T) {
 	}
 }
 
+func TestHomeInstructions(t *testing.T) {
+	t.Parallel()
+	h := NewHome(filepath.Join(t.TempDir(), ".toolbed"))
+	if got, want := h.Instructions(), filepath.Join(h.Dir(), "instructions", "AGENTS.md"); got != want {
+		t.Fatalf("Instructions = %q, want %q", got, want)
+	}
+	if err := h.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	// Ensure makes no folder there; the first write makes it.
+	if _, err := os.Stat(filepath.Dir(h.Instructions())); !os.IsNotExist(err) {
+		t.Fatalf("Ensure made the instructions folder: %v", err)
+	}
+}
+
 func TestHomePaths(t *testing.T) {
 	t.Parallel()
 	h := NewHome(filepath.Join(t.TempDir(), ".toolbed"))

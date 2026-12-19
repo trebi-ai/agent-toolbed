@@ -418,6 +418,99 @@ func TestAddRemoveInclude(t *testing.T) {
 	}
 }
 
+func TestConfigSetInstructions(t *testing.T) {
+	t.Parallel()
+	in := "# Yours. toolbed keeps your comments.\nversion: 1\n\n# The tools of the agent.\ntools:\n  gh:\n"
+	p := writeTemp(t, "toolbed.yaml", in)
+	c, err := LoadConfig(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A new entry goes after version, and the comments stay.
+	changed, err := c.SetInstructions(InstructionSpec{From: SkillSource(SkillOwn)})
+	if err != nil || !changed {
+		t.Fatalf("SetInstructions = %v, %v", changed, err)
+	}
+	want := "# Yours. toolbed keeps your comments.\nversion: 1\ninstructions: own\n\n# The tools of the agent.\ntools:\n  gh:\n"
+	if got := readFile(t, p); got != in {
+		t.Fatalf("SetInstructions wrote the file:\n%s", got)
+	}
+	if data, _ := c.Bytes(); string(data) != want {
+		t.Fatalf("bytes =\n%s\nwant\n%s", data, want)
+	}
+	if c.Instructions == nil || c.Instructions.From != SkillSource(SkillOwn) {
+		t.Fatalf("Instructions = %+v", c.Instructions)
+	}
+	if changed, err = c.SetInstructions(InstructionSpec{From: SkillSource(SkillOwn)}); err != nil || changed {
+		t.Fatalf("second SetInstructions = %v, %v; want no change", changed, err)
+	}
+
+	// A mapping replaces the entry in place.
+	spec := InstructionSpec{From: SkillSource(SkillOwn), Harnesses: []harness.ID{harness.Claude, harness.Codex}}
+	if changed, err = c.SetInstructions(spec); err != nil || !changed {
+		t.Fatalf("SetInstructions(mapping) = %v, %v", changed, err)
+	}
+	want = strings.Replace(want, "instructions: own\n", "instructions: {from: own, harnesses: [claude, codex]}\n", 1)
+	if data, _ := c.Bytes(); string(data) != want {
+		t.Fatalf("bytes =\n%s\nwant\n%s", data, want)
+	}
+	if !reflect.DeepEqual(*c.Instructions, spec) {
+		t.Fatalf("Instructions = %+v, want %+v", c.Instructions, spec)
+	}
+
+	// A zero spec removes the entry, and a bad spec changes nothing.
+	if changed, err = c.SetInstructions(InstructionSpec{}); err != nil || !changed {
+		t.Fatalf("SetInstructions(zero) = %v, %v", changed, err)
+	}
+	if data, _ := c.Bytes(); string(data) != in {
+		t.Fatalf("bytes =\n%s\nwant\n%s", data, in)
+	}
+	if c.Instructions != nil {
+		t.Fatalf("Instructions stays: %+v", c.Instructions)
+	}
+	if changed, err = c.SetInstructions(InstructionSpec{}); err != nil || changed {
+		t.Fatalf("second SetInstructions(zero) = %v, %v; want no change", changed, err)
+	}
+	for _, bad := range []InstructionSpec{{From: "set:x"}, {Harnesses: []harness.ID{harness.Claude}}, {From: "local:rel"}} {
+		if changed, err := c.SetInstructions(bad); !errors.Is(err, ErrInvalid) || changed {
+			t.Errorf("SetInstructions(%+v) = %v, %v; want ErrInvalid", bad, changed, err)
+		}
+	}
+	if data, _ := c.Bytes(); string(data) != in {
+		t.Fatalf("a bad spec changed the bytes:\n%s", data)
+	}
+
+	// With no version line, the entry goes at the end of the file.
+	c, err = LoadConfig(filepath.Join(t.TempDir(), "toolbed.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.SetInstructions(spec); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := c.Bytes(); string(data) != "version: 1\ninstructions: {from: own, harnesses: [claude, codex]}\ntools:\n" {
+		t.Fatalf("bytes of a new file =\n%s", data)
+	}
+}
+
+func TestConfigSetInstructionsFromFile(t *testing.T) {
+	t.Parallel()
+	// A file that holds the entry in the block style gives the same spec, so
+	// a set with that spec changes nothing.
+	text := "version: 1\ninstructions:\n  from: own\n  harnesses: [claude]\ntools:\n"
+	c, err := LoadConfig(writeTemp(t, "toolbed.yaml", text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := InstructionSpec{From: SkillSource(SkillOwn), Harnesses: []harness.ID{harness.Claude}}
+	if !reflect.DeepEqual(*c.Instructions, spec) {
+		t.Fatalf("Instructions = %+v, want %+v", c.Instructions, spec)
+	}
+	if changed, err := c.SetInstructions(spec); err != nil || changed {
+		t.Fatalf("SetInstructions = %v, %v; want no change", changed, err)
+	}
+}
+
 func TestIncludeResolve(t *testing.T) {
 	t.Parallel()
 	fileDir := filepath.Join(t.TempDir(), "dir")

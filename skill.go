@@ -413,18 +413,29 @@ func decodeSkillFor(k, v *yaml.Node, out *SkillSpec) error {
 }
 
 func decodeSkillHarnesses(k, v *yaml.Node, out *SkillSpec) error {
-	var names []string
-	if err := v.Decode(&names); err != nil {
+	ids, err := decodeHarnessIDs(v)
+	if err != nil {
 		return skillErr(k.Line, "skills: harnesses: %v", err)
 	}
+	out.Harnesses = ids
+	return nil
+}
+
+// decodeHarnessIDs reads a list of harness names.
+func decodeHarnessIDs(v *yaml.Node) ([]harness.ID, error) {
+	var names []string
+	if err := v.Decode(&names); err != nil {
+		return nil, err
+	}
+	var out []harness.ID
 	for _, name := range names {
 		id, err := harness.ParseID(name)
 		if err != nil {
-			return skillErr(k.Line, "skills: harnesses: %v", err)
+			return nil, err
 		}
-		out.Harnesses = append(out.Harnesses, id)
+		out = append(out, id)
 	}
-	return nil
+	return out, nil
 }
 
 func checkVariant(v string) error {

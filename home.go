@@ -55,6 +55,10 @@ func (h Home) Placed() string { return filepath.Join(h.dir, "cache", "placed.jso
 // Skills is the one copy of each skill.
 func (h Home) Skills() string { return filepath.Join(h.dir, "skills") }
 
+// Instructions is the one copy of the global instructions. Ensure makes no
+// folder there; the first write makes it.
+func (h Home) Instructions() string { return filepath.Join(h.dir, "instructions", "AGENTS.md") }
+
 // Views is the folder of the views for strict PATHs.
 func (h Home) Views() string { return filepath.Join(h.dir, "cache", "views") }
 
