@@ -188,9 +188,11 @@ toolbed instructions diff [harness]                   # the text change of each 
 toolbed instructions import claude                    # adopt ~/.claude/CLAUDE.md as the one copy
 toolbed instructions set github:o/r/docs/AGENTS.md@main --harness codex --harness pi
 toolbed instructions set --off                        # remove the entry; each link becomes a plain file
+toolbed instructions scan [root]                      # the CLAUDE.md and GEMINI.md of a folder tree
+toolbed instructions scan . --fix                     # replace each file with other text by @AGENTS.md
 ```
 
-`toolbed doctor` notes each file that differs from the one copy. `toolbed uninstall` turns each link back into a plain file, so each harness keeps your rules. Only the user file sets `instructions:`: an include or a product layer cannot.
+`toolbed doctor` notes each file that differs from the one copy. A repository can hold a `CLAUDE.md` or a `GEMINI.md` for the agents that do not read its `AGENTS.md`. `toolbed instructions scan` checks that each one is the stub `@AGENTS.md` or a link to the `AGENTS.md` next to it. A file with other text is drift: `--fix` asks once, backs up the old file, and writes the stub. `toolbed uninstall` turns each link back into a plain file, so each harness keeps your rules. Only the user file sets `instructions:`: an include or a product layer cannot.
 
 ## MCP servers
 
@@ -463,6 +465,7 @@ Each command takes `--json`, `--yes`, and `--config PATH`. Each command that wri
 | `instructions` | Shows the global instructions: the source, the one copy, and the state of the file of each harness. | |
 | `instructions diff\|import` | Shows the text change of each file that differs from the one copy, or adopts the file of one harness as the one copy. | `--dry-run` |
 | `instructions set` | Sets the source of the global instructions and the harnesses that link to it. `--off` removes the entry. | `--harness ID` `--off` `--dry-run` |
+| `instructions scan` | Checks the `CLAUDE.md` and `GEMINI.md` of a folder tree. `--fix` replaces each file with other text by the stub. | `--fix` `--dry-run` |
 | `version` | Prints the build. | |
 
 Planned: `audit` and `export container`.

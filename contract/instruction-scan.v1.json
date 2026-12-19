@@ -1,0 +1,32 @@
+{
+  "root": "/Users/u/src/app",
+  "files": [
+    {
+      "path": "CLAUDE.md",
+      "name": "CLAUDE.md",
+      "state": "stub"
+    },
+    {
+      "path": "GEMINI.md",
+      "name": "GEMINI.md",
+      "state": "linked"
+    },
+    {
+      "path": "web/CLAUDE.md",
+      "name": "CLAUDE.md",
+      "state": "differs",
+      "extra": 87
+    },
+    {
+      "path": "docs/GEMINI.md",
+      "name": "GEMINI.md",
+      "state": "alone"
+    }
+  ],
+  "fixed": [
+    {
+      "path": "/Users/u/src/app/web/CLAUDE.md",
+      "backup": "/Users/u/.toolbed/backups/20261219-120000/root/Users/u/src/app/web/CLAUDE.md"
+    }
+  ]
+}
