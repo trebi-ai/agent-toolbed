@@ -49,6 +49,14 @@
     "at": "2026-12-18T00:00:06Z"
   },
   {
+    "kind": "instruction_placed",
+    "command": "sync",
+    "part": "instructions",
+    "harness": "codex",
+    "text": "instructions codex: link /Users/u/.codex/AGENTS.md",
+    "at": "2026-12-18T00:00:06Z"
+  },
+  {
     "kind": "set_export",
     "command": "export",
     "text": "set web-researcher: 3 tools, 1 skills",

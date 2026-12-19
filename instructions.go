@@ -291,8 +291,12 @@ func (b *Bed) ImportInstructions(ctx context.Context, id harness.ID, o ImportIns
 	if now.IsZero() {
 		now = time.Now()
 	}
-	rep := InstructionImportReport{Harness: id, From: path, Copy: b.home.Instructions(),
-		Backup: filepath.Join(b.home.Backups(), now.Format(instructionStamp), "instructions")}
+	// The backup holds the config when the user file has no entry, and the
+	// old copy when there is one.
+	rep := InstructionImportReport{Harness: id, From: path, Copy: b.home.Instructions()}
+	if (b.cfg.Instructions == nil && exists(b.cfg.Path())) || exists(b.home.Instructions()) {
+		rep.Backup = filepath.Join(b.home.Backups(), now.Format(instructionStamp), "instructions")
+	}
 	if dry {
 		err = b.planImportInstructions(ctx, &rep)
 		return rep, err
@@ -409,7 +413,7 @@ func (b *Bed) applyImportInstructions(ctx context.Context, data []byte, backup s
 			unlock()
 		}
 	}()
-	if err := b.backupInstructionFiles(backup, true); err != nil {
+	if _, err := b.backupInstructionFiles(backup, true); err != nil {
 		return err
 	}
 	if err := writeFileMode(b.home.Instructions(), data, 0o600); err != nil {
@@ -467,9 +471,13 @@ func (b *Bed) writeInstructions(ctx context.Context, spec InstructionSpec, rep *
 		return ch, err
 	}
 	if ch.Changed {
-		rep.Backup = filepath.Join(b.home.Backups(), time.Now().Format(instructionStamp), "instructions")
-		if err := b.backupInstructionFiles(rep.Backup, false); err != nil {
+		dir := filepath.Join(b.home.Backups(), time.Now().Format(instructionStamp), "instructions")
+		backed, err := b.backupInstructionFiles(dir, false)
+		if err != nil {
 			return ch, err
+		}
+		if backed {
+			rep.Backup = dir
 		}
 		if err := b.cfg.Save(); err != nil {
 			return ch, err
@@ -485,28 +493,32 @@ func (b *Bed) writeInstructions(ctx context.Context, spec InstructionSpec, rep *
 }
 
 // backupInstructionFiles copies the config to dir, and with copy the old
-// copy of the instructions.
-func (b *Bed) backupInstructionFiles(dir string, copy bool) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("make %s: %w", dir, err)
-	}
+// copy of the instructions. It gives false when there was no file to copy.
+func (b *Bed) backupInstructionFiles(dir string, copy bool) (bool, error) {
 	files := []struct{ src, name string }{{b.cfg.Path(), "toolbed.yaml"}}
 	if copy {
 		files = append(files, struct{ src, name string }{b.home.Instructions(), "AGENTS.md"})
 	}
+	var backed bool
 	for _, f := range files {
 		data, err := os.ReadFile(f.src)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return fmt.Errorf("read %s: %w", f.src, err)
+			return false, fmt.Errorf("read %s: %w", f.src, err)
+		}
+		if !backed {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				return false, fmt.Errorf("make %s: %w", dir, err)
+			}
+			backed = true
 		}
 		if err := writeFileMode(filepath.Join(dir, f.name), data, 0o600); err != nil {
-			return err
+			return true, err
 		}
 	}
-	return nil
+	return backed, nil
 }
 
 // syncInstructions is the instruction step of sync. With no entry, it turns

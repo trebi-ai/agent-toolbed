@@ -60,6 +60,10 @@ var commandMethods = map[string]string{
 	"trust":                   "TrustRepo",
 	"add <set>":               "AddSet",
 	"remove set:":             "RemoveSet",
+	"instructions":            "Instructions",
+	"instructions diff":       "InstructionDiff",
+	"instructions import":     "ImportInstructions",
+	"instructions set":        "SetInstructions",
 }
 
 func TestCommandParity(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 	"github.com/urfave/cli/v3"
 
 	toolbed "github.com/trebi-ai/agent-toolbed"
+	"github.com/trebi-ai/agent-toolbed/harness"
 )
 
 // lockView is the JSON of lock.
@@ -208,7 +209,9 @@ func (a *app) printLock(p printer, rep toolbed.LockReport, dry bool) error {
 }
 
 func (a *app) printSync(p printer, b *toolbed.Bed, rep toolbed.SyncReport, dry bool) error { //nolint:gocyclo // one branch per report part
-	if len(rep.Results) == 0 && len(rep.Skills) == 0 && len(rep.SkillNotes) == 0 && len(rep.MCP) == 0 {
+	empty := len(rep.Results) == 0 && len(rep.Skills) == 0 && len(rep.SkillNotes) == 0 && len(rep.MCP) == 0 &&
+		len(rep.Instructions) == 0 && len(rep.InstructionNotes) == 0
+	if empty {
 		if err := p.Line("no tools yet: %s add <tool>", a.opts.Name); err != nil {
 			return err
 		}
@@ -232,6 +235,9 @@ func (a *app) printSync(p printer, b *toolbed.Bed, rep toolbed.SyncReport, dry b
 		return err
 	}
 	if err := printSyncMCP(p, rep.MCP); err != nil {
+		return err
+	}
+	if err := a.printSyncInstructions(p, rep.Instructions, rep.InstructionNotes); err != nil {
 		return err
 	}
 	if dry {
@@ -258,6 +264,25 @@ func (a *app) printLoginsToDo(p printer, b *toolbed.Bed) error {
 		return nil
 	}
 	return p.Line("! logins to do: %d → %s login", n, a.opts.Name)
+}
+
+// printSyncInstructions writes one line for each instruction change and
+// note. A link that stays gives no line.
+func (a *app) printSyncInstructions(p printer, changes []harness.InstructionChange, notes []string) error {
+	for _, ch := range changes {
+		if ch.Action == harness.InstructionKeep {
+			continue
+		}
+		if err := p.Line("%s", a.instructionLine(ch)); err != nil {
+			return err
+		}
+	}
+	for _, n := range notes {
+		if err := p.Line("! %s", n); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // syncRow is one line of sync: a mark, the tool, how it gets here, and the

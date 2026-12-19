@@ -14,6 +14,7 @@ Before you use `toolbed`, run the command for the task and follow its output. Do
 | Guide: setup and the main commands | `toolbed skills toolbed` |
 | toolbed.yaml and the repository file | `toolbed skills toolbed/CONFIG.md` |
 | Import tools from session logs | `toolbed skills toolbed/IMPORT.md` |
+| Global instructions | `toolbed skills toolbed/INSTRUCTIONS.md` |
 | Logins | `toolbed skills toolbed/LOGINS.md` |
 | Managers and manager files | `toolbed skills toolbed/MANAGERS.md` |
 | A missing tool | `toolbed skills toolbed/MISSING.md` |

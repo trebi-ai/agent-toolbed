@@ -1,0 +1,8 @@
+source: own
+copy: $TMP/home/instructions/AGENTS.md · sha256:a3af2177809b…
+HARNESS  PATH                    STATE        NOTE
+claude   ~/.claude/CLAUDE.md     linked       -
+codex    ~/.codex/AGENTS.md      missing      -
+omp      ~/.omp/agent/AGENTS.md  differs      the file has other text; it stays
+grok     ~/.grok/AGENTS.md       same         -
+cursor   -                       unsupported  no global instruction file

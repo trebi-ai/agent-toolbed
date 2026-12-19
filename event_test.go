@@ -1,6 +1,9 @@
 package toolbed
 
 import (
+	"bytes"
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -34,5 +37,37 @@ func TestEvents(t *testing.T) {
 	b2 := m.open(Options{})
 	if _, err := b2.Sync(t.Context(), SyncOptions{Tools: []string{"jq"}, DryRun: true}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestEventContract reads each sample of the event contract as an Event.
+func TestEventContract(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile(filepath.Join("contract", "event.v1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var events []Event
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&events); err != nil {
+		t.Fatalf("decode the event contract: %v", err)
+	}
+	kinds := map[EventKind]bool{}
+	for _, e := range events {
+		if e.At.IsZero() {
+			t.Errorf("the sample %+v has no time", e)
+		}
+		kinds[e.Kind] = true
+	}
+	want := []EventKind{EventStep, EventDone, EventProgress, EventNote, EventWarn, EventSkillChanged, EventMCPPlaced,
+		EventInstructionPlaced, EventSetExport, EventSetAdd, EventSetRemove, EventLoginStart, EventLoginDone}
+	for _, kind := range want {
+		if !kinds[kind] {
+			t.Errorf("the event contract has no %s sample", kind)
+		}
+	}
+	if len(kinds) != len(want) {
+		t.Errorf("the event contract has %d kinds, want %d", len(kinds), len(want))
 	}
 }

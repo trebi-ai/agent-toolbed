@@ -163,6 +163,35 @@ $ toolbed pin notes-cli
 
 `SyncOptions.Parts` limits `sync` to the parts that it handles and `SyncOptions.Harnesses` limits the harnesses of the skill links. `SyncReport.Skills` gives one result for each skill. With `DryRun`, `sync` runs no command and fetches nothing: it gives `SkillSkipped` with the note "dry run". `toolbed add <tool>` probes the first command for the skill standard and asks before it writes the `--setup` line; use `--skills SOURCE` or `--no-skills` to choose the answer. `doctor` checks the skills in its own area.
 
+## Global instructions
+
+Each harness reads one global instruction file: Claude Code `~/.claude/CLAUDE.md`, Codex `~/.codex/AGENTS.md`, Grok `~/.grok/AGENTS.md`, OpenCode `~/.config/opencode/AGENTS.md`, OMP `~/.omp/agent/AGENTS.md`, and Pi `~/.pi/agent/AGENTS.md`. Cursor has none. A top-level `instructions:` entry in `toolbed.yaml` keeps one copy of your rules and links each of these files to it, so that you write them one time.
+
+```yaml
+# ~/.toolbed/toolbed.yaml
+instructions: own                      # or local:~/dotfiles/AGENTS.md, or github:owner/repo/path/AGENTS.md@ref
+# or
+instructions:
+  from: own
+  harnesses: [claude, codex, grok, opencode, omp, pi]   # default: each installed harness with a global file
+```
+
+The one copy is `~/.toolbed/instructions/AGENTS.md`. `toolbed sync` makes the global file of each target harness a link to it, backs up the file that was there, and records the link in `cache/placed.json`. A file with the same text as the copy becomes a link. A file with other text stays as it is, and sync notes it: a file of yours always wins. When the entry goes, or when a harness leaves `harnesses:`, the link becomes a plain file with the same text again.
+
+- `own`: the copy is yours. Edit `~/.toolbed/instructions/AGENTS.md`, and each harness reads the change.
+- `local:<path>`: the copy is a link to a file in your home, for example in your dotfiles. An edit there reaches each harness.
+- `github:<owner>/<repo>[/<path>][@<ref>]`: `sync` fetches the file and locks its hash and its commit in `toolbed.lock`. With no path, the source is `AGENTS.md` at the root of the repository. `toolbed instructions set <source>` locks the ref again.
+
+```bash
+toolbed instructions                                  # the source, the one copy, and the state of each harness file
+toolbed instructions diff [harness]                   # the text change of each file that differs from the one copy
+toolbed instructions import claude                    # adopt ~/.claude/CLAUDE.md as the one copy
+toolbed instructions set github:o/r/docs/AGENTS.md@main --harness codex --harness pi
+toolbed instructions set --off                        # remove the entry; each link becomes a plain file
+```
+
+`toolbed doctor` notes each file that differs from the one copy. `toolbed uninstall` turns each link back into a plain file, so each harness keeps your rules. Only the user file sets `instructions:`: an include or a product layer cannot.
+
 ## MCP servers
 
 A tool entry can have an `mcp:` part. It names a local command or a remote URL. `sync` writes one entry for each server into the user config of each installed target harness: Claude Code, Claude Desktop, Codex, OpenCode, and Grok. Cursor is read only, and OMP has no user MCP file. An entry of the user with the same name always wins.
@@ -367,6 +396,7 @@ managers/      # your own manager files
 layers/        # product layers
 bin/           # links and stubs, this machine only
 skills/        # copies of skills placed into the harnesses
+instructions/  # the one copy of the global instructions
 mcpauth/       # logins, env tokens, and OAuth clients of MCP servers
 backups/       # files before each edit or unpack
 cache/         # downloads, views, placed.json, and the write lock
@@ -430,6 +460,9 @@ Each command takes `--json`, `--yes`, and `--config PATH`. Each command that wri
 | `skills [ref]` | Prints the skill for agents. `--setup` writes pointer skills and `--export` writes the full text. | `--setup DIR` `--export DIR` |
 | `skills scan` | Groups the skill entries of the installed harness folders without changing a file. | `--project` `--record` |
 | `skills undo [stamp]` | Puts back the skill folders before an import from its backup. Lists the backups with no stamp. | `--dry-run` |
+| `instructions` | Shows the global instructions: the source, the one copy, and the state of the file of each harness. | |
+| `instructions diff\|import` | Shows the text change of each file that differs from the one copy, or adopts the file of one harness as the one copy. | `--dry-run` |
+| `instructions set` | Sets the source of the global instructions and the harnesses that link to it. `--off` removes the entry. | `--harness ID` `--off` `--dry-run` |
 | `version` | Prints the build. | |
 
 Planned: `audit` and `export container`.

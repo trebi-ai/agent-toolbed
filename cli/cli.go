@@ -130,6 +130,7 @@ func Command(opts Options) *cli.Command {
 			a.pinCommand(), a.doctorCommand(), a.setupCommand(), a.uninstallCommand(), a.envCommand(), a.execCommand(),
 			a.hookCommand(), a.stateCommand(), a.importCommand(), a.exportCommand(), a.skillsCommand(), a.diffCommand(), a.trustCommand(),
 			a.versionCommand(), a.stubCommand(), a.hintCommand(), a.mcpCommand(), a.tokenCommand(), a.loginCommand(),
+			a.instructionsCommand(),
 		},
 		ExitErrHandler: func(context.Context, *cli.Command, error) {},
 		Action: func(_ context.Context, cmd *cli.Command) error {

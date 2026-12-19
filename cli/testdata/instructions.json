@@ -1,0 +1,44 @@
+{
+  "source": "own",
+  "copy": "$TMP/home/instructions/AGENTS.md",
+  "hash": "sha256:a3af2177809b3c009bfec4d1c507c6ee32757385e856bce9ae5ac3aec41a791b",
+  "files": [
+    {
+      "harness": "claude",
+      "path": "$TMP/user/.claude/CLAUDE.md",
+      "state": "linked",
+      "installed": true,
+      "target": true
+    },
+    {
+      "harness": "codex",
+      "path": "$TMP/user/.codex/AGENTS.md",
+      "state": "missing",
+      "installed": true,
+      "target": true
+    },
+    {
+      "harness": "omp",
+      "path": "$TMP/user/.omp/agent/AGENTS.md",
+      "state": "differs",
+      "installed": true,
+      "target": false,
+      "note": "the file has other text; it stays"
+    },
+    {
+      "harness": "grok",
+      "path": "$TMP/user/.grok/AGENTS.md",
+      "state": "same",
+      "installed": true,
+      "target": true
+    },
+    {
+      "harness": "cursor",
+      "path": "",
+      "state": "unsupported",
+      "installed": true,
+      "target": false,
+      "note": "no global instruction file"
+    }
+  ]
+}

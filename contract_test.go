@@ -20,6 +20,7 @@ func TestSkillContract(t *testing.T) {
 		{"which skill", "which-skill.v1.json", &WhichSkill{}},
 		{"skill scan", "skill-scan.v1.json", &SkillScan{}},
 		{"skill import", "skill-import.v1.json", &SkillImportReport{}},
+		{"instructions", "instructions.v1.json", &InstructionsStatus{}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

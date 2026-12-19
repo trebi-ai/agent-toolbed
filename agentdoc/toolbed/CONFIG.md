@@ -11,6 +11,7 @@ The home is `~/.toolbed`. The env var `TOOLBED_HOME` changes it. It holds:
 - `bin/`: the links and the stubs. They belong to this machine only.
 - `backups/`: a copy of each shell file and harness config before each change.
 - `cache/`: the pinned mise, the views for strict runs, and the facts of this machine.
+- `instructions/`: the one copy of the global instructions of the user. See [INSTRUCTIONS.md](INSTRUCTIONS.md).
 
 ## toolbed.yaml
 
@@ -18,6 +19,7 @@ The home is `~/.toolbed`. The env var `TOOLBED_HOME` changes it. It holds:
 version: 1
 version_match: minor # exact | minor | major
 auto_install: true   # false: a stub only prints the sync command
+instructions: own    # the global instructions: own, local:<path>, or github:<owner>/<repo>[/<path>][@<ref>]
 tools:
   jq:
   sling:
@@ -28,7 +30,7 @@ tools:
     bins: [magick]   # the commands to link
 ```
 
-The config holds tool names, not local paths. `toolbed add` and `toolbed remove` keep the comments and the order of the file.
+The config holds tool names, not local paths. `toolbed add` and `toolbed remove` keep the comments and the order of the file. The `instructions:` entry can also be a mapping with `from` and `harnesses`; see [INSTRUCTIONS.md](INSTRUCTIONS.md).
 
 ## The repository file
 

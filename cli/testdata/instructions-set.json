@@ -1,0 +1,17 @@
+{
+  "harness": "",
+  "from": "",
+  "copy": "$TMP/home/instructions/AGENTS.md",
+  "config": {
+    "file": "$TMP/home/toolbed.yaml",
+    "changed": true
+  },
+  "sync": [
+    {
+      "harness": "claude",
+      "path": "$TMP/user/.claude/CLAUDE.md",
+      "from": "missing",
+      "action": "link"
+    }
+  ]
+}

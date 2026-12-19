@@ -1,0 +1,45 @@
+{
+  "source": "github:owner/repo/docs/AGENTS.md@main",
+  "copy": "/Users/u/.toolbed/instructions/AGENTS.md",
+  "hash": "sha256:a3af2177809b3c009bfec4d1c507c6ee32757385e856bce9ae5ac3aec41a791b",
+  "files": [
+    {
+      "harness": "claude",
+      "path": "/Users/u/.claude/CLAUDE.md",
+      "state": "linked",
+      "installed": true,
+      "target": true,
+      "copy": true
+    },
+    {
+      "harness": "codex",
+      "path": "/Users/u/.codex/AGENTS.md",
+      "state": "missing",
+      "installed": true,
+      "target": true
+    },
+    {
+      "harness": "opencode",
+      "path": "/Users/u/.config/opencode/AGENTS.md",
+      "state": "same",
+      "installed": true,
+      "target": true
+    },
+    {
+      "harness": "omp",
+      "path": "/Users/u/.omp/agent/AGENTS.md",
+      "state": "differs",
+      "installed": true,
+      "target": true,
+      "note": "the file has other text; it stays"
+    },
+    {
+      "harness": "cursor",
+      "path": "",
+      "state": "unsupported",
+      "installed": true,
+      "target": false,
+      "note": "no global instruction file"
+    }
+  ]
+}

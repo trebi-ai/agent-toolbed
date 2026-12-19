@@ -42,6 +42,7 @@ A line such as "jq is 1.8.0 here, the lock says 1.7.1" is a version mismatch. Re
 - Send or receive a set of tools: [SETS.md](SETS.md).
 - Managers and manager files: [MANAGERS.md](MANAGERS.md).
 - Skills, their links, trust, diff and pin: [SKILLS.md](SKILLS.md).
+- The global instructions of the harnesses, their one copy and sources: [INSTRUCTIONS.md](INSTRUCTIONS.md).
 - The config, the repository file, the lock, the home and the harness hooks: [CONFIG.md](CONFIG.md).
 
 ## Run a command with the tools on PATH

@@ -1,0 +1,6 @@
+--- ~/.omp/agent/AGENTS.md
++++ ~/.omp/agent/AGENTS.md
+@@ -1,1 +1,1 @@
+-# Rules
++# Other
+Run: toolbed instructions import <harness> to make that text the one copy
