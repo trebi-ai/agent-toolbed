@@ -243,7 +243,12 @@ func symlink(path, target string) (string, error) {
 	}
 	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".toolbed.*")
 	if err == nil {
-		err = os.Remove(tmp.Name()) // the link takes the name
+		// The link takes the name of the temporary file. Windows refuses to
+		// remove a file that is open, so the file closes first.
+		cerr := tmp.Close()
+		if err = os.Remove(tmp.Name()); cerr != nil && err == nil {
+			err = cerr
+		}
 	}
 	if err == nil {
 		if err = os.Symlink(target, tmp.Name()); noLink(err) {
