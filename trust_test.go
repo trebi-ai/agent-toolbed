@@ -71,6 +71,9 @@ func TestTrustRepoRevoke(t *testing.T) {
 	if got.Tool != "notes" || got.Skill != "notes" || got.Source != "local:./skills/notes" || !got.Trusted {
 		t.Fatalf("skill = %+v", got)
 	}
+	if res.Tools == nil {
+		t.Fatal("Tools is null; it is an empty list")
+	}
 	tr, err := LoadTrust(b.Home().Trust())
 	if err != nil {
 		t.Fatal(err)
@@ -97,6 +100,59 @@ func TestTrustRepoRevoke(t *testing.T) {
 	}
 	if _, err := b.TrustRepo(t.Context(), t.TempDir(), TrustOptions{}); !errors.Is(err, ErrNoRepository) {
 		t.Fatalf("no repository err = %v, want ErrNoRepository", err)
+	}
+}
+
+func TestTrustRepoRecordsSources(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	r := m.repo()
+	file := m.write(filepath.Join(r, RepoFileName), "needs: [jq]\ntools:\n  jq:\n    from: \"github:jqlang/jq@1.7.1\"\n")
+	b := m.open(Options{WorkDir: r})
+	res, err := b.TrustRepo(t.Context(), r, TrustOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := TrustTool{Tool: "jq", Source: "github:jqlang/jq@1.7.1", Trusted: true}
+	if len(res.Tools) != 1 || res.Tools[0] != want {
+		t.Fatalf("tools = %+v, want %+v", res.Tools, want)
+	}
+	tr, err := LoadTrust(b.Home().Trust())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !tr.AllowsTool(r, "jq", "github:jqlang/jq@1.7.1") || tr.AllowsTool(r, "jq", "github:jqlang/jq@1.8.0") {
+		t.Fatal("the record does not hold the tool source")
+	}
+	if d, ok := b.Set().Lookup("jq"); !ok || d.Spec.From != "github:jqlang/jq@1.7.1" {
+		t.Fatalf("after the trust: jq = %+v, want the source", d)
+	}
+	res, err = b.TrustRepo(t.Context(), r, TrustOptions{Revoke: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Revoked || len(res.Tools) != 1 || res.Tools[0].Trusted {
+		t.Fatalf("revoke result = %+v", res)
+	}
+	if tr, err = LoadTrust(b.Home().Trust()); err != nil {
+		t.Fatal(err)
+	}
+	if tr.AllowsTool(r, "jq", "github:jqlang/jq@1.7.1") {
+		t.Fatal("revoke left the tool source trusted")
+	}
+	if d, ok := m.open(Options{WorkDir: r}).Set().Lookup("jq"); !ok || d.Spec.From != "" {
+		t.Fatalf("after the revoke: jq = %+v, want no from", d)
+	}
+	if _, err := b.TrustRepo(t.Context(), r, TrustOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	m.write(file, "needs: [jq]\ntools:\n  jq:\n    from: \"github:jqlang/jq@1.8.0\"\n")
+	res, err = b.TrustRepo(t.Context(), r, TrustOptions{DryRun: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Tools) != 1 || res.Tools[0].Trusted {
+		t.Fatalf("a changed source is trusted: %+v", res.Tools)
 	}
 }
 

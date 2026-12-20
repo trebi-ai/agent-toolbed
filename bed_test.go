@@ -440,6 +440,58 @@ func TestNeedsNamesInConfig(t *testing.T) {
 	}
 }
 
+// TestRepoSourceNeedsTrust pins that the from of a repository file counts
+// only after the trust of the repository, and that a needs file keeps its
+// from. The machine has no copy of jq.
+func TestRepoSourceNeedsTrust(t *testing.T) {
+	t.Parallel()
+	const source = "github:jqlang/jq@1.7.1"
+	repoFile := "needs: [jq]\ntools:\n  jq:\n    from: \"" + source + "\"\n"
+	tests := []struct {
+		name  string
+		trust bool
+		needs string
+		want  Step
+	}{
+		{"no trust record", false, "", Step{Tool: "jq", Action: ActionNoSource,
+			Note: "no source: this repository names one that is not trusted. Run: toolbed trust"}},
+		{"a trusted repository", true, "", Step{Tool: "jq", Action: ActionNoSource, Source: source,
+			Note: "no version in the lock: run `toolbed lock jq` on a machine that has it"}},
+		{"a needs file with the same from", false, repoFile, Step{Tool: "jq", Action: ActionNoSource, Source: source,
+			Note: "no version in the lock: run `toolbed lock jq` on a machine that has it"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m := newFakeMachine(t)
+			m.path = m.path[:1] // no copy of jq on this machine
+			root := m.repo()
+			m.write(filepath.Join(root, RepoFileName), repoFile)
+			o := Options{WorkDir: root}
+			if tt.needs != "" {
+				o.Needs = []string{m.write(filepath.Join(m.root, "ws", "needs.yaml"), tt.needs)}
+			}
+			if tt.trust {
+				tr, err := LoadTrust(filepath.Join(m.home, "trust.json"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				tr.Set(TrustedRepo{Root: root, Skills: map[string]SkillSource{}, Tools: map[string]Source{"jq": source}, At: testTime()})
+				if err := tr.Save(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			plan, err := m.open(o).Plan(t.Context(), SyncOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(plan.Steps) != 1 || !equalStep(plan.Steps[0], tt.want) {
+				t.Fatalf("steps = %+v, want %+v", plan.Steps, tt.want)
+			}
+		})
+	}
+}
+
 func TestRemoveToolSkillLinks(t *testing.T) {
 	t.Parallel()
 	m := newFakeMachine(t)

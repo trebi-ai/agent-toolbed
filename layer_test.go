@@ -135,8 +135,9 @@ func TestSetHonorsConfigLayers(t *testing.T) {
 	}
 }
 
-// TestSetSourceOfFiles pins that the from of a repository file and of a
-// needs file gives the set its source. The file of the user wins.
+// TestSetSourceOfFiles pins that the from of a needs file gives the set
+// its source, that the from of a repository file counts only after trust,
+// and that the file of the user wins.
 func TestSetSourceOfFiles(t *testing.T) {
 	t.Parallel()
 	m := newFakeMachine(t)
@@ -144,10 +145,21 @@ func TestSetSourceOfFiles(t *testing.T) {
 	m.write(filepath.Join(root, RepoFileName), "needs: [jq, yq]\ntools:\n  jq:\n    from: npm:node-jq\n  yq:\n    from: github:mikefarah/yq\n")
 	needs := m.write(filepath.Join(m.root, "ws", "needs.yaml"), "needs: [gh]\ntools:\n  gh:\n    from: github:cli/cli\n")
 	m.write(filepath.Join(m.home, "toolbed.yaml"), "version: 1\ntools:\n  jq:\n    from: github:jqlang/jq\n")
-	set := m.open(Options{WorkDir: root, Needs: []string{needs}}).Set()
-	for tool, want := range map[string]Source{"jq": "github:jqlang/jq", "yq": "github:mikefarah/yq", "gh": "github:cli/cli"} {
-		if d, ok := set.Lookup(tool); !ok || d.Spec.From != want {
+	opts := Options{WorkDir: root, Needs: []string{needs}}
+	if d, ok := m.open(opts).Set().Lookup("yq"); !ok || d.Spec.From != "" {
+		t.Fatalf("before the trust: yq = %+v, want no from", d)
+	}
+	for tool, want := range map[string]Source{"jq": "github:jqlang/jq", "gh": "github:cli/cli"} {
+		if d, ok := m.open(opts).Set().Lookup(tool); !ok || d.Spec.From != want {
 			t.Errorf("%s = %+v, want from %s", tool, d, want)
+		}
+	}
+	if _, err := m.open(opts).TrustRepo(t.Context(), root, TrustOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for tool, want := range map[string]Source{"jq": "github:jqlang/jq", "yq": "github:mikefarah/yq", "gh": "github:cli/cli"} {
+		if d, ok := m.open(opts).Set().Lookup(tool); !ok || d.Spec.From != want {
+			t.Errorf("%s after the trust = %+v, want from %s", tool, d, want)
 		}
 	}
 }

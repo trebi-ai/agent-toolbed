@@ -269,7 +269,7 @@ func (b *Bed) lockOne(ctx context.Context, c *lockCandidate, platforms []Platfor
 		return nil
 	}
 	if !e.Source.UserSpace() {
-		if e.Version == "" {
+		if e.Version == "" && !b.repoSourceUntrusted(c.name) {
 			return []string{fmt.Sprintf("%s: no copy here and no source: run `%s add %s --from <source>`", c.name, b.name, c.name)}
 		}
 		return nil

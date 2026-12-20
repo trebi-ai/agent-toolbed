@@ -315,7 +315,7 @@ func (b *Bed) step(ctx context.Context, ms []*manager.Manager, d Declared, e Loc
 		s.Action = ActionNoSource
 		s.Note = fmt.Sprintf("no version in the lock: run `%s lock %s` on a machine that has it", b.name, d.Name)
 		if s.Source == "" {
-			s.Note = fmt.Sprintf("no source: run `%s add %s --from <source>`", b.name, d.Name)
+			s.Note = b.noSourceNote(d.Name)
 		}
 	case e.Source.UserSpace() && (!e.Source.binary() || e.hasAsset(b.platform)):
 		s.Action, s.Manager = ActionInstall, "mise"
@@ -329,6 +329,15 @@ func (b *Bed) step(ctx context.Context, ms []*manager.Manager, d Declared, e Loc
 		s.Note = fmt.Sprintf("no source for %s: run `%s add %s --from <source>`", b.platform, b.name, d.Name)
 	}
 	return s
+}
+
+// noSourceNote gives the note of a tool with no source. A source that the
+// repository file names and the person did not trust comes first.
+func (b *Bed) noSourceNote(tool string) string {
+	if b.repoSourceUntrusted(tool) {
+		return fmt.Sprintf("no source: this repository names one that is not trusted. Run: %s trust", b.name)
+	}
+	return fmt.Sprintf("no source: run `%s add %s --from <source>`", b.name, tool)
 }
 
 // systemStep picks a system manager of this machine that the lock names.

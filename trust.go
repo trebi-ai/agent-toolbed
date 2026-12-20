@@ -19,12 +19,14 @@ import (
 // Trust gives the path of the trust record of this machine.
 func (h Home) Trust() string { return filepath.Join(h.dir, "trust.json") }
 
-// TrustedRepo is one trusted repository: each skill name and the source
-// that the user trusted. For a command source the value is "command:"
-// followed by the argv joined with spaces.
+// TrustedRepo is one trusted repository: each skill name with the source
+// that the user trusted, and each tool of its file with the tool source
+// that the user trusted. For a command skill source the value is
+// "command:" followed by the argv joined with spaces.
 type TrustedRepo struct {
 	Root   string                 `json:"root"`
 	Skills map[string]SkillSource `json:"skills"`
+	Tools  map[string]Source      `json:"tools,omitempty"`
 	At     time.Time              `json:"at"`
 }
 
@@ -79,6 +81,19 @@ func (t *Trust) Allows(root, skill string, src SkillSource) bool {
 	return ok && s == src
 }
 
+// AllowsTool is true when the user trusted root for tool with src.
+func (t *Trust) AllowsTool(root, tool string, src Source) bool {
+	if t == nil {
+		return false
+	}
+	r, ok := t.repos[filepath.Clean(root)]
+	if !ok {
+		return false
+	}
+	s, ok := r.Tools[tool]
+	return ok && s == src
+}
+
 // Set adds or replaces the record of r.Root.
 func (t *Trust) Set(r TrustedRepo) {
 	r.Root = filepath.Clean(r.Root)
@@ -121,6 +136,12 @@ func (t *Trust) Save() error {
 	return nil
 }
 
+// has reports whether the record of root is there.
+func (t *Trust) has(root string) bool {
+	_, ok := t.repos[filepath.Clean(root)]
+	return ok
+}
+
 // TrustOptions configures TrustRepo.
 type TrustOptions struct {
 	Revoke bool
@@ -135,10 +156,19 @@ type TrustSkill struct {
 	Trusted bool   `json:"trusted"`
 }
 
-// TrustResult is the trust state of one repository.
+// TrustTool is one tool source of a repository and its trust state.
+type TrustTool struct {
+	Tool    string `json:"tool"`
+	Source  string `json:"source"`
+	Trusted bool   `json:"trusted"`
+}
+
+// TrustResult is the trust state of one repository: its skills and its
+// tool sources.
 type TrustResult struct {
 	Root    string       `json:"root"`
 	Skills  []TrustSkill `json:"skills"`
+	Tools   []TrustTool  `json:"tools"`
 	Revoked bool         `json:"revoked,omitempty"`
 }
 
@@ -245,22 +275,41 @@ func trustDetail(decls []repoSkillDecl) []string {
 	return lines
 }
 
-// saveTrustForRepo records each skill of decls for root.
+// repoSourceDecls gives each tool source of a repository file, by tool
+// name in order.
+func (b *Bed) repoSourceDecls(r *RepoFile) []TrustTool {
+	var out []TrustTool
+	if r == nil {
+		return out
+	}
+	for _, tool := range slices.Sorted(maps.Keys(r.Tools)) {
+		if src := r.Tools[tool].From; src != "" {
+			out = append(out, TrustTool{Tool: tool, Source: string(src)})
+		}
+	}
+	return out
+}
+
+// saveTrustForRepo records each skill of decls for root. The tool sources
+// that the record holds stay.
 func (b *Bed) saveTrustForRepo(root string, decls []repoSkillDecl) error {
 	t, err := LoadTrust(b.home.Trust())
 	if err != nil {
 		return err
 	}
-	r := TrustedRepo{Root: root, Skills: map[string]SkillSource{}, At: time.Now()}
-	for _, d := range decls {
-		r.Skills[d.Name] = d.Source
+	var kept []TrustTool
+	for _, d := range b.repoSourceDecls(b.repo) {
+		if t.AllowsTool(root, d.Tool, Source(d.Source)) {
+			kept = append(kept, d)
+		}
 	}
-	t.Set(r)
+	applyTrust(t, root, decls, kept, false)
 	return t.Save()
 }
 
-// TrustRepo records or drops the trust of the skills of the repository at
-// root.
+// TrustRepo records or drops the trust of the skills and the tool sources
+// of the repository at root. A dry run gives the state that is there now
+// and writes nothing.
 func (b *Bed) TrustRepo(ctx context.Context, root string, o TrustOptions) (TrustResult, error) {
 	if err := b.writable(); err != nil {
 		return TrustResult{}, err
@@ -281,17 +330,23 @@ func (b *Bed) TrustRepo(ctx context.Context, root string, o TrustOptions) (Trust
 		return TrustResult{}, err
 	}
 	decls := b.repoSkillDecls(repoRoot, rf)
+	tools := b.repoSourceDecls(rf)
 	t, err := LoadTrust(b.home.Trust())
 	if err != nil {
 		return TrustResult{}, err
 	}
-	revoked := applyTrust(t, repoRoot, decls, o.Revoke)
-	if !o.DryRun {
-		if err := t.Save(); err != nil {
-			return TrustResult{}, err
-		}
+	if o.DryRun {
+		res := trustResult(repoRoot, decls, tools, t)
+		res.Revoked = o.Revoke && t.has(repoRoot)
+		return res, nil
 	}
-	return trustResult(repoRoot, decls, t, revoked), nil
+	revoked := applyTrust(t, repoRoot, decls, tools, o.Revoke)
+	if err := t.Save(); err != nil {
+		return TrustResult{}, err
+	}
+	res := trustResult(repoRoot, decls, tools, t)
+	res.Revoked = revoked
+	return res, nil
 }
 
 // trustRoot finds the repository root and file of root.
@@ -318,26 +373,32 @@ func (b *Bed) trustRoot(root string) (string, string, error) {
 
 // applyTrust sets or drops the trust record of root and gives the revoke
 // result.
-func applyTrust(t *Trust, root string, decls []repoSkillDecl, revoke bool) bool {
+func applyTrust(t *Trust, root string, decls []repoSkillDecl, tools []TrustTool, revoke bool) bool {
 	if revoke {
 		return t.Drop(root)
 	}
-	r := TrustedRepo{Root: root, Skills: map[string]SkillSource{}, At: time.Now()}
+	r := TrustedRepo{Root: root, Skills: map[string]SkillSource{}, Tools: map[string]Source{}, At: time.Now()}
 	for _, d := range decls {
 		r.Skills[d.Name] = d.Source
+	}
+	for _, d := range tools {
+		r.Tools[d.Tool] = Source(d.Source)
 	}
 	t.Set(r)
 	return false
 }
 
-func trustResult(root string, decls []repoSkillDecl, t *Trust, revoked bool) TrustResult {
-	res := TrustResult{Root: root, Revoked: revoked}
+// trustResult gives the trust state of one repository as the record t has
+// it.
+func trustResult(root string, decls []repoSkillDecl, tools []TrustTool, t *Trust) TrustResult {
+	res := TrustResult{Root: root, Skills: []TrustSkill{}, Tools: []TrustTool{}}
 	for _, d := range decls {
 		res.Skills = append(res.Skills, TrustSkill{Tool: d.Tool, Skill: d.Name,
 			Source: string(d.Source), Trusted: t.Allows(root, d.Name, d.Source)})
 	}
-	if res.Skills == nil {
-		res.Skills = []TrustSkill{}
+	for _, d := range tools {
+		d.Trusted = t.AllowsTool(root, d.Tool, Source(d.Source))
+		res.Tools = append(res.Tools, d)
 	}
 	return res
 }

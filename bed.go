@@ -1087,7 +1087,9 @@ func (b *Bed) loadIncludes(owner Layer, c *Config, seen map[string]bool, depth i
 	return out
 }
 
-// allLayers gives every layer in the order of priority.
+// allLayers gives every layer in the order of priority. The repository
+// layer keeps the from of an entry only when the person trusts that
+// source; a needs layer keeps its from.
 func (b *Bed) allLayers() []Layer {
 	out := []Layer{{Name: LayerYours, Label: filepath.Base(b.cfg.Path()), Path: absPath(b.cfg.Path()), Tools: b.cfg.layerTools()}}
 	out = append(out, b.yoursIncludes...)
@@ -1098,6 +1100,9 @@ func (b *Bed) allLayers() []Layer {
 			tools[n] = ToolSpec{}
 		}
 		for name, spec := range b.repo.Tools {
+			if spec.From != "" && !b.repoSourceTrusted(name, spec.From) {
+				spec.From = ""
+			}
 			tools[name] = spec
 		}
 		out = append(out, Layer{Name: LayerRepo, Label: RepoFileName, Path: b.repo.Path(), Tools: tools})
@@ -1106,6 +1111,30 @@ func (b *Bed) allLayers() []Layer {
 		out = append(out, b.needs)
 	}
 	return out
+}
+
+// repoSourceTrusted is true when the trust record of this machine allows
+// the source that the repository file names for tool. It reads the record
+// on each call, so a change of another command counts at once.
+func (b *Bed) repoSourceTrusted(tool string, src Source) bool {
+	if b.repo == nil || b.repoPath == "" {
+		return false
+	}
+	t, err := LoadTrust(b.home.Trust())
+	if err != nil {
+		return false // a record that does not parse trusts nothing
+	}
+	return t.AllowsTool(filepath.Dir(b.repoPath), tool, src)
+}
+
+// repoSourceUntrusted is true when the repository file names a source for
+// tool and the person did not trust it.
+func (b *Bed) repoSourceUntrusted(tool string) bool {
+	if b.repo == nil {
+		return false
+	}
+	src := b.repo.Tools[tool].From
+	return src != "" && !b.repoSourceTrusted(tool, src)
 }
 
 func (b *Bed) managers(ctx context.Context) ([]*manager.Manager, error) {
