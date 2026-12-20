@@ -5,6 +5,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -101,6 +102,50 @@ func TestTrustCommand(t *testing.T) {
 	}
 	if trust.Allows(repo, "notes", "local:./skills/notes") {
 		t.Fatal("trust was not revoked")
+	}
+}
+
+func TestTrustCommandTools(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	repo := filepath.Join(m.root, "repo")
+	m.wd = repo
+	mkdirTest(t, filepath.Join(repo, ".git"))
+	file := filepath.Join(repo, toolbed.RepoFileName)
+	writeTestFile(t, file, "needs: [jq]\ntools:\n  jq:\n    from: \"github:jqlang/jq@1.7.1\"\n")
+	code, out, errOut := m.run("trust", "--json")
+	if code != 0 {
+		t.Fatalf("trust --json: code %d, %s", code, errOut)
+	}
+	var res toolbed.TrustResult
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatal(err)
+	}
+	want := []toolbed.TrustTool{{Tool: "jq", Source: "github:jqlang/jq@1.7.1", Trusted: true}}
+	if !slices.Equal(res.Tools, want) || !strings.Contains(out, `"tools": [`) {
+		t.Fatalf("tools = %+v, json %s", res.Tools, out)
+	}
+	trust, err := toolbed.LoadTrust(filepath.Join(m.root, "home", "trust.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !trust.AllowsTool(repo, "jq", "github:jqlang/jq@1.7.1") {
+		t.Fatal("trust did not record the tool source")
+	}
+	code, out, errOut = m.run("trust", "--dry-run")
+	if code != 0 || !strings.Contains(out, "tool jq  github:jqlang/jq@1.7.1  trusted") {
+		t.Fatalf("trust --dry-run: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	writeTestFile(t, file, "needs: [jq]\ntools:\n  jq:\n    from: \"github:jqlang/jq@1.8.0\"\n")
+	code, out, errOut = m.run("trust", "--dry-run")
+	if code != 0 || !strings.Contains(out, "tool jq  github:jqlang/jq@1.8.0  not trusted") {
+		t.Fatalf("trust --dry-run after a change: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	// A repository with no tool source gives an empty list, not null.
+	writeTestFile(t, file, "needs: [jq]\n")
+	code, out, errOut = m.run("trust", "--dry-run", "--json")
+	if code != 0 || !strings.Contains(out, `"tools": []`) {
+		t.Fatalf("trust --dry-run --json: code %d, stdout %q, stderr %q", code, out, errOut)
 	}
 }
 

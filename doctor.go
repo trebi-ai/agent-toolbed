@@ -110,6 +110,7 @@ func (b *Bed) Doctor(ctx context.Context, o DoctorOptions) (Report, error) {
 		{"links", b.checkLinks},
 		{"versions", func(ctx context.Context) ([]Finding, error) { return b.checkVersions(ctx, dry) }},
 		{"lock", b.checkLock},
+		{"lock", b.checkRepoSources},
 		{"skills", b.checkSkills},
 		{"skills", b.checkUnmanagedSkills},
 		{"Includes", b.checkIncludes},
@@ -373,6 +374,25 @@ func (b *Bed) checkLock(_ context.Context) ([]Finding, error) {
 		}
 	}
 	return append(out, Finding{Level: LevelOK, Text: fmt.Sprintf("%d tools locked for %s", n, b.platform)}), nil
+}
+
+// checkRepoSources notes each tool source of the repository file that the
+// person did not trust.
+func (b *Bed) checkRepoSources(_ context.Context) ([]Finding, error) {
+	if b.repo == nil || b.repoPath == "" {
+		return nil, nil
+	}
+	r, err := b.loadRepoTrust()
+	if err != nil {
+		return nil, err
+	}
+	var out []Finding
+	for _, d := range r.untrustedTools() {
+		out = append(out, Finding{Subject: d.Tool, Level: LevelNote,
+			Text: "names a source in the repository file; trust the repository to use it",
+			Fix:  b.name + " trust " + b.tilde(r.root)})
+	}
+	return out, nil
 }
 
 func (b *Bed) checkLockTool(d Declared) ([]Finding, bool) {

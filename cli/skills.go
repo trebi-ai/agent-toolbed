@@ -374,7 +374,7 @@ func (a *app) printSkillDiff(p printer, diffs []toolbed.SkillDiff) error {
 func (a *app) trustCommand() *cli.Command {
 	return &cli.Command{
 		Name:      "trust",
-		Usage:     "Trust the skills of the repository of the work folder, or of dir",
+		Usage:     "Trust the skills and the tool sources of the repository of the work folder, or of dir",
 		ArgsUsage: "[dir]",
 		Flags: []cli.Flag{
 			&cli.BoolFlag{Name: "revoke", Usage: "revoke the trust of the repository"},
@@ -407,7 +407,12 @@ func (a *app) trustCommand() *cli.Command {
 				}
 			}
 			for _, s := range res.Skills {
-				if err := p.Line("%s  %s", s.Skill, s.Source); err != nil {
+				if err := p.Line("%s  %s  %s", s.Skill, s.Source, trustState(s.Trusted)); err != nil {
+					return err
+				}
+			}
+			for _, t := range res.Tools {
+				if err := p.Line("tool %s  %s  %s", t.Tool, t.Source, trustState(t.Trusted)); err != nil {
 					return err
 				}
 			}
@@ -417,6 +422,13 @@ func (a *app) trustCommand() *cli.Command {
 			return nil
 		},
 	}
+}
+
+func trustState(trusted bool) string {
+	if trusted {
+		return "trusted"
+	}
+	return "not trusted"
 }
 
 func (a *app) whichSkill(ctx context.Context, cmd *cli.Command, name string) error {

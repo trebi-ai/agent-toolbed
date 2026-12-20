@@ -40,6 +40,8 @@ A repository lists the tools that it needs in `.toolbed.yaml` at its root:
 needs: [shellcheck, cliclick]
 ```
 
+An entry can name a source with `from`. A `from` in a repository file counts only after `toolbed trust`: `lock`, `sync`, and the plan of a run ask the user one time, and a no leaves the tool with no source.
+
 ## Layers
 
 The layers, first wins: the file of the user, then a product layer, then the repository file, then a needs file.

@@ -305,6 +305,46 @@ func TestDoctorUnmanagedFast(t *testing.T) {
 	}
 }
 
+func TestDoctorNotesUntrustedSource(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	r := m.repo()
+	m.write(filepath.Join(r, RepoFileName), "needs: [jq, yq]\ntools:\n  jq:\n    from: \"github:jqlang/jq@1.7.1\"\n  yq:\n    from: \"github:mikefarah/yq\"\n")
+	b := m.open(Options{WorkDir: r})
+	untrusted := func(t *testing.T) []string {
+		t.Helper()
+		rep, err := b.Doctor(t.Context(), DoctorOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, f := range rep.Findings {
+			if f.Text != "names a source in the repository file; trust the repository to use it" {
+				continue
+			}
+			if f.Level != LevelNote || f.Fix != "toolbed trust "+b.tilde(r) {
+				t.Errorf("finding = %+v", f)
+			}
+			out = append(out, f.Subject)
+		}
+		return out
+	}
+	if got := untrusted(t); !slices.Equal(got, []string{"jq", "yq"}) {
+		t.Fatalf("notes = %q, want jq and yq", got)
+	}
+	tr, err := LoadTrust(b.Home().Trust())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr.Set(TrustedRepo{Root: r, Skills: map[string]SkillSource{}, Tools: map[string]Source{"jq": "github:jqlang/jq@1.7.1"}, At: testTime()})
+	if err := tr.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if got := untrusted(t); !slices.Equal(got, []string{"yq"}) {
+		t.Fatalf("notes = %q, want yq only", got)
+	}
+}
+
 func TestDoctorSkillOnlyLock(t *testing.T) {
 	t.Parallel()
 	m := newFakeMachine(t)
