@@ -33,7 +33,8 @@ const (
 	AskImport QuestionKind = "import"
 	// AskImportBase asks to add the base tools.
 	AskImportBase QuestionKind = "import_base"
-	// AskTrustRepo asks to trust the skills of a repository.
+	// AskTrustRepo asks to trust the skills and the tool sources of a
+	// repository.
 	AskTrustRepo QuestionKind = "trust_repo"
 	// AskAddSkills asks to add the skills part of a tool.
 	AskAddSkills QuestionKind = "add_skills"

@@ -77,6 +77,9 @@ type SyncReport struct {
 	MCP              []harness.MCPPlacement      `json:"mcp,omitempty"`
 	Instructions     []harness.InstructionChange `json:"instructions,omitempty"`
 	InstructionNotes []string                    `json:"instruction_notes,omitempty"`
+	// refused is true when the person refused the question of the
+	// repository in this sync, so the skill step asks no more.
+	refused bool
 }
 
 const (
@@ -105,12 +108,30 @@ func (r Result) MarshalJSON() ([]byte, error) {
 
 // Plan gives one step for each declared tool, limited by Needs and Tools.
 // A copy on this machine at the locked version wins; then an exact source;
-// then a system manager.
+// then a system manager. It asks the repository question when a tool of
+// the plan has a source in the repository file that the person did not
+// trust, except in a dry run, the read-only mode, and Locked.
 func (b *Bed) Plan(ctx context.Context, o SyncOptions) (Plan, error) {
+	return b.plan(ctx, o, true)
+}
+
+// plan is Plan. With question false, the caller asks the repository
+// question itself: sync asks it before it locks.
+func (b *Bed) plan(ctx context.Context, o SyncOptions, question bool) (Plan, error) {
 	plan := Plan{Platform: b.platform}
 	set, err := b.selected(o.Needs, o.Tools)
 	if err != nil {
 		return plan, err
+	}
+	if question && !o.Locked {
+		var notes []string // the steps carry the note of a tool with no source
+		if _, err := b.trustRepoSources(ctx, "plan", o.DryRun || b.dryRun, set, &notes); err != nil {
+			return plan, err
+		}
+		// A yes changed the trust, so the layers read it again.
+		if set, err = b.selected(o.Needs, o.Tools); err != nil {
+			return plan, err
+		}
 	}
 	ms, err := b.managers(ctx)
 	if err != nil {
@@ -185,14 +206,20 @@ func (b *Bed) sync(ctx context.Context, o SyncOptions) (SyncReport, error) {
 	return rep, nil
 }
 
-// syncCommands runs the commands part of sync.
+// syncCommands runs the commands part of sync. The repository question
+// comes first, so the lock step gets a trusted source.
 func (b *Bed) syncCommands(ctx context.Context, o SyncOptions, rep *SyncReport, dry bool) error {
+	if !o.Locked {
+		if err := b.syncTrust(ctx, o, rep, dry); err != nil {
+			return err
+		}
+	}
 	if !o.Locked && !dry && !b.readOnly {
 		if err := b.lockMissing(ctx, o, rep); err != nil {
 			return err
 		}
 	}
-	plan, err := b.Plan(ctx, o)
+	plan, err := b.plan(ctx, o, false)
 	if err != nil {
 		return err
 	}
@@ -233,6 +260,18 @@ func (b *Bed) emitSync(results []Result) {
 	}
 }
 
+// syncTrust asks the repository question for the tools of o and puts the
+// note of a source that is not trusted in the report.
+func (b *Bed) syncTrust(ctx context.Context, o SyncOptions, rep *SyncReport, dry bool) error {
+	set, err := b.selected(o.Needs, o.Tools)
+	if err != nil {
+		return err
+	}
+	refused, err := b.trustRepoSources(ctx, "sync", dry, set, &rep.Warnings)
+	rep.refused = refused
+	return err
+}
+
 // lockMissing locks the tools of o that have no lock entry for this
 // platform.
 func (b *Bed) lockMissing(ctx context.Context, o SyncOptions, rep *SyncReport) error {
@@ -240,11 +279,12 @@ func (b *Bed) lockMissing(ctx context.Context, o SyncOptions, rep *SyncReport) e
 	if err != nil || len(todo) == 0 {
 		return err
 	}
-	lr, err := b.LockTools(ctx, LockOptions{Tools: todo})
+	lr, err := b.lockTools(ctx, LockOptions{Tools: todo}, false)
 	if err != nil {
 		return err
 	}
-	rep.LockChanged, rep.Warnings = len(lr.Changes) > 0, lr.Warnings
+	rep.LockChanged = len(lr.Changes) > 0
+	rep.Warnings = append(rep.Warnings, lr.Warnings...)
 	return nil
 }
 

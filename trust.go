@@ -172,6 +172,64 @@ type TrustResult struct {
 	Revoked bool         `json:"revoked,omitempty"`
 }
 
+// repoTrust is the trust state of one repository: the record of this
+// machine and each skill and each tool source that its file names.
+type repoTrust struct {
+	root   string
+	trust  *Trust
+	skills []repoSkillDecl
+	tools  []TrustTool
+}
+
+// loadRepoTrust reads the trust state of the repository of the work folder.
+func (b *Bed) loadRepoTrust() (*repoTrust, error) {
+	root := filepath.Dir(b.repoPath)
+	r := &repoTrust{root: root, tools: b.repoSourceDecls(b.repo), skills: b.repoSkillDecls(root, b.repo)}
+	var err error
+	if r.trust, err = LoadTrust(b.home.Trust()); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+// untrustedSkills gives each skill whose source the person did not trust.
+func (r *repoTrust) untrustedSkills() []repoSkillDecl {
+	var out []repoSkillDecl
+	for _, d := range r.skills {
+		if !r.trust.Allows(r.root, d.Name, d.Source) {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// untrustedTools gives each tool source that the person did not trust.
+func (r *repoTrust) untrustedTools() []TrustTool {
+	var out []TrustTool
+	for _, d := range r.tools {
+		if !r.trust.AllowsTool(r.root, d.Tool, Source(d.Source)) {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// question gives the question of the repository for the skills and the
+// tool sources that are not trusted.
+func (r *repoTrust) question(b *Bed) Question {
+	skills, tools := r.untrustedSkills(), r.untrustedTools()
+	var wants []string
+	if len(tools) > 0 {
+		wants = append(wants, fmt.Sprintf("%d tool sources", len(tools)))
+	}
+	if len(skills) > 0 {
+		wants = append(wants, fmt.Sprintf("%d skills", len(skills)))
+	}
+	return Question{Kind: AskTrustRepo, Subject: r.root,
+		Text:   fmt.Sprintf("Trust the %s that %s asks for?", strings.Join(wants, " and "), b.tilde(r.root)),
+		Detail: trustDetail(tools, skills)}
+}
+
 // repoSkillDecl is one skill that a repository file declares.
 type repoSkillDecl struct {
 	Tool     string
@@ -261,10 +319,13 @@ func (b *Bed) repoSkillDecls(root string, r *RepoFile) []repoSkillDecl {
 	return out
 }
 
-// trustDetail gives one line for each skill: name, source, and the command
-// line of a command source.
-func trustDetail(decls []repoSkillDecl) []string {
-	lines := make([]string, 0, len(decls))
+// trustDetail gives one line for each tool source and each skill: the
+// name, the source, and the command line of a command source.
+func trustDetail(tools []TrustTool, decls []repoSkillDecl) []string {
+	lines := make([]string, 0, len(tools)+len(decls))
+	for _, d := range tools {
+		lines = append(lines, fmt.Sprintf("tool %s  %s", d.Tool, d.Source))
+	}
 	for _, d := range decls {
 		line := fmt.Sprintf("%s  %s", d.Name, d.Source)
 		if len(d.Command) > 0 {
@@ -290,21 +351,56 @@ func (b *Bed) repoSourceDecls(r *RepoFile) []TrustTool {
 	return out
 }
 
-// saveTrustForRepo records each skill of decls for root. The tool sources
-// that the record holds stay.
-func (b *Bed) saveTrustForRepo(root string, decls []repoSkillDecl) error {
+// askRepoTrust asks the question of the repository. It gives false when
+// the person says no or has no terminal.
+func (b *Bed) askRepoTrust(ctx context.Context, r *repoTrust) bool {
+	ok, _ := b.confirm(ctx, r.question(b)) // no terminal or a failed question is a no
+	return ok
+}
+
+// saveRepoTrust records each skill and each tool source of the file of r.
+// The caller holds the write lock.
+func (b *Bed) saveRepoTrust(r *repoTrust) error {
 	t, err := LoadTrust(b.home.Trust())
 	if err != nil {
 		return err
 	}
-	var kept []TrustTool
-	for _, d := range b.repoSourceDecls(b.repo) {
-		if t.AllowsTool(root, d.Tool, Source(d.Source)) {
-			kept = append(kept, d)
-		}
-	}
-	applyTrust(t, root, decls, kept, false)
+	applyTrust(t, r.root, r.skills, r.tools, false)
 	return t.Save()
+}
+
+// trustRepoSources asks the question of the repository when a tool of set
+// has a source in the repository file that the person did not trust. A dry
+// run asks nothing. It adds the note of a source that is not trusted to
+// warnings and sends it as an event. Refused is true after a no: the tools
+// then keep no source. The question comes before the write lock of a
+// command, so the record takes that lock alone.
+func (b *Bed) trustRepoSources(ctx context.Context, command string, dry bool, set Set, warnings *[]string) (refused bool, err error) {
+	if b.repo == nil || b.repoPath == "" || len(b.repoSourceDecls(b.repo)) == 0 {
+		return false, nil
+	}
+	r, err := b.loadRepoTrust()
+	if err != nil {
+		return false, err
+	}
+	tools := r.untrustedTools()
+	if !slices.ContainsFunc(tools, func(d TrustTool) bool { _, ok := set.Lookup(d.Tool); return ok }) {
+		return false, nil
+	}
+	note := fmt.Sprintf("this repository asks for %d tool sources. Run: %s trust", len(tools), b.name)
+	asked := !dry && !b.readOnly
+	if !asked || !b.askRepoTrust(ctx, r) {
+		*warnings = append(*warnings, note)
+		b.emit(Event{Kind: EventNote, Command: command, Part: PartCommands, Text: note})
+		return asked, nil
+	}
+	unlock, err := filelock.Acquire(ctx, filepath.Join(b.home.Cache(), "write.lock"))
+	if err != nil {
+		return false, err
+	}
+	serr := b.saveRepoTrust(r)
+	_ = unlock.Release() // nothing to report after the change
+	return false, serr
 }
 
 // TrustRepo records or drops the trust of the skills and the tool sources
@@ -329,22 +425,20 @@ func (b *Bed) TrustRepo(ctx context.Context, root string, o TrustOptions) (Trust
 	if err != nil {
 		return TrustResult{}, err
 	}
-	decls := b.repoSkillDecls(repoRoot, rf)
-	tools := b.repoSourceDecls(rf)
-	t, err := LoadTrust(b.home.Trust())
-	if err != nil {
+	r := &repoTrust{root: repoRoot, skills: b.repoSkillDecls(repoRoot, rf), tools: b.repoSourceDecls(rf)}
+	if r.trust, err = LoadTrust(b.home.Trust()); err != nil {
 		return TrustResult{}, err
 	}
 	if o.DryRun {
-		res := trustResult(repoRoot, decls, tools, t)
-		res.Revoked = o.Revoke && t.has(repoRoot)
+		res := trustResult(r)
+		res.Revoked = o.Revoke && r.trust.has(repoRoot)
 		return res, nil
 	}
-	revoked := applyTrust(t, repoRoot, decls, tools, o.Revoke)
-	if err := t.Save(); err != nil {
+	revoked := applyTrust(r.trust, repoRoot, r.skills, r.tools, o.Revoke)
+	if err := r.trust.Save(); err != nil {
 		return TrustResult{}, err
 	}
-	res := trustResult(repoRoot, decls, tools, t)
+	res := trustResult(r)
 	res.Revoked = revoked
 	return res, nil
 }
@@ -388,16 +482,15 @@ func applyTrust(t *Trust, root string, decls []repoSkillDecl, tools []TrustTool,
 	return false
 }
 
-// trustResult gives the trust state of one repository as the record t has
-// it.
-func trustResult(root string, decls []repoSkillDecl, tools []TrustTool, t *Trust) TrustResult {
-	res := TrustResult{Root: root, Skills: []TrustSkill{}, Tools: []TrustTool{}}
-	for _, d := range decls {
+// trustResult gives the trust state of r as its record has it now.
+func trustResult(r *repoTrust) TrustResult {
+	res := TrustResult{Root: r.root, Skills: []TrustSkill{}, Tools: []TrustTool{}}
+	for _, d := range r.skills {
 		res.Skills = append(res.Skills, TrustSkill{Tool: d.Tool, Skill: d.Name,
-			Source: string(d.Source), Trusted: t.Allows(root, d.Name, d.Source)})
+			Source: string(d.Source), Trusted: r.trust.Allows(r.root, d.Name, d.Source)})
 	}
-	for _, d := range tools {
-		d.Trusted = t.AllowsTool(root, d.Tool, Source(d.Source))
+	for _, d := range r.tools {
+		d.Trusted = r.trust.AllowsTool(r.root, d.Tool, Source(d.Source))
 		res.Tools = append(res.Tools, d)
 	}
 	return res

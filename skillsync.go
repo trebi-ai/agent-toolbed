@@ -470,7 +470,7 @@ func (b *Bed) placeSkills(ctx context.Context, set Set, o SyncOptions, rep *Sync
 	out := skillPlacement{changed: map[string]string{}}
 	out.apply(ctx, placer, b.userSkillWants(set), harness.Scope{})
 	if b.repo != nil && b.repoPath != "" {
-		if err := b.placeProject(ctx, placer, placed, filepath.Dir(b.repoPath), &out); err != nil {
+		if err := b.placeProject(ctx, placer, placed, filepath.Dir(b.repoPath), &out, rep.refused); err != nil {
 			return err
 		}
 	}
@@ -503,9 +503,12 @@ func (p *skillPlacement) apply(ctx context.Context, placer *harness.Placer, want
 
 // placeProject places the skills of the repository file and excludes the
 // links in its git exclude file.
-func (b *Bed) placeProject(ctx context.Context, placer *harness.Placer, placed *harness.Placed, root string, out *skillPlacement) error {
-	decls := b.repoSkillDecls(root, b.repo)
-	wants, note, err := b.trustedProjectWants(ctx, root, decls)
+func (b *Bed) placeProject(ctx context.Context, placer *harness.Placer, placed *harness.Placed, root string, out *skillPlacement, refused bool) error {
+	r, err := b.loadRepoTrust()
+	if err != nil {
+		return err
+	}
+	wants, note, err := b.trustedProjectWants(ctx, r, refused)
 	if err != nil {
 		return err
 	}
@@ -526,27 +529,21 @@ func (b *Bed) placeProject(ctx context.Context, placer *harness.Placer, placed *
 }
 
 // trustedProjectWants asks once for the repository when a skill source is
-// not trusted. A no or no terminal gives the note and no project wants.
-func (b *Bed) trustedProjectWants(ctx context.Context, root string, decls []repoSkillDecl) ([]harness.SkillWant, *harness.SkillNote, error) {
-	trust, err := LoadTrust(b.home.Trust())
-	if err != nil {
-		return nil, nil, err
+// not trusted. A no, a refusal before in the same sync, or no terminal
+// gives the note and no project wants. openPlaced holds the write lock.
+func (b *Bed) trustedProjectWants(ctx context.Context, r *repoTrust, refused bool) ([]harness.SkillWant, *harness.SkillNote, error) {
+	skills := r.untrustedSkills()
+	if len(skills) == 0 {
+		return b.projectSkillWants(r.skills), nil, nil
 	}
-	if len(decls) == 0 || trustAllowsAll(trust, root, decls) {
-		return b.projectSkillWants(decls), nil, nil
+	if !refused && b.askRepoTrust(ctx, r) {
+		if err := b.saveRepoTrust(r); err != nil {
+			return nil, nil, err
+		}
+		return b.projectSkillWants(r.skills), nil, nil
 	}
-	q := Question{Kind: AskTrustRepo, Subject: root,
-		Text:   fmt.Sprintf("Trust the %d skills that %s asks for?", len(decls), b.tilde(root)),
-		Detail: trustDetail(decls)}
-	ok, askErr := b.confirm(ctx, q)
-	if askErr != nil || !ok {
-		text := fmt.Sprintf("this repository asks for %d skills. Run: %s trust", len(decls), b.name)
-		return nil, &harness.SkillNote{Kind: harness.NoteNoCover, Path: root, Text: text}, nil
-	}
-	if err := b.saveTrustForRepo(root, decls); err != nil {
-		return nil, nil, err
-	}
-	return b.projectSkillWants(decls), nil, nil
+	return nil, &harness.SkillNote{Kind: harness.NoteNoCover, Path: r.root,
+		Text: fmt.Sprintf("this repository asks for %d skills. Run: %s trust", len(skills), b.name)}, nil
 }
 
 func trustAllowsAll(t *Trust, root string, decls []repoSkillDecl) bool {

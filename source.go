@@ -68,10 +68,23 @@ func remoteMCPOnly(e *LockEntry) bool {
 // LockTools finds a source for each tool and fills its lock entry: the
 // version of the copy of this machine (or of the lock), the source, and the
 // asset of each platform. Source order: from: of the layer that wins, then
-// FindSource for the copy.
+// FindSource for the copy. It asks the repository question when a tool of
+// o has a source in the repository file that the person did not trust,
+// except in a dry run.
 func (b *Bed) LockTools(ctx context.Context, o LockOptions) (LockReport, error) {
+	return b.lockTools(ctx, o, true)
+}
+
+// lockTools is LockTools. With question false, the caller asks the
+// repository question itself: sync asks it before it locks.
+func (b *Bed) lockTools(ctx context.Context, o LockOptions, question bool) (LockReport, error) {
 	var rep LockReport
 	dry := o.DryRun || b.dryRun
+	if question {
+		if err := b.lockTrust(ctx, o, dry, &rep); err != nil {
+			return rep, err
+		}
+	}
 	if !dry {
 		unlock, err := b.beginWrite(ctx)
 		if err != nil {
@@ -214,6 +227,17 @@ func (b *Bed) sourceMise(ctx context.Context) (*mise.Mise, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), miseDownloadTimeout)
 	defer cancel()
 	return b.mise(ctx, true)
+}
+
+// lockTrust asks the repository question for the tools of o before the
+// lock changes.
+func (b *Bed) lockTrust(ctx context.Context, o LockOptions, dry bool, rep *LockReport) error {
+	set := b.Set()
+	if len(o.Tools) > 0 {
+		set = set.Only(o.Tools)
+	}
+	_, err := b.trustRepoSources(ctx, "lock", dry, set, &rep.Warnings)
+	return err
 }
 
 // candidate gathers the facts of one tool: the lock entry and the copy.

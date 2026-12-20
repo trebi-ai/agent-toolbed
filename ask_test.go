@@ -35,6 +35,24 @@ func (a *noAsker) Choose(context.Context, Question, []Option) ([]string, error) 
 func (a *noAsker) Secret(context.Context, Question) (string, error)             { return "", nil }
 func (a *noAsker) OpenURL(context.Context, string) error                        { return nil }
 
+// countAsker answers yes or no and counts each question.
+type countAsker struct {
+	yes bool
+	n   int
+	q   Question
+}
+
+func (a *countAsker) Confirm(_ context.Context, q Question) (bool, error) {
+	a.n++
+	a.q = q
+	return a.yes, nil
+}
+func (a *countAsker) Choose(context.Context, Question, []Option) ([]string, error) {
+	return nil, nil
+}
+func (a *countAsker) Secret(context.Context, Question) (string, error) { return "", nil }
+func (a *countAsker) OpenURL(context.Context, string) error            { return nil }
+
 func TestAskerNil(t *testing.T) {
 	t.Parallel()
 	m := newFakeMachine(t)

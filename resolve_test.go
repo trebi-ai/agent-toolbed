@@ -4,9 +4,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/trebi-ai/agent-toolbed/harness"
 )
 
 const (
@@ -171,6 +174,188 @@ func TestSyncDryRun(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(m.home, "bin")); err == nil {
 		t.Fatal("a dry run wrote bin")
 	}
+}
+
+// repoMiseLock is the mise.lock that the fake mise writes for a github
+// source of jq.
+const repoMiseLock = `lockfile_version = 5
+
+[[tools."github:jqlang/jq"]]
+version = "1.7.1"
+backend = "github:jqlang/jq"
+
+[tools."github:jqlang/jq"."platforms.macos-arm64"]
+checksum = "sha256:` + sum1 + `"
+url = "https://example.com/jq-macos-arm64"
+`
+
+// TestPlanAsksForSources pins that the step that plans the tools asks the
+// question of the repository one time when its file names a tool source
+// that the person did not trust. A yes records the skills and the tool
+// sources, and the plan uses the source. A no gives the note and the
+// no_source case.
+func TestPlanAsksForSources(t *testing.T) {
+	t.Parallel()
+	const source = "github:jqlang/jq@1.7.1"
+	// sourceMachine has a repository that names a source for jq and a
+	// skill, a fake mise, and no copy of jq.
+	sourceMachine := func(t *testing.T) (*fakeMachine, string) {
+		t.Helper()
+		m := newSourceMachine(t)
+		m.fakeMise(repoMiseLock)
+		m.path = m.path[:1] // no copy of jq on this machine
+		r := m.repo()
+		m.write(filepath.Join(r, RepoFileName), `needs: [jq]
+tools:
+  jq:
+    from: "`+source+`"
+  notes:
+    skills: {from: "local:./skills/notes"}
+`)
+		m.write(filepath.Join(r, "skills", "notes", "SKILL.md"), "# Notes\n")
+		installHarnesses(t, m, harness.Claude)
+		return m, r
+	}
+	noSource := Step{Tool: "jq", Action: ActionNoSource,
+		Note: "no source: this repository names one that is not trusted. Run: toolbed trust"}
+	t.Run("yes", func(t *testing.T) {
+		t.Parallel()
+		m, r := sourceMachine(t)
+		ask := &countAsker{yes: true}
+		b := m.open(Options{WorkDir: r, Asker: ask})
+		rep, err := b.Sync(t.Context(), SyncOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := Question{Kind: AskTrustRepo, Subject: r,
+			Text:   "Trust the 1 tool sources and 1 skills that " + b.tilde(r) + " asks for?",
+			Detail: []string{"tool jq  " + source, "notes  local:./skills/notes"}}
+		if ask.n != 1 || !reflect.DeepEqual(ask.q, want) {
+			t.Fatalf("%d questions, last %+v, want %+v", ask.n, ask.q, want)
+		}
+		install := Step{Tool: "jq", Action: ActionInstall, Version: "1.7.1", Source: source, Manager: "mise"}
+		if len(rep.Results) != 1 || rep.Results[0].Err != nil || !equalStep(rep.Results[0].Step, install) {
+			t.Fatalf("results = %+v, want %+v", rep.Results, install)
+		}
+		if got := m.out("installs"); got != "github:jqlang/jq@1.7.1\n" {
+			t.Fatalf("mise installs = %q", got)
+		}
+		tr, err := LoadTrust(filepath.Join(m.home, "trust.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !tr.AllowsTool(r, "jq", source) || !tr.Allows(r, "notes", "local:./skills/notes") {
+			t.Fatal("the yes did not record the skill and the tool source")
+		}
+		if _, err := os.Lstat(filepath.Join(r, ".claude", "skills", "notes")); err != nil {
+			t.Fatalf("the skill link: %v", err)
+		}
+	})
+	t.Run("no", func(t *testing.T) {
+		t.Parallel()
+		m, r := sourceMachine(t)
+		ask := &countAsker{}
+		rep, err := m.open(Options{WorkDir: r, Asker: ask}).Sync(t.Context(), SyncOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ask.n != 1 || ask.q.Kind != AskTrustRepo {
+			t.Fatalf("%d questions, last %+v; the skill step asked again", ask.n, ask.q)
+		}
+		if len(rep.Results) != 1 || !equalStep(rep.Results[0].Step, noSource) {
+			t.Fatalf("results = %+v, want %+v", rep.Results, noSource)
+		}
+		if !slices.Contains(rep.Warnings, "this repository asks for 1 tool sources. Run: toolbed trust") {
+			t.Fatalf("warnings = %q", rep.Warnings)
+		}
+		found := false
+		for _, n := range rep.SkillNotes {
+			found = found || n.Text == "this repository asks for 1 skills. Run: toolbed trust"
+		}
+		if !found {
+			t.Fatalf("skill notes = %+v", rep.SkillNotes)
+		}
+		if _, err := os.Stat(filepath.Join(m.home, "trust.json")); !os.IsNotExist(err) {
+			t.Fatalf("a no wrote the trust record: %v", err)
+		}
+		if _, err := os.Lstat(filepath.Join(r, ".claude", "skills", "notes")); !os.IsNotExist(err) {
+			t.Fatalf("a no made a skill link: %v", err)
+		}
+	})
+	t.Run("no terminal", func(t *testing.T) {
+		t.Parallel()
+		m, r := sourceMachine(t)
+		rep, err := m.open(Options{WorkDir: r}).Sync(t.Context(), SyncOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rep.Results) != 1 || !equalStep(rep.Results[0].Step, noSource) || len(rep.Warnings) != 1 {
+			t.Fatalf("results = %+v, warnings %q", rep.Results, rep.Warnings)
+		}
+	})
+	t.Run("plan and lock ask too", func(t *testing.T) {
+		t.Parallel()
+		m, r := sourceMachine(t)
+		ask := &countAsker{yes: true}
+		b := m.open(Options{WorkDir: r, Asker: ask})
+		plan, err := b.Plan(t.Context(), SyncOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		withSource := Step{Tool: "jq", Action: ActionNoSource, Source: source,
+			Note: "no version in the lock: run `toolbed lock jq` on a machine that has it"}
+		if ask.n != 1 || len(plan.Steps) != 1 || !equalStep(plan.Steps[0], withSource) {
+			t.Fatalf("%d questions, plan %+v", ask.n, plan)
+		}
+		lr, err := b.LockTools(t.Context(), LockOptions{Tools: []string{"jq"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ask.n != 1 || len(lr.Changes) != 1 || lr.Changes[0].Source != source {
+			t.Fatalf("%d questions, lock %+v; the plan recorded the trust", ask.n, lr)
+		}
+	})
+	t.Run("lock asks alone", func(t *testing.T) {
+		t.Parallel()
+		m, r := sourceMachine(t)
+		ask := &countAsker{yes: true}
+		lr, err := m.open(Options{WorkDir: r, Asker: ask}).LockTools(t.Context(), LockOptions{Tools: []string{"jq"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		install := Step{Tool: "jq", Action: ActionInstall, Version: "1.7.1", Source: source, Manager: "mise"}
+		plan, err := m.open(Options{WorkDir: r}).Plan(t.Context(), SyncOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ask.n != 1 || len(lr.Changes) != 1 || lr.Changes[0].Source != source || len(plan.Steps) != 1 ||
+			!equalStep(plan.Steps[0], install) {
+			t.Fatalf("%d questions, lock %+v, plan %+v", ask.n, lr, plan)
+		}
+	})
+	t.Run("a dry run asks nothing", func(t *testing.T) {
+		t.Parallel()
+		m, r := sourceMachine(t)
+		ask := &countAsker{yes: true}
+		b := m.open(Options{WorkDir: r, Asker: ask})
+		plan, err := b.Plan(t.Context(), SyncOptions{DryRun: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ask.n != 0 || len(plan.Steps) != 1 || !equalStep(plan.Steps[0], noSource) {
+			t.Fatalf("%d questions, plan %+v", ask.n, plan)
+		}
+		rep, err := b.Sync(t.Context(), SyncOptions{DryRun: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ask.n != 0 || len(rep.Results) != 1 || !equalStep(rep.Results[0].Step, noSource) || len(rep.Warnings) != 1 {
+			t.Fatalf("%d questions, results %+v, warnings %q", ask.n, rep.Results, rep.Warnings)
+		}
+		if _, err := os.Stat(filepath.Join(m.home, "trust.json")); !os.IsNotExist(err) {
+			t.Fatalf("a dry run wrote the trust record: %v", err)
+		}
+	})
 }
 
 // newPlanMachine has the tools of fakeLock in the config, a fake mise, a
