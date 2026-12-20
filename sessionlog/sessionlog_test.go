@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/trebi-ai/agent-toolbed/internal/fakebin"
+	"github.com/trebi-ai/agent-wire/shellcmd"
 )
 
 var update = flag.Bool("update", false, "write the golden files again")
@@ -168,6 +169,22 @@ func TestHistoryFish(t *testing.T) {
 	}
 	if !calls[1].Time.Equal(time.Unix(1764000200, 0)) || len(st.NoTime) != 0 {
 		t.Fatalf("time = %v, no time %q", calls[1].Time, st.NoTime)
+	}
+}
+
+// TestHistoryUses pins that a history line and the command parser of
+// agent-wire work together.
+func TestHistoryUses(t *testing.T) {
+	t.Parallel()
+	p := filepath.Join(t.TempDir(), ".zsh_history")
+	writeFile(t, p, ": 1790000000:0;cd app && gh pr view\n")
+	calls, _ := readAll(t, []Root{{Label: "shell", Kind: KindZsh, Path: p}}, time.Time{})
+	if len(calls) != 1 || calls[0].Script != "cd app && gh pr view" || !calls[0].Time.Equal(time.Unix(1790000000, 0)) {
+		t.Fatalf("calls = %+v", calls)
+	}
+	want := []shellcmd.Use{{Name: "gh", Dir: "/w/app", Sub: "pr"}}
+	if got := calls[0].Script.Uses("/w"); !slices.Equal(got, want) {
+		t.Fatalf("uses = %+v, want %+v", got, want)
 	}
 }
 

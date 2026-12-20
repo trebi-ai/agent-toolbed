@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/trebi-ai/agent-wire/shellcmd"
 )
 
 // historyFile reads a shell history file. A history has no work folder,
@@ -44,30 +46,30 @@ func (h historyFile) read(ctx context.Context, u unit, fn func(Call)) (int, erro
 		case KindFish:
 			if cmd, ok := strings.CutPrefix(line, "- cmd: "); ok {
 				emit()
-				pending = &Call{Session: path, Script: Script(unescapeFish(cmd))}
+				pending = &Call{Session: path, Script: shellcmd.Script(unescapeFish(cmd))}
 			} else if m := fishWhen.FindStringSubmatch(line); m != nil && pending != nil {
 				pending.Time = epoch(m[1])
 			}
 		case KindZsh:
 			if cont && pending != nil {
-				pending.Script += Script("\n" + strings.TrimSuffix(line, `\`))
+				pending.Script += shellcmd.Script("\n" + strings.TrimSuffix(line, `\`))
 				cont = strings.HasSuffix(line, `\`)
 				return
 			}
 			emit()
-			c := Call{Session: path, Script: Script(line)}
+			c := Call{Session: path, Script: shellcmd.Script(line)}
 			if m := zshTime.FindStringSubmatch(line); m != nil {
-				c.Time, c.Script = epoch(m[1]), Script(m[2])
+				c.Time, c.Script = epoch(m[1]), shellcmd.Script(m[2])
 			}
 			cont = strings.HasSuffix(string(c.Script), `\`)
-			c.Script = Script(strings.TrimSuffix(string(c.Script), `\`))
+			c.Script = shellcmd.Script(strings.TrimSuffix(string(c.Script), `\`))
 			pending = &c
 		default:
 			if m := bashTime.FindStringSubmatch(line); m != nil {
 				at = epoch(m[1])
 				return
 			}
-			fn(Call{Session: path, Time: at, Script: Script(line)})
+			fn(Call{Session: path, Time: at, Script: shellcmd.Script(line)})
 			at = time.Time{}
 		}
 	})

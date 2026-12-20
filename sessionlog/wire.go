@@ -6,6 +6,7 @@ import (
 	"time"
 
 	agentwire "github.com/trebi-ai/agent-wire"
+	"github.com/trebi-ai/agent-wire/shellcmd"
 )
 
 // unit is one place to read: a file path for a history file, or an
@@ -39,15 +40,16 @@ func (w wireLog) read(ctx context.Context, u unit, fn func(Call)) (int, error) {
 		return 0, err
 	}
 	for _, ev := range read.Events {
-		if ev.Command == "" {
+		// ev.Command and ev.Dir are deprecated copies of the tool call.
+		if ev.Tool == nil || ev.Tool.Command == "" {
 			continue
 		}
 		fn(Call{
 			Session: cmp.Or(t.Parent, read.Info.ID),
 			Origin:  read.Info.Origin,
-			Dir:     cmp.Or(ev.Dir, read.Info.Cwd),
+			Dir:     cmp.Or(ev.Tool.Dir, read.Info.Cwd),
 			Time:    cmp.Or(ev.Start, ev.At),
-			Script:  Script(ev.Command),
+			Script:  shellcmd.Script(ev.Tool.Command),
 		})
 	}
 	return 0, nil

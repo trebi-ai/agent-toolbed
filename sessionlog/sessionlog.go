@@ -1,6 +1,8 @@
 // Package sessionlog reads the shell calls of agent sessions (through
 // agent-wire) and of shell history files. It imports nothing from this
-// module, so other commands and products can use it.
+// module, so other commands and products can use it. A Call carries the
+// shell text as a shellcmd.Script of agent-wire, and the command parser
+// lives there.
 package sessionlog
 
 import (
@@ -21,6 +23,7 @@ import (
 	"time"
 
 	agentwire "github.com/trebi-ai/agent-wire"
+	"github.com/trebi-ai/agent-wire/shellcmd"
 )
 
 // Kind is the format of a log root.
@@ -49,7 +52,7 @@ type Env struct {
 // agent (a sub-agent has the id of its parent), or the path of a history
 // file. Origin is the program that started the session, empty for a history.
 // Dir is the work folder, empty when the log has none. Time is zero when the
-// log has no time.
+// log has no time. Script is the shell text; Script.Uses gives its commands.
 type Call struct {
 	Label   string
 	Kind    Kind
@@ -57,7 +60,7 @@ type Call struct {
 	Origin  string
 	Dir     string
 	Time    time.Time
-	Script  Script
+	Script  shellcmd.Script
 }
 
 // ReaderOptions configures a Reader. Workers 0 is runtime.GOMAXPROCS(0).
