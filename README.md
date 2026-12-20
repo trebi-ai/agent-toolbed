@@ -76,6 +76,8 @@ A repository can list what it needs in `.toolbed.yaml` at its root. That file tr
 needs: [shellcheck, cliclick]
 ```
 
+An entry can also name a source, for example `tools: {jq: {from: "github:jqlang/jq@1.7.1"}}`. A `from` in a repository file counts only when you trust that repository: `lock`, `sync`, and the plan of a run ask one time, and `toolbed trust` records the consent without a question. A cloned repository cannot make a machine install a program.
+
 The lock `~/.toolbed/toolbed.lock` holds the version, the source, the commands, and the download of each platform. It never holds which manager installed a tool here: `ls` checks that live.
 
 ```yaml
@@ -135,7 +137,7 @@ tools:
 
 toolbed never touches a harness-owned entry, a product skill folder, or an entry of the user that the user leaves unmanaged. A product layer keeps its own entries; toolbed only adopts a product link when the product layer declares the same `local:` folder.
 
-A repository can ask for skills in `.toolbed.yaml`. `sync` asks once before it links a repository skill, records the consent in `trust.json`, and writes the marked block to `.git/info/exclude` so the links stay out of `git status`. `toolbed trust` trusts the repository without a question, and `toolbed trust --revoke` removes the trust.
+A repository can ask for skills and tool sources in `.toolbed.yaml`. `sync` asks once before it links a repository skill or uses a repository source, records the consent in `trust.json`, and writes the marked block to `.git/info/exclude` so the links stay out of `git status`. `toolbed trust` trusts the skills and the tool sources of the repository without a question, `toolbed trust --dry-run` shows the trust state, and `toolbed trust --revoke` removes the trust.
 
 ```text
 $ toolbed skills ls
