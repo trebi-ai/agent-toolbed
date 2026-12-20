@@ -1,8 +1,13 @@
 package toolbed
 
 import (
+	"cmp"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -137,13 +142,17 @@ tools:
 		t.Fatalf("notes skills = %+v", got)
 	}
 	p = writeTemp(t, RepoFileName, "needs: []\ntools:\n  x:\n    from: github:owner/repo\n")
-	if _, err := LoadRepoFile(p); err == nil || !strings.Contains(err.Error(), "line 4") {
-		t.Fatalf("from in a repository entry: %v", err)
+	if r, err = LoadRepoFile(p); err != nil || r.Tools["x"].From != "github:owner/repo" {
+		t.Fatalf("from in a repository entry: %v, %v", r, err)
+	}
+	if _, err := LoadRepoFile(writeTemp(t, RepoFileName, "needs: []\ntools:\n  x:\n    state: ~/.x\n")); err == nil || !strings.Contains(err.Error(), "line 4") {
+		t.Fatalf("state in a repository entry: %v", err)
 	}
 	for _, text := range []string{
 		"needs: []\ntools:\n  x:\n    skills:\n      from: local:../x\n",
 		"needs: []\ntools:\n  x:\n    skills:\n      from: local:~/x\n",
 		"needs: []\ntools:\n  x:\n    skills:\n      from: local:/x\n",
+		"needs: []\ntools:\n  x:\n    from: brew:jq\n",
 	} {
 		if _, err := LoadRepoFile(writeTemp(t, RepoFileName, text)); err == nil {
 			t.Errorf("%q: no error", text)
@@ -203,5 +212,88 @@ tools:
 	}
 	if r.Tools["humanizer"].Skills != nil {
 		t.Fatalf("RemoveSkill left the skills part: %+v", r.Tools["humanizer"])
+	}
+}
+
+func TestRepoFileSetSource(t *testing.T) {
+	t.Parallel()
+	const withSource = "needs: [jq]\ntools:\n  jq:\n    from: github:jqlang/jq@1.7.1\n"
+	tests := []struct {
+		name    string
+		text    string // the file at the start; empty makes no file
+		tool    string
+		from    Source
+		changed bool
+		wantErr string // after "invalid: "; the path is <file>; empty is no error
+		want    string // the file after the change; empty is no change
+	}{
+		{"a missing file gets the need and the source", "", "jq", "github:jqlang/jq@1.7.1", true, "", withSource},
+		{"a new tool adds the need and the source", "needs: [jq]\n", "gh", "github:cli/cli@2.0.0", true, "",
+			"needs: [jq, gh]\ntools:\n  gh:\n    from: github:cli/cli@2.0.0\n"},
+		{"a missing need is added", "needs: [jq]\ntools:\n  gh:\n    from: github:cli/cli\n", "gh", "github:cli/cli", true, "",
+			"needs: [jq, gh]\ntools:\n  gh:\n    from: github:cli/cli\n"},
+		{"a new source replaces the old one", withSource, "jq", "github:jqlang/jq@1.8.0", true, "",
+			"needs: [jq]\ntools:\n  jq:\n    from: github:jqlang/jq@1.8.0\n"},
+		{"the same need and source changes nothing", withSource, "jq", "github:jqlang/jq@1.7.1", false, "", ""},
+		{"a tool with a skill spec keeps its skill spec", "needs: [notes]\ntools:\n  notes:\n    skills:\n      from: local:./skills/notes\n",
+			"notes", "github:owner/notes", true, "",
+			"needs: [notes]\ntools:\n  notes:\n    skills:\n      from: local:./skills/notes\n    from: github:owner/notes\n"},
+		{"an empty entry gets the source", "needs: [jq]\ntools:\n  jq:\n", "jq", "github:jqlang/jq", true, "",
+			"needs: [jq]\ntools:\n  jq:\n    from: github:jqlang/jq\n"},
+		// The encoder quotes a source in a flow mapping.
+		{"a flow mapping stays a flow mapping", "needs: [jq]\ntools: {jq: {from: github:jqlang/jq}}\n", "gh", "github:cli/cli", true, "",
+			"needs: [jq, gh]\ntools: {jq: {from: 'github:jqlang/jq'}, gh: {from: 'github:cli/cli'}}\n"},
+		{"the comments stay", "# team file\nneeds: [jq]\n# the tool list\ntools:\n  # humanizer stays\n  humanizer:\n    skills: own\n",
+			"notes", "github:owner/notes", true, "",
+			"# team file\nneeds: [jq, notes]\n# the tool list\ntools:\n  # humanizer stays\n  humanizer:\n    skills: own\n  notes:\n    from: github:owner/notes\n"},
+		{"an empty source is an error", "needs: [jq]\n", "gh", "", false, "<file>: from is empty", ""},
+		{"a bad source is an error", "needs: [jq]\n", "jq", "brew:jq", false, `<file>: source "brew:jq": unknown backend "brew"`, ""},
+		{"a bad name is an error", "needs: [jq]\n", "bad/name", "system", false, `tool name "bad/name": use letters, digits and . _ @ + -, or @scope/name`, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			p := filepath.Join(t.TempDir(), RepoFileName)
+			if tt.text != "" {
+				p = writeTemp(t, RepoFileName, tt.text)
+			}
+			r, err := LoadRepoFile(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := maps.Clone(r.Tools)
+			changed, err := r.SetSource(tt.tool, tt.from)
+			got, _ := r.Bytes() // Bytes never fails
+			if tt.wantErr != "" {
+				msg := strings.ReplaceAll(fmt.Sprint(err), p, "<file>")
+				if changed || msg != ErrInvalid.Error()+": "+tt.wantErr || string(got) != tt.text {
+					t.Fatalf("SetSource = %v, %q, file %q; want %q", changed, msg, got, tt.wantErr)
+				}
+				return
+			}
+			if err != nil || changed != tt.changed {
+				t.Fatalf("SetSource = %v, %v; want changed %v", changed, err, tt.changed)
+			}
+			if want := cmp.Or(tt.want, tt.text); string(got) != want {
+				t.Fatalf("file = %q, want %q", got, want)
+			}
+			if err := r.Save(); err != nil {
+				t.Fatal(err)
+			}
+			if r, err = LoadRepoFile(p); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Contains(r.Needs, tt.tool) || r.Tools[tt.tool].From != tt.from {
+				t.Fatalf("after a save: needs %q, tool %+v", r.Needs, r.Tools[tt.tool])
+			}
+			for name, spec := range before {
+				if name == tt.tool {
+					spec.From = tt.from // only the source of this tool changes
+				}
+				if after := r.Tools[name]; !reflect.DeepEqual(after, spec) {
+					t.Fatalf("after a save: %s = %+v, want %+v", name, after, spec)
+				}
+			}
+		})
 	}
 }

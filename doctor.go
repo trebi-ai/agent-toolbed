@@ -489,7 +489,7 @@ func (b *Bed) checkMCPRepoEntries() []Finding {
 	for _, d := range b.Set().Tools() {
 		if d.Spec.MCP != nil && slices.Contains(d.Layers, LayerRepo) {
 			out = append(out, Finding{Subject: d.Name, Level: LevelNote,
-				Text: "an mcp part in a repository entry is not placed; only skills is allowed there"})
+				Text: "an mcp part in a repository entry is not placed; only from and skills are allowed there"})
 		}
 	}
 	return out
