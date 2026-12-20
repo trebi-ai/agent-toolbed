@@ -67,7 +67,7 @@ Dependency direction is one way:
 cmd/toolbed ──▶ cli ──▶ toolbed ──▶ manager
 ```
 
-- `manager` imports only the leaf `internal/shimfile`, to follow a `.shim` file to its copy. `statepack`, `internal/mise`, and `internal/shimfile` import nothing from this repository. `sessionlog` imports agent-wire and nothing from this repository. `mcpauth` imports only `internal/filelock` from this repository. `cli` maps a config `state:` entry to a `statepack.Entry`. The root package uses `sessionlog` for `import`, `mcpauth` for logins, and `internal/mise` and `internal/shimfile`.
+- `manager` imports only the leaf `internal/shimfile`, to follow a `.shim` file to its copy. `statepack`, `internal/mise`, and `internal/shimfile` import nothing from this repository. `sessionlog` imports agent-wire and nothing from this repository. `sessionlog` uses the command parser `shellcmd` of agent-wire. `mcpauth` imports only `internal/filelock` from this repository. `cli` maps a config `state:` entry to a `statepack.Entry`. The root package uses `sessionlog` for `import`, `mcpauth` for logins, and `internal/mise` and `internal/shimfile`.
 - `cli` uses only the exported API of the root package, `mcpauth`, `manager`, `statepack`, `sessionlog`, `harness`, and `agentdoc`.
 - `harness` imports agent-wire and `internal/fileedit`. `internal/fileedit` and `agentdoc` import nothing from this repository. The root package may import `harness` and `mcpauth`; `harness` never imports the root package.
 - Only the root package, `mcpauth`, `manager`, `statepack`, `sessionlog`, `harness`, `agentdoc`, and `cli` are part of the public API. Put other code under `internal/`.
