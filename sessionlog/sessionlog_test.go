@@ -182,7 +182,7 @@ func TestHistoryUses(t *testing.T) {
 	if len(calls) != 1 || calls[0].Script != "cd app && gh pr view" || !calls[0].Time.Equal(time.Unix(1790000000, 0)) {
 		t.Fatalf("calls = %+v", calls)
 	}
-	want := []shellcmd.Use{{Name: "gh", Dir: "/w/app", Sub: "pr"}}
+	want := []shellcmd.Use{{Name: "gh", Dir: filepath.Join("/w", "app"), Sub: "pr"}}
 	if got := calls[0].Script.Uses("/w"); !slices.Equal(got, want) {
 		t.Fatalf("uses = %+v, want %+v", got, want)
 	}
