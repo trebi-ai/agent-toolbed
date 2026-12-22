@@ -31,8 +31,9 @@ type skillSeen struct {
 // machineState is <home>/cache/machine.json: the facts of this machine
 // only. Links are the stamps of the local copies, Seen the mismatches that
 // a notice showed, Kept the locked version that pin --keep kept for each
-// tool, and Skills the fresh hash of each skill at the last sync. The file
-// is safe to delete: the next call makes it again.
+// tool, Skills the fresh hash of each skill at the last sync, and Products
+// the path of each copy that Exact installed, by name@version. The file is
+// safe to delete: the next call makes it again.
 type machineState struct {
 	Version      int                  `json:"version"`
 	Links        map[string]linkStamp `json:"links"`
@@ -40,6 +41,7 @@ type machineState struct {
 	Kept         map[string]string    `json:"kept"`
 	Skills       map[string]skillSeen `json:"skills,omitempty"`
 	SkillEntries map[string]string    `json:"skill_entries,omitempty"`
+	Products     map[string]string    `json:"products,omitempty"`
 	path         string
 	dirty        bool
 }
@@ -160,5 +162,14 @@ func (m *machineState) keep(tool, version string) {
 	} else {
 		m.Kept[tool] = version
 	}
+	m.dirty = true
+}
+
+// product records a copy that Exact installed, so a prune can keep it.
+func (m *machineState) product(c ExactCopy) {
+	if m.Products == nil {
+		m.Products = map[string]string{}
+	}
+	m.Products[c.Name+"@"+c.Version] = c.Path
 	m.dirty = true
 }
