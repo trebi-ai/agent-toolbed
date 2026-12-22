@@ -533,6 +533,8 @@ hooks, err := bed.Hooks().Status(ctx, harness.HookSelect{})
 
 The library asks questions through the `Asker` that the caller gives, and sends progress to `Events`. A product mounts the command tree under its own binary with `cli.Command` or `cli.Run`, and gives its own layer in `cli.Options.Layers`.
 
+A product that needs one exact version of a tool for itself calls `Bed.Exact`. It gives the version and the download and SHA-256 of each platform. The copy does not depend on the tools of the person: it is not in a layer or the lock and gets no link or stub in `<home>/bin`. With `ExactOptions.Install`, toolbed installs a missing copy with its pinned mise. There is no command for this.
+
 ## License
 
 MIT

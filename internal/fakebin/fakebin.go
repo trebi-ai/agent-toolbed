@@ -149,7 +149,9 @@ func (d *Dir) SkillCLI(name string, skills map[string]string) {
 // is the last part of the backend name, or the text of the file
 // cmd.<backend> (the backend with - for : and /). "mise where" gives that
 // folder, and "mise registry <name>" prints the file registry.<name>. Each
-// call goes to .out/mise.argv, and each install to .out/installs.
+// call goes to .out/mise.argv, and each install to .out/installs. When the
+// file sha256 is there, "mise install --locked" fails if mise.lock does not
+// hold that sum.
 func (d *Dir) Mise(lock string) string {
 	d.t.Helper()
 	d.File("mise.lock", lock)
@@ -163,7 +165,7 @@ dir() { b=${1%@*}; v=${1##*@}; echo "$DATA/$(echo "$b" | /usr/bin/tr ':/' '--')/
 cmd() { b=$(echo "${1%@*}" | /usr/bin/tr ':/' '--'); if [ -f "$FAKE_DIR/.out/cmd.$b" ]; then /bin/cat "$FAKE_DIR/.out/cmd.$b"; else n=${1%@*}; echo "${n##*[:/]}"; fi; }
 case "$1" in
 lock) /bin/cat "$FAKE_DIR/.out/mise.lock" >mise.lock;;
-install) shift; [ "$1" = --locked ] && shift
+install) shift; [ "$1" = --locked ] && { shift; if [ -f "$FAKE_DIR/.out/sha256" ] && ! /usr/bin/grep -q "$(/bin/cat "$FAKE_DIR/.out/sha256")" mise.lock; then echo "mise ERROR Checksum mismatch" >&2; exit 1; fi; }
   for a in "$@"; do echo "$a" >>"$FAKE_DIR/.out/installs"; d=$(dir "$a"); c=$(cmd "$a"); /bin/mkdir -p "$d/bin"; printf '#!/bin/sh\n' >"$d/bin/$c"; /bin/chmod 755 "$d/bin/$c"; done;;
 where) d=$(dir "$2"); [ -d "$d" ] || { echo "mise ERROR $2 is not installed" >&2; exit 1; }; echo "$d";;
 registry) [ -f "$FAKE_DIR/.out/registry.$2" ] && /bin/cat "$FAKE_DIR/.out/registry.$2"; exit 0;;
