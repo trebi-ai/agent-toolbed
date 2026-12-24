@@ -99,8 +99,8 @@ github.com/segmentio/encoding v0.5.4 h1:OW1VRern8Nw6ITAtwSZ7Idrl3MXCFwXHPgqESYfv
 github.com/segmentio/encoding v0.5.4/go.mod h1:HS1ZKa3kSN32ZHVZ7ZLPLXWvOVIiZtyJnO1gPH1sKt0=
 github.com/stretchr/testify v1.11.1 h1:7s2iGBzp5EwR7/aIZr8ao5+dra3wiQyKjjFuvgVKu7U=
 github.com/stretchr/testify v1.11.1/go.mod h1:wZwfW3scLgRK+23gO65QZefKpKQRnfz6sD981Nm4B6U=
-github.com/trebi-ai/agent-wire v0.29.0 h1:5tbpMEuL0aQChhG5h3yFBdOEAq0v2XgBW2Dnfa1XHGk=
-github.com/trebi-ai/agent-wire v0.29.0/go.mod h1:JyZ/tl2WdPn2jRdnn04exVdlvK6QEUPRCjYg8pf1Rdo=
+github.com/trebi-ai/agent-wire v0.31.0 h1:boH2+BzhUC6Bw3Fh5kxz/JlQ+gc1JAgRR2Y49BXWTHQ=
+github.com/trebi-ai/agent-wire v0.31.0/go.mod h1:JyZ/tl2WdPn2jRdnn04exVdlvK6QEUPRCjYg8pf1Rdo=
 github.com/urfave/cli/v3 v3.11.0 h1:P/euJp99kb9p0tlVY+iYTLYYTAQlfl0hR2gUO1Img1Q=
 github.com/urfave/cli/v3 v3.11.0/go.mod h1:ysVLtOEmg2tOy6PknnYVhDoouyC/6N42TMeoMzskhso=
 github.com/xo/terminfo v0.0.0-20220910002029-abceb7e1c41e h1:JVG44RsyaB9T2KIHavMF/ppJZNG9ZpyihvCd0w101no=
