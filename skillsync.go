@@ -116,6 +116,9 @@ func (b *Bed) syncSkills(ctx context.Context, set Set, o SyncOptions, rep *SyncR
 			}
 		}
 	}
+	if o.NoPlace {
+		return nil
+	}
 	return b.placeSkills(ctx, set, o, rep)
 }
 

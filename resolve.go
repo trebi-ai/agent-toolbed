@@ -56,6 +56,10 @@ type SyncOptions struct {
 	Parts []Part
 	// Harnesses limits the harnesses of the skill links.
 	Harnesses []harness.ID
+	// NoPlace gets the commands and the skill copies, and changes no
+	// harness file: it makes and removes no skill link, no MCP entry and no
+	// instruction link.
+	NoPlace bool
 }
 
 // Result is the outcome of one step. Path is the file that the command of
@@ -173,12 +177,12 @@ func (b *Bed) Sync(ctx context.Context, o SyncOptions) (SyncReport, error) {
 func (b *Bed) sync(ctx context.Context, o SyncOptions) (SyncReport, error) {
 	rep := SyncReport{Results: []Result{}}
 	dry := o.DryRun || b.dryRun
-	if hasPart(o.Parts, PartCommands) {
+	if o.has(PartCommands) {
 		if err := b.syncCommands(ctx, o, &rep, dry); err != nil {
 			return rep, err
 		}
 	}
-	if hasPart(o.Parts, PartSkills) {
+	if o.has(PartSkills) {
 		set, err := b.selected(o.Needs, o.Tools)
 		if err != nil {
 			return rep, err
@@ -187,7 +191,7 @@ func (b *Bed) sync(ctx context.Context, o SyncOptions) (SyncReport, error) {
 			return rep, err
 		}
 	}
-	if hasPart(o.Parts, PartMCP) {
+	if o.has(PartMCP) {
 		set, err := b.selected(o.Needs, o.Tools)
 		if err != nil {
 			return rep, err
@@ -198,7 +202,7 @@ func (b *Bed) sync(ctx context.Context, o SyncOptions) (SyncReport, error) {
 	}
 	// The instructions belong to no tool, so a sync that names tools or a
 	// needs file leaves them.
-	if hasPart(o.Parts, PartInstructions) && len(o.Tools) == 0 && o.Needs == "" {
+	if o.has(PartInstructions) && len(o.Tools) == 0 && o.Needs == "" {
 		if err := b.syncInstructions(ctx, o, &rep); err != nil {
 			return rep, err
 		}
@@ -243,9 +247,13 @@ func (b *Bed) syncCommands(ctx context.Context, o SyncOptions, rep *SyncReport, 
 	return nil
 }
 
-// hasPart is true when parts is empty or holds p.
-func hasPart(parts []Part, p Part) bool {
-	return len(parts) == 0 || slices.Contains(parts, p)
+// has tells whether the sync handles the part p. The MCP and instruction
+// parts only change harness files.
+func (o SyncOptions) has(p Part) bool {
+	if o.NoPlace && (p == PartMCP || p == PartInstructions) {
+		return false
+	}
+	return len(o.Parts) == 0 || slices.Contains(o.Parts, p)
 }
 
 // emitSync sends a step and a done event for each install step.

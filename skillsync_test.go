@@ -610,6 +610,48 @@ func TestSyncPlacesSkills(t *testing.T) {
 	}
 }
 
+func TestSyncNoPlace(t *testing.T) {
+	t.Parallel()
+	m := newFakeMachine(t)
+	installHarnesses(t, m, harness.Claude, harness.Codex)
+	m.write(filepath.Join(m.user, ".claude.json"), "{}\n")
+	m.write(filepath.Join(m.user, ".codex", "config.toml"), "model = \"o3\"\n")
+	m.write(filepath.Join(m.user, "notes", "report", "SKILL.md"), "---\nname: report\ndescription: d\n---\n")
+	m.write(filepath.Join(m.home, "instructions", "AGENTS.md"), "# Rules\n")
+	config := filepath.Join(m.home, "toolbed.yaml")
+	full := `version: 1
+instructions: own
+tools:
+  report:
+    skills: {from: "local:~/notes/report"}
+  slack-cli:
+    mcp: {command: [slack-cli, mcp]}
+`
+	run := func(text string, noPlace, wantChange bool) SyncReport {
+		t.Helper()
+		m.write(config, text)
+		before := snapshotTree(t, m.user)
+		rep, err := m.open(Options{}).Sync(t.Context(), SyncOptions{NoPlace: noPlace})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if after := snapshotTree(t, m.user); equalMap(before, after) == wantChange {
+			t.Fatalf("no place %v: before %v, after %v", noPlace, before, after)
+		}
+		return rep
+	}
+	rep := run(full, true, false)
+	if len(rep.Skills) != 1 || rep.Skills[0].Err != nil || len(rep.MCP) != 0 || len(rep.Instructions) != 0 {
+		t.Fatalf("report = %+v", rep)
+	}
+	if _, err := os.Stat(filepath.Join(m.home, "skills", "report", "SKILL.md")); err != nil {
+		t.Fatalf("the skill copy: %v", err)
+	}
+	// It also leaves what an earlier sync placed.
+	run(full, false, true)
+	run("version: 1\ntools:\n", true, false)
+}
+
 func TestSyncSkillYoursWins(t *testing.T) {
 	t.Parallel()
 	m := newFakeMachine(t)

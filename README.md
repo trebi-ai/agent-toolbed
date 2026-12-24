@@ -163,7 +163,7 @@ $ toolbed pin notes-cli
 ✓ skill notes-cli: sha256:4f1c… → sha256:0b7e…
 ```
 
-`SyncOptions.Parts` limits `sync` to the parts that it handles and `SyncOptions.Harnesses` limits the harnesses of the skill links. `SyncReport.Skills` gives one result for each skill. With `DryRun`, `sync` runs no command and fetches nothing: it gives `SkillSkipped` with the note "dry run". `toolbed add <tool>` probes the first command for the skill standard and asks before it writes the `--setup` line; use `--skills SOURCE` or `--no-skills` to choose the answer. `doctor` checks the skills in its own area.
+`SyncOptions.Parts` limits `sync` to the parts that it handles and `SyncOptions.Harnesses` limits the harnesses of the skill links. `SyncOptions.NoPlace` gets the commands and the skill copies and changes no harness file. `SyncReport.Skills` gives one result for each skill. With `DryRun`, `sync` runs no command and fetches nothing: it gives `SkillSkipped` with the note "dry run". `toolbed add <tool>` probes the first command for the skill standard and asks before it writes the `--setup` line; use `--skills SOURCE` or `--no-skills` to choose the answer. `doctor` checks the skills in its own area.
 
 ## Global instructions
 
