@@ -154,7 +154,7 @@ The library takes `Options.Logger`. When it is nil, the library uses `slog.Defau
 - The fake programs are sh scripts, so these tests skip on Windows. The other tests run there.
 - The shim tests start real child processes. They have the build tag `windows_shim`: `go test -tags windows_shim ./cmd/toolbed-shim/`.
 - Golden files live in `testdata/`. Write them again with `go test -run <Test> -update`, then read the diff.
-- Run `go test -race ./...`.
+- Run only the impacted tests: the tests of the code that you change, of the direct callers of a changed exported name, and of the readers of a changed shared file (a contract, a schema, a fixture). They must cover each changed behavior. Use `go test -race ./<package>/`. Do not run all tests. CI runs them.
 
 ## Lint and format
 
@@ -164,7 +164,7 @@ New code must pass:
 GOWORK=off golangci-lint run ./...
 GOWORK=off go vet ./...
 GOWORK=off GOOS=windows go vet ./...
-GOWORK=off go test -race ./...
+GOWORK=off go test -race ./<package>/   # each impacted package
 ```
 
 See `.golangci.yaml`. It has the standard rules plus `bodyclose`, `errorlint`, `noctx`, `funlen` (80 lines, 60 statements), `gocyclo` (15), `funcorder`, and `gochecknoglobals`. CI runs the tests on the Linux and macOS runners and on Windows, and the linter on Linux, on each push and pull request.
